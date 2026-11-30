@@ -144,10 +144,11 @@ wrong glyphs (for example dropped ligatures, minus signs, relational operators a
 that the text layer mangles), but a language model reading 150 dpi images can miss errors, and
 `load_pilot_expectation` cannot detect them.
 
-Covered: the 20 pilot stratum pages (13 documents) and two of the three whole papers
-(`natcomm-metascape`, `ap-high-q-nanocavity`). **Not labelled:** the whole paper
-`jlmr-onet-content-model`; its four appendix pages are raster images of survey items and it holds
-about 240 table rows, so it was left out rather than done hastily. Held-out documents are untouched.
+Covered: the 20 pilot stratum pages (13 documents) and all three whole papers
+(`natcomm-metascape`, `ap-high-q-nanocavity`, `jlmr-onet-content-model`). The
+`jlmr-onet-content-model` record was reviewed in a later pass by another agent
+(`reviewer: agent-claude-opus-5-5`, Claude Opus 5.5), under the same conventions plus the
+additions listed for it below. Held-out documents are untouched.
 
 Conventions the agent applied (decide once, state plainly):
 
@@ -176,15 +177,42 @@ Conventions the agent applied (decide once, state plainly):
   charged for invented text.
 - Printed e-mail addresses are withheld (the block is `text: null`, `high` uncertainty), because the
   repository personal-data guard rejects e-mail addresses; this removes text-precision scoring on
-  those four pages.
+  those pages.
 - Citation markers are not recorded (`markers: []`); the scorer does not score them. Reference
   fields hold authors, title, year and venue; titles broken across lines were re-joined using a
   word list, which can mis-resolve a hyphenated compound.
 - A page-scoped record marks `truncated` only where a sentence visibly continues across the scope
   boundary.
 
+Additions made for `jlmr-onet-content-model` (Springer layout, raster survey exhibits):
+
+- Thin spaces and no-break spaces in the text layer are recorded as ordinary spaces, as the scorer
+  would split on them anyway: `70 %`, `(α = 0.92)`, and the table minus signs as `− 0.05`.
+- The appendix survey items (pages 15 and 17–19, the item on page 5 and the STAMP list on page 16)
+  are raster images with no text layer, but they are questionnaire text rather than charts, so they
+  are transcribed from the page image instead of being `figure` blocks: item title as `heading`,
+  definition, question and each anchor label as `paragraph`, the circled scale numerals as one
+  `paragraph` of digits (`1 2 3 4 5 6 7`, `medium`), and `Highest Level`. Every such block carries
+  an uncertainty note saying it was transcribed from the image. The bar charts (Figs. 1–4) stay
+  `figure` blocks with `text: null`.
+- Bullet glyphs (`●`, `•`) are not recorded in `list_item` text; printed numbers (`1.`) are.
+- The Springer footer mark (`1 3` in the text layer, a logo on the page) and the CrossMark logo are
+  not labelled, as logos.
+- A word split by a line-end hyphen across a column or page break, where the two halves sit in
+  blocks linked by `continues_from`, is recorded without the hyphen in both blocks (`tar` …
+  `geted`, `con` … `tain`, `coun` … `selling`).
+- Table 3 is one chain of five fragments (pages 12–14); each fragment repeats its `Variable | r`
+  header row as `is_header` and has its own `Table 3 (continued)` caption. Group rows such as
+  `Work Styles` are single cells spanning both columns with `is_header`, as in the Stam record.
+- Figure captions printed beside a chart (Figs. 1–4) come before the chart in reading order; table
+  notes are `footnote` blocks.
+
 Pages with real doubt (also marked in the records): `naca-lifting-surfaces-scan` pages 5 and 7 are
 typewritten scans (one word and one equation number are smudged; the inline fraction on page 7 has
 no linear reading); `stam-iron-pnictides` pages 6 and 8 are about 600 table cells of subscripted
 formulas with no text layer (sign glyph in subscripts, one middle dot); `gaussian-coresets` and
-`pmet-srmr-covariates` carry flattened inline math.
+`pmet-srmr-covariates` carry flattened inline math. In `jlmr-onet-content-model`, pages 5 and 15–19
+are transcribed from raster images (block boundaries and the left-to-right order of the anchor
+labels are judgment calls; page 18 has a stray `50.` printed on a scale line, marked `high`), and the
+line-end compound `non-response` on page 10 was kept hyphenated on the strength of the author's
+`non-duplicative` and is not otherwise confirmed.
