@@ -123,8 +123,20 @@ def _strip_markup(text: str) -> str:
             text = "\n".join(_BULLET.sub("", line, count=1) for line in lines)
     # Emphasis before tags: removing ``<sup>`` first glues ``R<sup>_m_</sup>`` into ``R_m_``, whose
     # underscores then touch a word character. Italics before strong, so ``**_x_**`` unwraps fully.
-    text = _CODE_SPAN.sub(r"\1", text)
-    return _INLINE_TAG.sub("", _STRONG.sub(r"\2", _ITALIC.sub(r"\1", text)))
+    # A code span's content is literal: park it behind a private-use placeholder (not a word
+    # character, so emphasis boundaries are unaffected) and restore it after the stripping, so
+    # `` `__init__` `` stays ``__init__`` rather than becoming ``init``.
+    spans: list[str] = []
+
+    def park(match: re.Match[str]) -> str:
+        spans.append(match.group(1))
+        return chr(0xF0000 + len(spans) - 1)
+
+    text = _CODE_SPAN.sub(park, text)
+    text = _INLINE_TAG.sub("", _STRONG.sub(r"\2", _ITALIC.sub(r"\1", text)))
+    if not spans:
+        return text
+    return re.sub(f"[\U000F0000-{chr(0xF0000 + len(spans) - 1)}]", lambda m: spans[ord(m.group()) - 0xF0000], text)
 
 
 _MODES: tuple[tuple[str, Norm], ...] = (("strict", _strict), ("tolerant", _loose))
