@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: containers/live-zotero/Dockerfile
+      args:
+        ZOTERO_VERSION: ${ZOTERO_VERSION:-9.0.6}
+        ZOTERO_SHA256: ${ZOTERO_SHA256:-0db6e8f94bd0d84e862e6ef5c3e217030e173c0cd3c6dfbc836252c650fea3dd}
     platform: linux/amd64
     init: true
     shm_size: 256m

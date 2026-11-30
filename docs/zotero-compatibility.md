@@ -23,8 +23,8 @@ working, and the version check reports it as `newer_than_verified` instead of fa
 |---|---|---|---|---|
 | 7.0.x (checked: 7.0.32) | 123 | 7 | yes | no |
 | 8.0.x (checked: 8.0.5) | 123 | 7 | yes | no |
-| 9.0.x (checked: 9.0.6) | 125 | 7 | yes | yes, 9.0.6 (2026-10-06) |
-| 10.0.x (checked: 10.0.9) | 129 (10.0.0) to 131 (10.0.9) | 9 | yes | pending |
+| 9.0.x (checked: 9.0.6) | 125 | 7 | yes | yes, 9.0.6 (in CI) |
+| 10.0.x (checked: 10.0.8, 10.0.9) | 129 (10.0.0) to 131 (10.0.8 and 10.0.9) | 9 | yes | yes, 10.0.8 (in CI) |
 
 The schema numbers come from Zotero's own `resource/schema/userdata.sql` and
 `chrome/content/zotero/xpcom/schema.js` at each release tag. The compatibility column is the
@@ -35,8 +35,15 @@ raise it to the same maximum. Every release from 7.0.32 to 10.0.9 writes the `se
 `tags`) and `clientVersion` columns, and dropped the `fulltextWords`/`fulltextItemWords` tables.
 This package reads none of the changed columns or the dropped tables.
 
-Plugins, as pinned in the live-test container: debug-bridge 3.0.1 and ZotMoov 1.2.32, both with
-Zotero 9.0.6. Better BibTeX is installed by the user and not pinned.
+The live tests run in CI for every live-tested release (`.github/workflows/live-zotero.yml`). The
+first 10.0.8 run (2026-11-30) passed all five container tests, and `check-setup` against the
+database Zotero 10.0.8 created reported `last opened by 10.0.8 (userdata schema 131,
+compatibility 9): supported`. 10.0.9 is tagged in Zotero's repository but was not yet offered for
+download (the Linux tarball returned 403), so it is schema-verified only.
+
+Plugins, as pinned in the live-test container: debug-bridge 3.0.1 (declares Zotero 7 to 12.\*) and
+ZotMoov 1.2.32 (declares Zotero 7 to 10.\*), live-tested with both 9.0.6 and 10.0.8. Better
+BibTeX is installed by the user and not pinned.
 
 ## Runtime detection
 
@@ -64,5 +71,12 @@ never fails.
 2. Add the release to `RELEASES` in `tests/test_zotero_version.py`, with any added columns in
    `build_zotero_db`, and raise the constants in `zotero_version.py`. The drift-guard test fails
    until both agree.
-3. Run the live Zotero test against the new release (change the version and checksum in
-   `containers/live-zotero/Dockerfile`), and record the result in the matrix above.
+3. Pin the new release's tarball checksum (Zotero publishes none: download it once and record its
+   SHA-256), then run the live Zotero test against it:
+
+   ```console
+   ZOTERO_VERSION=<version> ZOTERO_SHA256=<sha256> docker compose -p zotero-<version> -f compose.live-zotero.yml run --build --rm zotero-test
+   ```
+
+   Add the pair to the matrix in `.github/workflows/live-zotero.yml`, check that the pinned
+   plugins' `strict_max_version` still covers it, and record the result in the matrix above.

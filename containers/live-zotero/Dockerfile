@@ -5,10 +5,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgtk-3-0 libdbus-glib-1-2 libnss3 libasound2 libxt6 libx11-xcb1 libgbm1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Match the development version; verify every downloaded Zotero/plugin artifact.
+# Verify every downloaded Zotero/plugin artifact. The default is the Zotero release CI pins.
+# Another release needs both build args; Zotero publishes no checksums, so pin one on first
+# download. Verified pairs are listed in docs/zotero-compatibility.md.
+ARG ZOTERO_VERSION=9.0.6
+ARG ZOTERO_SHA256=0db6e8f94bd0d84e862e6ef5c3e217030e173c0cd3c6dfbc836252c650fea3dd
 RUN curl --fail --location --retry 3 \
-      https://download.zotero.org/client/release/9.0.6/Zotero-9.0.6_linux-x86_64.tar.xz -o /tmp/zotero.tar.xz \
-    && echo '0db6e8f94bd0d84e862e6ef5c3e217030e173c0cd3c6dfbc836252c650fea3dd  /tmp/zotero.tar.xz' | sha256sum -c - \
+      "https://download.zotero.org/client/release/${ZOTERO_VERSION}/Zotero-${ZOTERO_VERSION}_linux-x86_64.tar.xz" -o /tmp/zotero.tar.xz \
+    && echo "${ZOTERO_SHA256}  /tmp/zotero.tar.xz" | sha256sum -c - \
     && mkdir -p /opt/zotero /opt/plugins \
     && tar -xJf /tmp/zotero.tar.xz --strip-components=1 -C /opt/zotero \
     && rm /tmp/zotero.tar.xz \
