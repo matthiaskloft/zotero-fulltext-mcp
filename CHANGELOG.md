@@ -5,6 +5,17 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
+  strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
+
+### Fixed
+
+- Extraction scorer version 5: observed text loses emphasis inside inline tags
+  (`R<sup>_m_</sup>`), nested emphasis (`**_x_**`) and single-backtick code spans, and observed
+  reference entries are compared with that markup removed. Benchmark-side only.
+
 ## [0.17.0] - 2026-11-24
 
 ### Upgrading

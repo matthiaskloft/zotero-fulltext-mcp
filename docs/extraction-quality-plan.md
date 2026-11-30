@@ -354,3 +354,8 @@ uv run python tools/run_extraction_pilot.py --expectations <dir of reviewed reco
   the `observations/` and `markdown/` files those hashes point at. `output_sha256` is the hash of the
   observation file as written. `latency_seconds` is the whole-PDF time, shared by that PDF's
   expectations.
+
+The first baseline run (pymupdf4llm defaults, scorer version 5) and the classification of its
+strict failures by cause are in [extraction-baseline-2026-11.md](extraction-baseline-2026-11.md).
+Page-scoped extraction loses section state: on a references page whose heading is on an earlier
+page, the observer reports the entries as list items.
