@@ -15,11 +15,11 @@ Every number below inherits that limitation until the human spot-check is done.
 | Item | Value |
 |---|---|
 | Extractor | `pymupdf4llm.to_markdown`, pymupdf4llm 1.28.0 / PyMuPDF 1.28.0, default options |
-| Crop OCR (`--image-ocr`) | Not run: the `glm-ocr` model was not available on the measuring host |
+| Crop OCR (`--image-ocr`) | Main tables: off. Measured separately in [Crop OCR](#crop-ocr-and-the-third-whole-paper) |
 | Scorer / observer / harness | Scorer version 5, observer version 2, harness version 1 |
 | Manifest pin | `b1f658d0…5e669` (`pilot_manifest.sha256`) |
 | Records | 15: 13 page-scoped records (20 stratum pages) and 2 whole papers (19 pages), 39 pages in all |
-| Not covered | Whole paper `jlmr-onet-content-model` (20 pages, not yet labelled); the held-out split |
+| Not covered in the main tables | Whole paper `jlmr-onet-content-model` (20 pages; labels in [#186](https://github.com/matthiaskloft/zotero-fulltext-mcp/pull/186), used in the crop-OCR section); the held-out split |
 
 The summary's "pages scored" count is a count of records, not pages.
 
@@ -111,6 +111,55 @@ Still open, so read these metrics with care:
   bullet marker, a documented limit. The four blocks whose e-mail addresses were withheld are not
   scored for precision.
 
+## Crop OCR and the third whole paper
+
+Both configurations were run again over 16 records, the 15 above plus `jlmr-onet-content-model`
+(labels from #186), all scored with scorer version 5:
+- pymupdf4llm defaults;
+- the same with `--image-ocr`, which reads the extracted figure, table and equation crops with
+  `glm-ocr` served by Ollama.
+
+The OCR run used a local copy of `glm-ocr:q8_0` with an 8,192-token context. The stock model loads
+with a 131,072-token context, needs 11 GB and ran mostly on the CPU of the 6 GB GPU; it had not
+finished one PDF after 1.5 hours. The same weights at 8k (and at 16k, the default proposed in
+[#187](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/187)) run fully on the GPU, and
+a test crop gave identical output.
+
+The run also found that `ocr-images` wrapped equations in `$$` twice, which emptied every observed
+equation ([#188](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/188)). The numbers
+below come from a rerun with that fix. The scanned appendix of `jlmr` (pages 5 and 15–19, no text
+layer) is reported as a separate slice, as decided on #186.
+
+| Metric (strict) | n | Defaults | Crop OCR |
+|---|---:|---:|---:|
+| Text presence, native-text pages | 418 | 0.60 | 0.60 |
+| Text precision, native-text pages (characters) | 140k / 153k | 0.51 | 0.47 |
+| Caption precision | 18 / 44 | 0.56 | 0.18 |
+| Equation match | 26 | 0.00 | 0.00 |
+| Reference segmentation recall | 171 | 0.73 | 0.73 |
+| Table cells | 667 | 0.18 | 0.18 |
+| **Text presence, `jlmr` scanned pages** | 154 | **0.12** | **0.71** |
+| Text precision, `jlmr` scanned pages | 6.9k / 10.2k | 0.79 | 0.86 |
+
+The new record lowers the pooled table and reference figures relative to the main tables. Table
+cells fall from 0.61 to 0.18 because most of `jlmr`'s 543 cells are not recovered.
+
+- **Scanned pages:** crop OCR helps where it should. pymupdf4llm extracts each scanned page as
+  an image crop, and OCR recovers most of its text.
+- **Native-text pages:** no gain in presence. Text precision and caption precision drop because
+  the OCR'd text inside figures is scored as invented content: by the labelling convention, text
+  inside figures is not recorded.
+- **Equations:** every expected equation that has a crop now arrives with LaTeX (21 of 21; the
+  `naca` scan yields no crops), but none matches the exact string. Most differences are notation:
+  spacing, `_ {i}` against `_i`, `\tag {6}` instead of a separate number, `A ^ {\prime}` against
+  `A'`. Some are real recognition errors: `\mathbf {v}` for `\boldsymbol{\nu}`, bold dropped from
+  `\Lambda`. Exact string matching cannot separate the two. Equation scoring needs canonicalised
+  LaTeX (whitespace, optional braces, `\tag` moved to the number field) or a render-based check
+  such as olmOCR-bench's before it can compare OCR models.
+- **Cost:** the OCR run took 34 minutes against 2 minutes without OCR. `stam-iron-pnictides` alone
+  took 16 minutes, mostly figure crops whose answers looped to 11–12k tokens before the
+  8,000-character cap discarded the excess. #187 proposes stopping such answers early.
+
 ## What this suggests
 
 In order of measured impact on exact text, and all to be tested as isolated changes against this
@@ -125,8 +174,9 @@ baseline (E3) before any default changes:
    section state is known, before using caption or page-scoped reference metrics to compare
    extractors.
 
-Remaining E2 work: the human spot-check of the agent labels, the `jlmr-onet-content-model` whole
-paper, a crop-OCR run, and calibration of the quality/language heuristics against these labels.
+Remaining E2 work: the human spot-check of the agent labels (the `jlmr` scanned pages first),
+canonicalised equation scoring, and calibration of the quality/language heuristics against these
+labels.
 
 ## Reproducing
 
