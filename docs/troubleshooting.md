@@ -396,6 +396,12 @@ with its own fix:
 The probe never runs an inference, so it stays fast even on a CPU-only machine where a real OCR
 call takes minutes.
 
+If OCR is slow on a machine with a GPU, run `ollama ps` while it works. A `CONTEXT` of 131072 or a
+`PROCESSOR` column showing mostly CPU means the request carried no context size, as in versions
+before `image_ocr.num_ctx` existed. With the default (16384), `glm-ocr:q8_0` should show about
+2.4 GB on the GPU. On a GPU with less memory, lower `image_ocr.num_ctx`, keeping it above about
+8,192.
+
 ## Better BibTeX Export Fails
 
 `bibtex-export`, `bibtex-add`, and `export_bibtex_entries_by_key` require

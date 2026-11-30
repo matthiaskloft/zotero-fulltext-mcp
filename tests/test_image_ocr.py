@@ -611,6 +611,57 @@ class CacheKeyTests(unittest.TestCase):
             self.assertEqual(third[0].ocr_text, "from model A")
             self.assertEqual(gen.call_count, 0)
 
+    def test_run_ocr_sends_context_and_output_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            images_dir = Path(tmp)
+            _write_png(images_dir, "crop.png", 537, 28)
+            plan = CropPlan(find_crop_refs("![](crop.png)", images_dir)[0], CLASS_FORMULA)
+            settings = ImageOcrSettings(model="A", num_ctx=8192, num_predict=1024)
+            with patch("zotero_pdf_text.image_ocr.generate", return_value="x") as gen:
+                _run_ocr([plan], settings=settings, images_dir=images_dir)
+            self.assertEqual(gen.call_args.kwargs["num_ctx"], 8192)
+            self.assertEqual(gen.call_args.kwargs["num_predict"], 1024)
+
+            # The limits are not part of the cache key: changing them reuses the cached answer.
+            with patch("zotero_pdf_text.image_ocr.generate", return_value="unused") as gen:
+                again = _run_ocr([plan], settings=ImageOcrSettings(model="A", num_ctx=32768), images_dir=images_dir)
+            self.assertEqual(again[0].ocr_text, "x")
+            self.assertEqual(gen.call_count, 0)
+
+    def test_run_ocr_does_not_cache_a_failed_crop(self):
+        from zotero_pdf_text._ollama_client import OllamaError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            images_dir = Path(tmp)
+            _write_png(images_dir, "crop.png", 537, 28)
+            plan = CropPlan(find_crop_refs("![](crop.png)", images_dir)[0], CLASS_FORMULA)
+            cut_off = OllamaError("output hit the num_predict limit (1024 tokens); answer is incomplete")
+            with patch("zotero_pdf_text.image_ocr.generate", side_effect=cut_off):
+                failed = _run_ocr([plan], settings=ImageOcrSettings(model="A"), images_dir=images_dir)
+            self.assertEqual(failed[0].ocr_text, "")
+            self.assertIn("num_predict", failed[0].error)
+
+            # A rerun (say with a larger budget) asks the model again instead of serving a partial answer.
+            with patch("zotero_pdf_text.image_ocr.generate", return_value="x") as gen:
+                again = _run_ocr([plan], settings=ImageOcrSettings(model="A"), images_dir=images_dir)
+            self.assertEqual(gen.call_count, 1)
+            self.assertEqual(again[0].ocr_text, "x")
+
+    def test_config_limits_default_and_override(self):
+        import json
+
+        from zotero_pdf_text.config import load_config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = {"zotero_root": tmp, "zotero_data_directory": tmp, "linked_attachments": tmp, "output_root": tmp}
+            cfg = Path(tmp) / "config.json"
+            cfg.write_text(json.dumps(base), encoding="utf-8")
+            absent = load_config(cfg).image_ocr
+            cfg.write_text(json.dumps({**base, "image_ocr": {"num_ctx": 32768, "num_predict": 2048}}), encoding="utf-8")
+            given = load_config(cfg).image_ocr
+        self.assertEqual((absent.num_ctx, absent.num_predict), (16384, 4096))
+        self.assertEqual((given.num_ctx, given.num_predict), (32768, 2048))
+
 
 if __name__ == "__main__":
     unittest.main()

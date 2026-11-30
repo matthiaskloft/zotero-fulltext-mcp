@@ -104,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
                 settings.base_url, settings.model,
                 TASK_PROMPTS[classes[marker]["expected_class"]],
                 crops[0].png_path, timeout=settings.per_image_timeout_seconds,
+                num_ctx=settings.num_ctx, num_predict=settings.num_predict,
             )
 
     report = score(outputs, expected)

@@ -98,21 +98,34 @@ def generate(
     *,
     timeout: float,
     attempts: int = DEFAULT_ATTEMPTS,
+    num_ctx: int | None = None,
+    num_predict: int | None = None,
 ) -> str:
-    """Run one OCR request against one image and return the model's raw response text."""
+    """Run one OCR request against one image and return the model's raw response text.
+
+    ``num_ctx``/``num_predict`` are sent when given; without ``num_ctx`` Ollama loads the model's
+    full context window, which for glm-ocr does not fit a typical GPU."""
+    # Deterministic decoding: the same crop must not produce different notation between
+    # runs, or a resumed run would splice inconsistently with the part already committed.
+    options: dict[str, object] = {"temperature": 0}
+    if num_ctx is not None:
+        options["num_ctx"] = num_ctx
+    if num_predict is not None:
+        options["num_predict"] = num_predict
     payload = {
         "model": model,
         "prompt": prompt,
         "images": [base64.b64encode(image_path.read_bytes()).decode("ascii")],
         "stream": False,
-        # Deterministic decoding: the same crop must not produce different notation between
-        # runs, or a resumed run would splice inconsistently with the part already committed.
-        "options": {"temperature": 0},
+        "options": options,
     }
     body = _post_json(f"{base_url}/api/generate", payload, timeout=timeout, attempts=attempts)
     response = body.get("response")
     if not isinstance(response, str):
         raise OllamaError("Ollama returned no 'response' field.")
+    # A cut-off answer must fail, not be cached as a transcription.
+    if body.get("done_reason") == "length":
+        raise OllamaError(f"output hit the num_predict limit ({num_predict} tokens); answer is incomplete")
     return response
 
 

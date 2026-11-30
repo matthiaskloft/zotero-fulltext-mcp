@@ -159,6 +159,38 @@ class GenerateTests(unittest.TestCase):
 
         self.assertEqual(fake.requests[0]["options"]["temperature"], 0)
 
+    def test_sends_context_and_output_limits_only_when_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            crop = Path(tmp) / "crop.png"
+            crop.write_bytes(_png())
+            with FakeOllama(models=["glm-ocr:q8_0"]) as fake:
+                generate(fake.base_url, "glm-ocr:q8_0", "p", crop, timeout=5, num_ctx=16384, num_predict=4096)
+                generate(fake.base_url, "glm-ocr:q8_0", "p", crop, timeout=5)
+
+        self.assertEqual(fake.requests[0]["options"], {"temperature": 0, "num_ctx": 16384, "num_predict": 4096})
+        self.assertEqual(fake.requests[1]["options"], {"temperature": 0})
+
+    def test_an_answer_cut_off_by_the_output_limit_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            crop = Path(tmp) / "crop.png"
+            crop.write_bytes(_png())
+            with FakeOllama(
+                models=["glm-ocr:q8_0"],
+                generate_script=[
+                    (200, {"response": "$$ x + y", "done_reason": "length"}),
+                    (200, {"response": "$$ x + y $$", "done_reason": "stop"}),
+                ],
+            ) as fake:
+                with self.assertRaises(OllamaError) as caught:
+                    generate(fake.base_url, "glm-ocr:q8_0", "p", crop, timeout=5, num_predict=4096)
+                self.assertIn("num_predict", str(caught.exception))
+                self.assertEqual(
+                    generate(fake.base_url, "glm-ocr:q8_0", "p", crop, timeout=5, num_predict=4096),
+                    "$$ x + y $$",
+                )
+            # Not retried: the same request would hit the same limit.
+            self.assertEqual(len(fake.requests), 2)
+
     def test_retries_a_retryable_status_then_succeeds(self):
         with tempfile.TemporaryDirectory() as tmp:
             crop = Path(tmp) / "crop.png"
