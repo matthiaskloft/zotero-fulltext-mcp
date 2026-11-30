@@ -25,10 +25,11 @@ invalidate locators; older extractions need reconversion for measured pages. See
 
 ## Next milestones
 
-1. **E2 — extraction baseline:** run the harness over the pilot labels and publish the baseline
-   report. The schema, scorer, exporter, harness and agent-reviewed labels exist; remaining are a
-   human spot-check of those labels, the third whole paper (`jlmr-onet-content-model`) and the
-   report itself. The run needs the cached public PDFs on a host that can download them.
+1. **E2 — extraction baseline:** the first pymupdf4llm baseline over the agent-reviewed pilot is
+   in [extraction-baseline-2026-11.md](docs/extraction-baseline-2026-11.md). The crop-OCR run and
+   the third whole paper (labels in #186) are included. Remaining are a human spot-check of the
+   labels, canonicalised equation scoring and quality/language calibration. The baseline's ranked defects (font-encoding glyphs,
+   inserted spaces, dropped real hyphens) are the first E3 candidates.
 2. **S1a — retrieval evidence:** owner-reviewed judgments, broader agent trials and budget/overlap
    sweeps on frozen, hashed Markdown. The harness and initial measurements already exist.
 3. **Z1 — compatibility:** supported-version matrix and tests, independently of extraction work.
@@ -57,7 +58,7 @@ Ownership: PDF-to-Markdown/reference fidelity. Detailed decisions and acceptance
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
 | **E1** | Internal artifact schema, strict fidelity checks and thin external benchmark adapter | Implemented (0.16.1): schemas, validator, scorer with defect-sensitivity tests, olmOCR-bench adapter; #166's human-review acceptance is met through E2 | — | [#166](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/166) |
-| **E2 / S3b** | Reviewed page/reference expectations, quality/language calibration and extraction baseline | Partial: manifest, exporter, run harness and agent-reviewed pilot labels (20 pages + 2 whole papers) shipped; human spot-check, third whole paper, baseline report and calibration pending | — | [#115](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/115) |
+| **E2 / S3b** | Reviewed page/reference expectations, quality/language calibration and extraction baseline | Partial: manifest, exporter, run harness, agent-reviewed pilot labels (20 pages + 3 whole papers, the third in #186) and the [first baseline](docs/extraction-baseline-2026-11.md) with a crop-OCR run done; human spot-check, canonicalised equation scoring and calibration pending | — | [#115](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/115) |
 | **E3 / S3a** | Source-preserving cleanup and isolated extractor comparisons | Partial: initial experiments retained defaults; new transforms/comparisons planned | E1, E2; S1a for retrieval impact | [#111](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/111) |
 | **E4** | Optional GROBID reference parsing and artifact-based validation | Planned | E1, reviewed reference expectations from E2 | [#83](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/83) extraction scope |
 

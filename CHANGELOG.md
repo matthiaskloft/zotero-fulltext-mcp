@@ -5,8 +5,16 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
+  strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
+
 ### Fixed
 
+- Extraction scorer version 5: observed text loses emphasis inside inline tags
+  (`R<sup>_m_</sup>`), nested emphasis (`**_x_**`) and single-backtick code spans, and observed
+  reference entries are compared with that markup removed. Benchmark-side only.
 - `ocr-images` no longer wraps equations in `$$` twice. glm-ocr already returns formula output as
   `$$ … $$`, and the extra wrapper left two empty math blocks with the LaTeX between them as plain
   text (#188). To repair enriched files, rerun `ocr-images --force`; it rebuilds them from the
