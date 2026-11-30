@@ -5,10 +5,10 @@ Benchmark-side only: not shipped, no dependency beyond package A. Every check is
 - ``strict``: exact characters. Signs, decimal points, operators, case and page numbers must
   survive, and tables must match cell by cell at the same grid position. Strict *transcription*
   does treat line wraps and runs of whitespace as equal, ignores block boundaries, and strips
-  Markdown markup from the *observed* text only (a heading marker at block start, bullet markers,
-  paired ``**``/``__`` and ``_`` emphasis, inline ``<sup>``/``<sub>``/``<u>``/``<i>``/``<b>``/
-  ``<em>``/``<strong>`` tags). Expected text, table cells, LaTeX and raw references are never
-  stripped. Block segmentation is scored separately (``text_segmentation``).
+  Markdown markup from the *observed* block text and raw reference entries only (a heading marker
+  at block start, bullet markers, paired ``**``/``__`` and ``_`` emphasis, single-backtick code
+  spans, inline ``<sup>``/``<sub>``/``<u>``/``<i>``/``<b>``/``<em>``/``<strong>`` tags). Expected
+  text, table cells, LaTeX and expected raw references are never stripped. Block segmentation is scored separately (``text_segmentation``).
 - ``tolerant``: the same check after NFKC and case folding as well (DOIs also lose their
   ``doi:``/URL prefix; table header flags are ignored), and whitespace before ``, . ; : ) ]`` and
   after ``( [`` is ignored (extractors insert a space at font changes). Labelled as such, reported as separate
@@ -78,6 +78,8 @@ _STRONG = re.compile(r"(?<![\w*])(\*\*|__)(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![\w*]
 _ITALIC = re.compile(r"(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])", re.S)
 # Inline HTML an extractor emits for superscripts, subscripts and font styles (no attributes).
 _INLINE_TAG = re.compile(r"</?(?:sup|sub|u|i|b|em|strong)\s*>", re.I)
+# A single-backtick code span (monospaced text such as a URL); the backticks are not printed.
+_CODE_SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _SPACE_BEFORE_PUNCT = re.compile(r"\s+(?=[,.;:)\]])")
 _SPACE_AFTER_OPEN = re.compile(r"(?<=[(\[])\s+")
 
@@ -108,8 +110,8 @@ def _loose_doi(text: str) -> str:
 def _strip_markup(text: str) -> str:
     """Markdown markup an extractor adds to *observed* block text: a heading marker at the start of
     the block, bullet markers (``-``, ``*``, ``+``, bullet) when the block's first line is a list
-    item, paired ``**``/``__`` and ``_`` emphasis, and inline ``<sup>``/``<sub>``/``<u>``/``<i>``/
-    ``<b>``/``<em>``/``<strong>`` tags. Ordered-list numbers are kept (they are printed text,
+    item, paired ``**``/``__`` and ``_`` emphasis, single-backtick code spans, and inline
+    ``<sup>``/``<sub>``/``<u>``/``<i>``/``<b>``/``<em>``/``<strong>`` tags. Ordered-list numbers are kept (they are printed text,
     like section numbers), single ``*``/``_`` are kept, and expected text is never passed through
     here. An expected text that itself starts with ``#`` or a bullet therefore cannot match."""
     heading = _HEADING_START.sub("", text, count=1)
@@ -121,6 +123,7 @@ def _strip_markup(text: str) -> str:
             text = "\n".join(_BULLET.sub("", line, count=1) for line in lines)
     # Emphasis before tags: removing ``<sup>`` first glues ``R<sup>_m_</sup>`` into ``R_m_``, whose
     # underscores then touch a word character. Italics before strong, so ``**_x_**`` unwraps fully.
+    text = _CODE_SPAN.sub(r"\1", text)
     return _INLINE_TAG.sub("", _STRONG.sub(r"\2", _ITALIC.sub(r"\1", text)))
 
 
@@ -1048,11 +1051,12 @@ def _position_ok(entry: dict[str, Any], cand: dict[str, Any], lenient: bool) -> 
 
 
 def _align(exp_entries: list[dict[str, Any]], obs_entries: list[dict[str, Any]], norm: Norm,
-           lenient: bool) -> dict[str, dict[str, Any]]:
-    """Expected entry id -> observed entry with the same raw text and page(s) (each used once)."""
+           seen: Norm, lenient: bool) -> dict[str, dict[str, Any]]:
+    """Expected entry id -> observed entry with the same raw text and page(s) (each used once).
+    ``seen`` is ``norm`` for observed text, so the extractor's Markdown markup is stripped first."""
     free: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for entry in sorted(obs_entries, key=lambda e: e["ordinal"]):
-        free[norm(entry["raw"])].append(entry)  # identical raw texts pair up in ordinal order
+        free[seen(entry["raw"])].append(entry)  # identical raw texts pair up in ordinal order
     aligned = {}
     for entry in sorted(exp_entries, key=lambda e: e["ordinal"]):
         bucket = free.get(norm(entry["raw"]), [])
@@ -1101,7 +1105,7 @@ def _check_references(exp: dict[str, Any], obs: dict[str, Any], out: _Checks) ->
     scored = [e for e in expected if e["id"] not in skipped]
     # Align against every expected entry, skipped ones too, so a correct observed entry whose
     # expected twin is unscored is neither a hit nor an "extra" that lowers precision.
-    aligned = {m: _align(expected, obs_entries, n, m == "tolerant") for m, n in _MODES}
+    aligned = {m: _align(expected, obs_entries, n, _OBS_NORMS[m], m == "tolerant") for m, n in _MODES}
     obs_chains = _chains(obs)
     claimed = {m: {b["id"] for seg in aligned[m].values() if "block_id" in seg
                    for b in _chain_index(obs_chains, seg["block_id"])} for m, _ in _MODES}

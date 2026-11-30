@@ -1675,11 +1675,23 @@ def test_wrong_parsed_fields_still_fail(exp, obs):
     ("**2. Les champignons** **_Penicillium_**", "2. Les champignons Penicillium"),
     ("**_both_** and _**both**_", "both and both"),
     ("x<sup>_1</sup>", "x_1"),
+    ("Accessed at `https://example.org/a_b`.", "Accessed at https://example.org/a_b."),
+    ("a ``literal`` b and an `unpaired", "a ``literal`` b and an `unpaired"),
 ])
 def test_observed_markup_stripping(observed, expected):
     from extraction.scorer import _strip_markup
 
     assert _strip_markup(observed) == expected
+
+
+def test_observed_reference_markup_is_stripped_before_alignment(exp, obs):
+    _entry(obs, "r1")["raw"] = "[1] A. Author. _Synthetic paper_. 2020."
+    _entry(obs, "r1")["raw_sha256"] = sha256_text(_entry(obs, "r1")["raw"])
+    assert ("reference_segmentation_recall", "r1") not in _failed(_rescore(exp, obs))
+    # A real transcription difference still fails.
+    _entry(obs, "r1")["raw"] = "[1] A. Author. _Synthetic papers_. 2020."
+    _entry(obs, "r1")["raw_sha256"] = sha256_text(_entry(obs, "r1")["raw"])
+    assert ("reference_segmentation_recall", "r1") in _failed(_rescore(exp, obs))
 
 
 def test_inline_tags_and_italics_are_stripped_from_observed_text_only(exp, obs):
