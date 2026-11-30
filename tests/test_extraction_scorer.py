@@ -1637,7 +1637,7 @@ def test_unassessed_pages_expected_text_cannot_claim_a_verified_blocks_occurrenc
     assert any(c["name"] == "text_precision" and c["subject"] == "hdB" and c["passed"] for c in score["checks"])
 
 
-# --- scorer version 4: field-less observations, inline markup, span-boundary spaces -------------
+# --- scorer version 4: field-less observations, inline markup, span-boundary spaces; 5: nested markup
 
 
 def test_observation_without_parsed_fields_is_not_scored_rather_than_failed(exp, obs):
@@ -1669,11 +1669,33 @@ def test_wrong_parsed_fields_still_fail(exp, obs):
     ("a _ b _ c", "a _ b _ c"),
     ("a * b and *single*", "a * b and *single*"),
     ("_unpaired", "_unpaired"),
+    # scorer version 5: emphasis inside inline tags, and nested emphasis
+    ("from R<sup>_m_</sup> _×_ R<sup>_d_</sup>", "from Rm × Rd"),
+    ("_a_<sup>2</sup> + _b_<sub>i</sub>", "a2 + bi"),
+    ("**2. Les champignons** **_Penicillium_**", "2. Les champignons Penicillium"),
+    ("**_both_** and _**both**_", "both and both"),
+    ("x<sup>_1</sup>", "x_1"),
+    ("Accessed at `https://example.org/a_b`.", "Accessed at https://example.org/a_b."),
+    # A code span's content is literal: it is not further stripped as markup.
+    ("call `__init__` here", "call __init__ here"),
+    ("raw `<sup>2</sup>` tag", "raw <sup>2</sup> tag"),
+    ("`_a_` and _b_ and `**c**`", "_a_ and b and **c**"),
+    ("a ``literal`` b and an `unpaired", "a ``literal`` b and an `unpaired"),
 ])
 def test_observed_markup_stripping(observed, expected):
     from extraction.scorer import _strip_markup
 
     assert _strip_markup(observed) == expected
+
+
+def test_observed_reference_markup_is_stripped_before_alignment(exp, obs):
+    _entry(obs, "r1")["raw"] = "[1] A. Author. _Synthetic paper_. 2020."
+    _entry(obs, "r1")["raw_sha256"] = sha256_text(_entry(obs, "r1")["raw"])
+    assert ("reference_segmentation_recall", "r1") not in _failed(_rescore(exp, obs))
+    # A real transcription difference still fails.
+    _entry(obs, "r1")["raw"] = "[1] A. Author. _Synthetic papers_. 2020."
+    _entry(obs, "r1")["raw_sha256"] = sha256_text(_entry(obs, "r1")["raw"])
+    assert ("reference_segmentation_recall", "r1") in _failed(_rescore(exp, obs))
 
 
 def test_inline_tags_and_italics_are_stripped_from_observed_text_only(exp, obs):
