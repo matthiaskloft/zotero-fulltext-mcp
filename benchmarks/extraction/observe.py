@@ -36,7 +36,7 @@ from typing import Any
 from .records import options_sha256, sha256_bytes, sha256_text, validate_record
 
 OBSERVER_NAME = "extraction-observe"
-OBSERVER_VERSION = "2"
+OBSERVER_VERSION = "3"
 DEFAULT_TIMEOUT_S = 600
 # A folio is digits or a strict roman numeral below 400 (no m/d, so "mix", "mild", "civil" are words).
 _ROMAN = r"(?:c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
@@ -260,6 +260,22 @@ def parse_equation(raw: str) -> str:
     return body.strip()
 
 
+_TAG = re.compile(r"\\tag\*?\s*\{([^{}]*)\}")
+
+
+def equation_payload(raw: str) -> dict[str, Any]:
+    """Display-equation payload: the LaTeX, with a ``\\tag{n}`` moved into ``number`` as ``(n)``
+    (the printed equation number is a separate field in the schema, not formula content)."""
+    latex = parse_equation(raw)
+    payload: dict[str, Any] = {"display": True}
+    tag = _TAG.search(latex)
+    if tag:
+        payload["number"] = f"({tag.group(1).strip()})"
+        latex = (latex[:tag.start()] + latex[tag.end():]).strip()
+    payload["latex"] = latex
+    return payload
+
+
 def _item_spans(raw: _Raw, text: str) -> list[tuple[int, int]]:
     """List items inside one list raw block: each marker line opens an item."""
     items: list[list[int]] = []
@@ -430,7 +446,7 @@ def build_page_blocks(
                 block["table"] = table
         elif raw.type == "equation":
             block = new_block("equation", raw.start, raw.end)
-            block["equation"] = {"latex": parse_equation(raw_text), "display": True}
+            block["equation"] = equation_payload(raw_text)
         elif raw.type == "figure":
             block = new_block("figure", raw.start, raw.end)
             block["graphic"] = {"kind": "image" if raw.lines[0].lstrip().startswith("![") else "figure"}

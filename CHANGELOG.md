@@ -15,6 +15,11 @@ All notable changes to this project are documented here. Format loosely follows
 - Extraction scorer version 5: observed text loses emphasis inside inline tags
   (`R<sup>_m_</sup>`), nested emphasis (`**_x_**`) and single-backtick code spans, and observed
   reference entries are compared with that markup removed. Benchmark-side only.
+- Extraction scorer version 6 and observer version 3: equations are compared as canonical LaTeX.
+  Strict mode erases only spellings that print identically (whitespace, spacing commands, delimiter
+  sizing, redundant braces, primes, distributed font commands); tolerant mode also ignores fonts
+  and multi-line layout. The observer moves `	ag{n}` into the equation number, and the OCR
+  recognition matcher ignores the spacing glm-ocr adds. Benchmark-side only.
 
 ## [0.17.0] - 2026-11-24
 

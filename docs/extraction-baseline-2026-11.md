@@ -135,7 +135,7 @@ layer) is reported as a separate slice, as decided on #186.
 | Text presence, native-text pages | 418 | 0.60 | 0.60 |
 | Text precision, native-text pages (characters) | 140k / 153k | 0.51 | 0.47 |
 | Caption precision | 18 / 44 | 0.56 | 0.18 |
-| Equation match | 26 | 0.00 | 0.00 |
+| Equation match (scorer version 6; tolerant in brackets) | 26 | 0.00 | 0.42 (0.58) |
 | Reference segmentation recall | 171 | 0.73 | 0.73 |
 | Table cells | 667 | 0.18 | 0.18 |
 | **Text presence, `jlmr` scanned pages** | 154 | **0.12** | **0.71** |
@@ -149,13 +149,24 @@ cells fall from 0.61 to 0.18 because most of `jlmr`'s 543 cells are not recovere
 - **Native-text pages:** no gain in presence. Text precision and caption precision drop because
   the OCR'd text inside figures is scored as invented content: by the labelling convention, text
   inside figures is not recorded.
-- **Equations:** every expected equation that has a crop now arrives with LaTeX (21 of 21; the
-  `naca` scan yields no crops), but none matches the exact string. Most differences are notation:
-  spacing, `_ {i}` against `_i`, `\tag {6}` instead of a separate number, `A ^ {\prime}` against
-  `A'`. Some are real recognition errors: `\mathbf {v}` for `\boldsymbol{\nu}`, bold dropped from
-  `\Lambda`. Exact string matching cannot separate the two. Equation scoring needs canonicalised
-  LaTeX (whitespace, optional braces, `\tag` moved to the number field) or a render-based check
-  such as olmOCR-bench's before it can compare OCR models.
+- **Equations:** every expected equation that has a crop arrives with LaTeX (21 of 21; the
+  `naca` scan yields no crops). Under exact string matching none matched, because most
+  differences were notation that prints the same: spacing, `_ {i}` against `_i`, `\tag {6}`
+  instead of a separate number, `A ^ {\prime}` against `A'`. Scorer version 6 compares canonical
+  LaTeX instead:
+  - **Strict:** erases only differences that print identically: whitespace, spacing commands,
+    delimiter sizing, redundant single-token braces, primes, `\dots`/`...`, `\mid`/`|`, and
+    distributed font commands. Observer version 3 moves `\tag` into the equation number.
+  - **Tolerant:** also ignores font commands and multi-line layout environments.
+
+  With that, 11 of the 21 OCR'd equations match strictly and 15 tolerantly. Every remaining
+  tolerant failure is a real misreading: `v` for `\nu`, `\theta` for `\vartheta`, `1` for
+  `\Gamma` or `I`, `a` for `\alpha`, `\dot\Psi` for `\hat\Psi`. The OCR run's observations came
+  from observer version 2 and were rescored after applying observer 3's `\tag` handling, which is
+  that observer's only change. The same normalisation in the recognition token matcher raises
+  `glm-ocr:q8_0` on the synthetic corpus from 69.5% to 93.2% of tokens. The four remaining misses
+  print identically (`pmatrix` against `\left(\begin{array}`, `\text` against `\mathrm`) and
+  would need a render-based check such as olmOCR-bench's.
 - **Cost:** the OCR run took 34 minutes against 2 minutes without OCR. `stam-iron-pnictides` alone
   took 16 minutes, mostly figure crops whose answers looped to 11–12k tokens before the
   8,000-character cap discarded the excess. #187 proposes stopping such answers early.
@@ -174,9 +185,8 @@ baseline (E3) before any default changes:
    section state is known, before using caption or page-scoped reference metrics to compare
    extractors.
 
-Remaining E2 work: the human spot-check of the agent labels (the `jlmr` scanned pages first),
-canonicalised equation scoring, and calibration of the quality/language heuristics against these
-labels.
+Remaining E2 work: the human spot-check of the agent labels (the `jlmr` scanned pages first) and
+calibration of the quality/language heuristics against these labels.
 
 ## Reproducing
 

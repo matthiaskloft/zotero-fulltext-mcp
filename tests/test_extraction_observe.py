@@ -712,3 +712,13 @@ def test_continuation_block_is_chained_and_validates_across_pages(monkeypatch):
     (entry,) = res.observation["references"]["entries"]
     assert entry["block_id"] == blocks[0]["id"] and entry["end_page"] == 2
     assert entry["doi"] == {"status": "present", "value": "10.1234/abc.5"}
+
+
+@pytest.mark.parametrize("raw,latex,number", [
+    ("$$\n" r"\mathbf {y} _ {i} = \varepsilon_ {i}. \tag {6}" "\n$$", r"\mathbf {y} _ {i} = \varepsilon_ {i}.", "(6)"),
+    ("$$\n" r"E = mc^2 \tag{2a}" "\n$$", "E = mc^2", "(2a)"),
+    ("$$\nE = mc^2\n$$", "E = mc^2", None),
+])
+def test_equation_tag_becomes_the_printed_number(raw, latex, number):
+    payload = observe.equation_payload(raw)
+    assert payload["latex"] == latex and payload.get("number") == number and payload["display"] is True
