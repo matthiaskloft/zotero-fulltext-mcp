@@ -158,7 +158,8 @@ cells fall from 0.61 to 0.18 because most of `jlmr`'s 543 cells are not recovere
     delimiter sizing, redundant single-token braces, primes, `\dots`/`...`, `\mid`/`|`, and
     distributed font commands. Spaces inside `\text{…}` print and are kept. Observer version 3
     moves `\tag` into the equation number.
-  - **Tolerant:** also ignores font commands and multi-line layout environments.
+  - **Tolerant:** also ignores font commands and multi-line layout (alignment marks and line
+    breaks), but keeps the cell separators of matrices, `cases` and multi-column arrays.
 
   With that, 11 of the 21 OCR'd equations match strictly and 15 tolerantly. Every remaining
   tolerant failure is a real misreading: `v` for `\nu`, `\theta` for `\vartheta`, `1` for

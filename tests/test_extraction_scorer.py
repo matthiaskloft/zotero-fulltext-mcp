@@ -982,7 +982,15 @@ def test_latex_canonicalisation_keeps_real_differences(exp, obs, observed):
     (r"\text{for  all}", r"\text {for all}", True, True),
     (r"\textbf{if}", r"\text{if}", False, True),
     (r"\begin{aligned}{x+y}&=z\end{aligned}", r"\begin{aligned}{q}&=z\end{aligned}", False, False),
-    (r"\begin{array}{l} a \\ b \end{array}", r"\begin{aligned} a \\ b \end{aligned}", False, True),
+    (r"\begin{array}{l} a \end{array}", r"\begin{aligned} a \end{aligned}", False, True),
+    (r"\begin{array}{l} a=b \\ =c \end{array}", r"\begin{aligned} a&=b \\ &=c \end{aligned}", False, True),
+    # Alignment points and line breaks are layout only outside matrices, cases and arrays.
+    (r"\begin{aligned}a&=b\\c&=d\end{aligned}", r"a=b c=d", False, True),
+    (r"\begin{pmatrix}a&b\\c&d\end{pmatrix}", r"\begin{pmatrix}a&b&c&d\end{pmatrix}", False, False),
+    (r"\begin{cases}a&x>0\\b&x\le0\end{cases}", r"\begin{cases}a&x>0&b&x\le0\end{cases}", False, False),
+    (r"\begin{array}{cc}a&b\\c&d\end{array}", r"\begin{array}{cccc}a&b&c&d\end{array}", False, False),
+    (r"\begin{aligned}A&=\begin{pmatrix}a\\b\end{pmatrix}\end{aligned}", r"A=\begin{pmatrix}a&b\end{pmatrix}",
+     False, False),
     (r"\mathbf{x_i}", r"x_i", False, True),
     (r"\boldsymbol{\Sigma}_{i}", r"\Sigma_i", False, True),
 ])

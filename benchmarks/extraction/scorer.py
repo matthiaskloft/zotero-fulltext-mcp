@@ -907,6 +907,9 @@ _LATEX_SYNONYMS = {"\\dfrac": "\\frac", "\\tfrac": "\\frac", "\\to": "\\rightarr
 # they say: ignored in tolerant mode only.
 _LATEX_LAYOUT_ENVS = frozenset({"aligned", "align", "align*", "array", "split", "gathered", "gather",
                                 "gather*", "eqnarray", "eqnarray*", "multline", "multline*"})
+# Where & and \\ are only alignment: at top level, directly inside these, and in a one-column array.
+# In a matrix, cases or wider array they separate cells, so they stay (a 2x2 matrix is not a 1x4 one).
+_LATEX_ALIGNMENT_ONLY_ENVS = _LATEX_LAYOUT_ENVS - {"array"}
 # Math font commands. A multi-letter argument is distributed (\mathbf{Kx} prints as \mathbf{K}\mathbf{x});
 # tolerant mode drops the font altogether (bold vector versus italic scalar is a real difference strictly).
 _LATEX_FONTS = frozenset({"\\mathbf", "\\boldsymbol", "\\bm", "\\mathrm", "\\mathit", "\\mathsf", "\\mathtt",
@@ -936,6 +939,7 @@ def _canon_latex(latex: str, *, tolerant: bool = False) -> str:
         elif t not in _LATEX_SPACING:
             tokens.append(_LATEX_SYNONYMS.get(t, t))
     out: list[str] = []
+    envs: list[str] = []  # enclosing environments, innermost last
     i = 0
     while i < len(tokens):
         t = tokens[i]
@@ -943,17 +947,25 @@ def _canon_latex(latex: str, *, tolerant: bool = False) -> str:
             out.append("\\dots")
             i += 3
             continue
-        if tolerant and t in ("\\begin", "\\end") and i + 1 < len(tokens) and tokens[i + 1] == "{":
+        if t in ("\\begin", "\\end") and i + 1 < len(tokens) and tokens[i + 1] == "{":
             end = _group_end(tokens, i + 1)
             env = "".join(tokens[i + 2:end]) if end is not None else ""
-            if end is not None and env in _LATEX_LAYOUT_ENVS:
+            if t == "\\begin":
+                # glm-ocr writes multi-line displays as \begin{array}{l} ... \\ ... : one column is layout.
+                spec_end = _group_end(tokens, end + 1) if env == "array" and end is not None else None
+                one_column = spec_end is not None and tokens[end + 1] == "{" and tokens[end + 2:spec_end] in (
+                    ["l"], ["c"], ["r"])
+                envs.append("aligned" if one_column else env)
+            elif envs:
+                envs.pop()
+            if tolerant and end is not None and env in _LATEX_LAYOUT_ENVS:
                 i = end + 1
                 # Only array takes a column spec ({l}); in aligned etc. a leading group is formula content.
                 if t == "\\begin" and env == "array" and i < len(tokens) and tokens[i] == "{":
                     spec_end = _group_end(tokens, i)
                     i = spec_end + 1 if spec_end is not None else i
                 continue
-        if tolerant and t in ("&", "\\\\"):
+        if tolerant and t in ("&", "\\\\") and (not envs or envs[-1] in _LATEX_ALIGNMENT_ONLY_ENVS):
             i += 1
             continue
         if t == "\\tag" and i + 1 < len(tokens) and tokens[i + 1] == "{":  # a number, not formula content
