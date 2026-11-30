@@ -1717,6 +1717,10 @@ def test_wrong_parsed_fields_still_fail(exp, obs):
     ("**_both_** and _**both**_", "both and both"),
     ("x<sup>_1</sup>", "x_1"),
     ("Accessed at `https://example.org/a_b`.", "Accessed at https://example.org/a_b."),
+    # A code span's content is literal: it is not further stripped as markup.
+    ("call `__init__` here", "call __init__ here"),
+    ("raw `<sup>2</sup>` tag", "raw <sup>2</sup> tag"),
+    ("`_a_` and _b_ and `**c**`", "_a_ and b and **c**"),
     ("a ``literal`` b and an `unpaired", "a ``literal`` b and an `unpaired"),
 ])
 def test_observed_markup_stripping(observed, expected):
