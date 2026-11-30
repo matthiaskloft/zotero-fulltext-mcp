@@ -1729,7 +1729,7 @@ class LibraryStatusToolTests(unittest.TestCase):
             secret = root / "Zotero" / "zotero.sqlite"
 
             with patch(
-                "zotero_pdf_text.library.load_attachment_inventory",
+                "zotero_pdf_text.library.load_attachment_inventory_with_version",
                 side_effect=SnapshotUnstableError(
                     f"{secret} kept changing while it was being copied (3 attempts)."
                 ),
@@ -1828,7 +1828,7 @@ class LibraryStatusToolTests(unittest.TestCase):
             self._write_snapshot(config)
 
             with patch(
-                "zotero_pdf_text.library.load_attachment_inventory",
+                "zotero_pdf_text.library.load_attachment_inventory_with_version",
                 side_effect=SnapshotUnstableError(f"{root} kept changing"),
             ):
                 degraded = server.tools["library_status"]()
@@ -1968,7 +1968,7 @@ class LibraryStatusToolTests(unittest.TestCase):
             self._write_snapshot(config)
 
             with patch(
-                "zotero_pdf_text.library.load_attachment_inventory",
+                "zotero_pdf_text.library.load_attachment_inventory_with_version",
                 side_effect=SnapshotUnstableError(f"{root} kept changing"),
             ):
                 response = server.tools["library_status"]()
@@ -1992,7 +1992,7 @@ class LibraryStatusToolTests(unittest.TestCase):
             self._write_snapshot(config)
 
             with patch(
-                "zotero_pdf_text.library.load_attachment_inventory",
+                "zotero_pdf_text.library.load_attachment_inventory_with_version",
                 side_effect=SnapshotUnstableError(f"{root} kept changing"),
             ):
                 library = server.tools["library_status"]()["library"]

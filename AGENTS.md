@@ -98,6 +98,8 @@ after changing `pyproject.toml` dependencies; commit the updated lockfile in the
 5. Run the live Zotero test against the test profile (`pytest -m live_zotero`, see
    `docs/live-zotero-test.md`). If the Zotero bridge code in `bibtex.py` changed since the last
    release, run it with `ZOTERO_LIVE_RECORD=1` and commit the re-recorded, reviewed fixtures.
+   If Zotero has shipped a release since the last one, follow "When Zotero ships a new release"
+   in `docs/zotero-compatibility.md` and update its matrix.
 6. Once merged to `master` and CI is green, tag the merged release commit and push the tag:
    `git tag vX.Y.Z <merged-commit>` then `git push origin vX.Y.Z`. The release workflow reruns
    CI/live tests, validates the built distributions, and waits for the `pypi` environment approval

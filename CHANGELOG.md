@@ -7,6 +7,13 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Zotero version detection (Z1, #137): `library_status` (CLI and MCP) and `check-setup` report
+  which Zotero last opened the database, its userdata schema and compatibility level, and warn
+  when the schema is newer than verified or older than Zotero 7. Every database read is now
+  tested against the table shapes of Zotero 7.0.32, 8.0.5, 9.0.6 and 10.0.9. Support policy and
+  matrix in `docs/zotero-compatibility.md`.
+- The live Zotero container takes the Zotero release as a build argument (`ZOTERO_VERSION`,
+  `ZOTERO_SHA256`), and CI now runs the live tests against both Zotero 9.0.6 and 10.0.8.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 

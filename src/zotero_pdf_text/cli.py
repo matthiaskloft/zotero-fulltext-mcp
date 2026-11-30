@@ -61,7 +61,7 @@ from .fts import (
     search_fts,
 )
 from .ingestion import dry_run_ingest, ingest_approved
-from .zotero_db import SnapshotUnsafeError, SnapshotUnstableError
+from .zotero_db import SnapshotUnsafeError, SnapshotUnstableError, snapshot_for_reading
 from .zotero_metadata import with_zotero_metadata
 from .indexer import load_indexed_keys
 from .library import (
@@ -2570,6 +2570,9 @@ def _print_library_status(status: LibraryStatus) -> None:
     print(f"Published generation: {status.get('generation_id') or '(none published)'}")
     print(f"Last published: {status.get('last_published_at') or '(unknown)'}")
     print(f"Mode: {'full (source PDFs hashed)' if status.get('full_audit') else 'metadata only'}")
+    zotero_version = status.get("zotero_version")
+    if zotero_version:
+        print(f"Zotero database: {_describe_zotero_version(zotero_version)}")
     if status.get("inventory_available"):
         print(f"Attachments compared: {status['total_items']}")
     else:
@@ -2594,6 +2597,8 @@ def _print_library_status(status: LibraryStatus) -> None:
         )
         if status.get("inventory_error"):
             print(f"  Reason: {status['inventory_error']}")
+    if zotero_version and zotero_version.get("warning"):
+        print(f"Warning: {zotero_version['warning']}")
     if status.get("ineligible_items"):
         print(
             f"{status['ineligible_items']} attachment(s) are unverified or unmapped and are "
@@ -2609,6 +2614,14 @@ def _print_library_status(status: LibraryStatus) -> None:
         "These are source-library health counts, not index statistics. For what the published "
         "generation itself holds, run `index-stats`; for the attachments behind each count, run "
         "`audit-library`."
+    )
+
+
+def _describe_zotero_version(version: dict[str, object]) -> str:
+    release = version.get("last_opened_by") or "an unrecorded Zotero version"
+    return (
+        f"last opened by {release} (userdata schema {version.get('userdata_schema')}, "
+        f"compatibility {version.get('compatibility')}): {version.get('status')}"
     )
 
 
@@ -2721,6 +2734,8 @@ def run_setup_checks(config_path: Path, *, require_mcp: bool = False) -> list[Se
         ("zotero.sqlite", config.zotero_sqlite),
     ):
         results.append(SetupCheckResult(name, path.exists(), str(path), required=True))
+    if config.zotero_sqlite.is_file():
+        results.append(_check_zotero_version(config.zotero_sqlite))
 
     output_ok, output_detail = _check_output_root_writable(config.output_root)
     results.append(SetupCheckResult("output_root", output_ok, output_detail, required=True))
@@ -2748,6 +2763,26 @@ def run_setup_checks(config_path: Path, *, require_mcp: bool = False) -> list[Se
 
 
 _EXTRA_MODULES = (("mcp", "mcp"), ("zotero-write", "pyzotero"))
+
+
+def _check_zotero_version(zotero_sqlite: Path) -> SetupCheckResult:
+    """Report which Zotero last opened the database; warn, never fail.
+
+    Reads a throwaway copy, like the audit, so nothing is written next to the live database.
+    """
+    from .zotero_version import SUPPORTED, read_zotero_db_version_at
+
+    try:
+        with snapshot_for_reading(zotero_sqlite) as snapshot:
+            version = read_zotero_db_version_at(snapshot)
+    except (SnapshotUnsafeError, SnapshotUnstableError, OSError, sqlite3.DatabaseError) as exc:
+        return SetupCheckResult(
+            "zotero_version", False, f"could not read: {type(exc).__name__}: {exc}", required=False
+        )
+    detail = _describe_zotero_version(version.to_dict())
+    if version.warning:
+        detail = f"{detail}. {version.warning}"
+    return SetupCheckResult("zotero_version", version.status == SUPPORTED, detail, required=False)
 
 
 def _install_health_checks() -> list[SetupCheckResult]:

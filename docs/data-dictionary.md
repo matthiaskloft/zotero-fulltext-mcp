@@ -586,6 +586,10 @@ Two counts sit outside the status vocabulary and explain it:
   `source_changed` cannot be evaluated at all. Until those records are reconverted, a low
   `source_changed` count means *not measured*, not *not drifted*.
 
+`audit-library --json` also carries `zotero_version`, the same object `library_status` reports
+(see [library_status](#library_status)): which Zotero last opened the database and whether its
+schema is verified. It is null when Zotero's database could not be read.
+
 ### Provenance Reconversion Plan
 
 `plan-provenance-reconvert` writes `plan.json` (and `plan.csv`, one row per record with `bucket`,
@@ -908,6 +912,13 @@ exception's own message: `SnapshotUnstableError` and `SnapshotUnsafeError` both 
 Zotero database path, and this surface does not carry local paths. The type is retained because
 it is what distinguishes a database that would not hold still (close Zotero and ask again) from
 a permission or schema failure (retrying will not help).
+
+`zotero_version` holds the version stamps Zotero wrote into the audited database:
+`last_opened_by` (release string of the last Zotero that opened it), `userdata_schema`,
+`compatibility`, `status` (`supported`, `newer_than_verified`, `older_than_supported` or
+`unknown`) and `warning` (null when supported). It is read from the same copy as the inventory
+and is null whenever `inventory_available` is false. The CLI's `library-status --json` carries the
+same object under the same key. See [Zotero compatibility](zotero-compatibility.md).
 
 Other `library` fields: `snapshot_time`, `snapshot_run_id` (the run directory's name, never its
 path), `snapshot_age_seconds`, `audited_generation_id`, `counts`, `counts_overlap` (always

@@ -21,8 +21,12 @@ ZotMoov, Python and the locked project dependencies. No host Zotero installation
 config, account or PDF folder is mounted. No ports are published. The Docker build context
 uses an allowlist so personal configs and local environments are not sent to the builder.
 The container runs as an unprivileged user, with automatic sync and application updates disabled.
-Zotero 9.0.6, debug-bridge 3.0.1 and ZotMoov 1.2.32 are pinned and checksum-verified. The Python
-base image is pinned by digest. Update the versions and checksums in the Dockerfile together.
+Zotero 9.0.6 (the default), debug-bridge 3.0.1 and ZotMoov 1.2.32 are pinned and
+checksum-verified. The Python base image is pinned by digest. Update the versions and checksums
+in the Dockerfile together. To test another Zotero release, pass its version and pinned checksum
+as `ZOTERO_VERSION` and `ZOTERO_SHA256`, and use a separate Compose project so it gets a fresh
+profile; see [Zotero compatibility](zotero-compatibility.md) for the tested pairs. CI runs every
+live-tested release.
 
 The default tests seed two synthetic papers through the **real Zotero API**, import real PDFs,
 wait for real ZotMoov to turn them into linked attachments, check duplicate detection through

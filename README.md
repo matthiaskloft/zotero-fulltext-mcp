@@ -39,6 +39,10 @@ The MCP server never writes to Zotero, and tools that change converted text are 
 
 ## Recommended Zotero setup
 
+Supported Zotero releases: 7.0 through 10.0.9; see the
+[compatibility matrix](docs/zotero-compatibility.md) for what is schema-verified and live-tested.
+`check-setup` and `library_status` report which Zotero last opened your database.
+
 Use a **personal Zotero library with linked PDF attachments**, managed by ZotMoov, plus
 Better BibTeX and its separate debug-bridge plugin. This gives you an everyday workflow for
 adding papers, organizing PDFs, searching their text, and exporting citations.
@@ -282,6 +286,7 @@ Normal PDF conversion, timeout retries and experimental local-service image OCR 
 - [Operations](docs/operations.md) — CLI commands, resume, audits, repairs, and experimental image OCR.
 - [MCP tool reference](docs/mcp-tools.md) — tool contracts and agent guidance.
 - [Architecture](docs/architecture.md) and [data dictionary](docs/data-dictionary.md) — pipeline design and schemas.
+- [Zotero compatibility](docs/zotero-compatibility.md) — supported Zotero releases and how they are verified.
 - [Contribution policy](CONTRIBUTING.md) — issues welcome; pull requests by invitation only.
 - [Developer guide](docs/contributing.md) — development, test workflows, privacy checks, and repository history.
 - [Releasing](docs/releasing.md) — maintainer release procedure.

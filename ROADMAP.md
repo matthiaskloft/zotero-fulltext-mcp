@@ -86,12 +86,12 @@ repeated headers and assembled context retain source mappings and count toward c
 ### Zotero compatibility and evidence
 
 Ownership: tested Zotero integration and source-linked annotation evidence. Current container tests
-pin Zotero 9.0.6; a version-support matrix is still needed. Keep search normalization (Z3) distinct
+run Zotero 9.0.6 and 10.0.8; the [support matrix](docs/zotero-compatibility.md) records what is verified. Keep search normalization (Z3) distinct
 from transcription repair (E3), and coordinate index rebuilds with S4-lexical where useful.
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
-| **Z1** | Zotero 7/10, plugin and OS support matrix; runtime version detection and versioned fixture/live tests | Planned extension of existing pinned/live tests | — | [#137](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/137) |
+| **Z1** | Zotero 7/10, plugin and OS support matrix; runtime version detection and versioned fixture/live tests | Partial: runtime version detection, schema fixtures for 7.0–10.0.9, live tests on 9.0.6 and 10.0.8 in CI, and a [support matrix](docs/zotero-compatibility.md); Better BibTeX version matrix and HTTP-header detection pending | — | [#137](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/137) |
 | **Z2** | Investigate synced full-text as fallback/cross-check; deliver a recommendation | Planned investigation | Z1 | [#136](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/136) |
 | **Z3** | Evaluate broader Unicode/typographic normalization and CJK matching | Planned; baseline folding exists, previous normalization experiment retained defaults | Retrieval regression evidence | [#138](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/138) |
 | **Z4** | Searchable read-only highlights/annotation notes/colours linked to source chunks | Planned | Z1, stable source spans from S4-structure | [#139](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/139) |

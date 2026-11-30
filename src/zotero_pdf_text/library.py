@@ -49,6 +49,7 @@ from .artifacts import (
 from .config import ProjectConfig
 from .identity import resolve_attachment_paths
 from .zotero_db import AttachmentRecord, load_attachment_records, snapshot_for_reading
+from .zotero_version import read_zotero_db_version_at
 
 # --------------------------------------------------------------------------------------
 # Status vocabulary
@@ -583,6 +584,9 @@ class LibraryAudit:
     # never will. `SnapshotUnstableError` carries the only actionable recovery instruction the
     # audit has, and dropping it made that instruction unreachable.
     inventory_error: str | None = None
+    # Zotero's own version stamps, read from the same snapshot as the inventory (see
+    # `zotero_version.ZoteroDbVersion.to_dict`); None whenever the inventory could not be read.
+    zotero_version: dict[str, object] | None = None
 
     def items_with(self, status: str) -> tuple[AuditItem, ...]:
         return tuple(item for item in self.items if item.has(status))
@@ -599,6 +603,7 @@ class LibraryAudit:
             "counts_overlap": True,
             "inventory_available": self.inventory_available,
             "inventory_error": self.inventory_error,
+            "zotero_version": self.zotero_version,
             "ineligible_items": self.ineligible_items,
             "source_provenance_unknown": self.source_provenance_unknown,
         }
@@ -793,8 +798,9 @@ def audit_library(
     inventory: dict[str, AttachmentRecord] = {}
     inventory_available = False
     inventory_error: str | None = None
+    zotero_version: dict[str, object] | None = None
     try:
-        inventory = load_attachment_inventory(config.zotero_sqlite)
+        inventory, zotero_version = load_attachment_inventory_with_version(config.zotero_sqlite)
         inventory_available = True
     except Exception as exc:
         # Broad on purpose -- every failure here degrades to the same partial audit -- but the
@@ -846,6 +852,7 @@ def audit_library(
         items=tuple(items),
         inventory_available=inventory_available,
         inventory_error=inventory_error,
+        zotero_version=zotero_version,
         ineligible_items=sum(
             1 for item in items
             if not item.canonical_eligible and not item.has(STATUS_MAPPING_AMBIGUOUS)
@@ -993,6 +1000,7 @@ class LibraryStatus(TypedDict):
     health: dict[str, int]
     inventory_available: bool
     inventory_error: str | None
+    zotero_version: dict[str, object] | None
     ineligible_items: int
     source_provenance_unknown: int
     counts_overlap: bool
@@ -1024,6 +1032,7 @@ def library_status(
         "health": dict(audit.status_counts),
         "inventory_available": audit.inventory_available,
         "inventory_error": audit.inventory_error,
+        "zotero_version": audit.zotero_version,
         "ineligible_items": audit.ineligible_items,
         "source_provenance_unknown": audit.source_provenance_unknown,
         "counts_overlap": True,
@@ -1066,6 +1075,16 @@ def load_mapping_snapshot(mapping_report: Path) -> dict[str, list[dict[str, obje
 def load_attachment_inventory(zotero_sqlite: Path) -> dict[str, AttachmentRecord]:
     """Every PDF attachment Zotero represents, keyed by attachment key.
 
+    See `load_attachment_inventory_with_version`, which this wraps.
+    """
+    return load_attachment_inventory_with_version(zotero_sqlite)[0]
+
+
+def load_attachment_inventory_with_version(
+    zotero_sqlite: Path,
+) -> tuple[dict[str, AttachmentRecord], dict[str, object]]:
+    """The attachment inventory plus Zotero's version stamps, both from one database copy.
+
     Read-only, and the authority on membership. The mapping snapshot cannot serve that role: the
     mapper walks source files on disk and emits a row per *file*, so an attachment whose PDF has
     been moved or deleted simply never appears in it. Inferring membership from the snapshot
@@ -1085,12 +1104,13 @@ def load_attachment_inventory(zotero_sqlite: Path) -> dict[str, AttachmentRecord
     # option that is both complete and genuinely non-writing.
     with snapshot_for_reading(Path(zotero_sqlite)) as snapshot:
         records = load_attachment_records(snapshot)
+        version = read_zotero_db_version_at(snapshot)
     inventory: dict[str, AttachmentRecord] = {}
     for record in records:
         key = (record.attachment_key or "").strip()
         if key and _is_pdf_attachment(record):
             inventory[key] = record
-    return inventory
+    return inventory, version.to_dict()
 
 
 def _is_pdf_attachment(record: AttachmentRecord) -> bool:

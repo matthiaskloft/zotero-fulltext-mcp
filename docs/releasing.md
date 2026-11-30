@@ -113,7 +113,7 @@ build under the same version or move a published tag. Existing GitHub releases a
 | A GitHub release draft already exists | The workflow fails rather than treating the draft as a completed release. Inspect the draft's tag, notes and assets; finish uploading the checked distributions and publish it manually. An interrupted asset upload may have left only some files attached. Do not repeat the successful PyPI upload. |
 
 Build artifacts are named `release-distributions` and `release-notes` on the workflow run.
-Real-Zotero diagnostics are in `live-zotero-results`. Keep these available when investigating
+Real-Zotero diagnostics are in `live-zotero-results-<zotero version>`, one per tested release. Keep these available when investigating
 failures. Do not merge unrelated fixes or replace artifacts while an existing release run is
 waiting for approval; cancel that run and prepare another reviewed version if the release changes.
 

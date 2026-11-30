@@ -1940,6 +1940,7 @@ class LibraryStatusCliTests(unittest.TestCase):
             | {"current": 9, "unindexed": 2, "source_changed": 1},
             "inventory_available": True,
             "inventory_error": None,
+            "zotero_version": None,
             "ineligible_items": 3,
             "source_provenance_unknown": 4,
             "counts_overlap": True,
@@ -2077,6 +2078,21 @@ class LibraryStatusCliTests(unittest.TestCase):
         _, stdout, _, _ = self._run([], status=status)
 
         self.assertIn("not a library total", stdout)
+
+    def test_the_zotero_version_and_its_warning_are_printed(self):
+        status = self._status(
+            zotero_version={
+                "last_opened_by": "11.0.0",
+                "userdata_schema": 140,
+                "compatibility": 10,
+                "status": "newer_than_verified",
+                "warning": "This Zotero database is newer than verified.",
+            }
+        )
+        _, stdout, _, _ = self._run([], status=status)
+
+        self.assertIn("Zotero database: last opened by 11.0.0 (userdata schema 140", stdout)
+        self.assertIn("Warning: This Zotero database is newer than verified.", stdout)
 
     def test_the_total_is_printed_plainly_when_zotero_was_read(self):
         _, stdout, _, _ = self._run([])
