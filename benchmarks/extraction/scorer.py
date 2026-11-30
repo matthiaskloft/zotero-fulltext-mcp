@@ -47,7 +47,7 @@ from .records import (
     verify_output_spans,
 )
 
-SCORER_VERSION = "4"
+SCORER_VERSION = "5"
 _METRICS = (
     "text_presence", "text_precision", "text_segmentation", "text_span_hash", "reading_order",
     "table_cell_match", "table_exact", "table_order", "table_precision", "equation_match",
@@ -119,7 +119,9 @@ def _strip_markup(text: str) -> str:
         lines = text.split("\n")
         if _BULLET.match(lines[0]):
             text = "\n".join(_BULLET.sub("", line, count=1) for line in lines)
-    return _ITALIC.sub(r"\1", _STRONG.sub(r"\2", _INLINE_TAG.sub("", text)))
+    # Emphasis before tags: removing ``<sup>`` first glues ``R<sup>_m_</sup>`` into ``R_m_``, whose
+    # underscores then touch a word character. Italics before strong, so ``**_x_**`` unwraps fully.
+    return _INLINE_TAG.sub("", _STRONG.sub(r"\2", _ITALIC.sub(r"\1", text)))
 
 
 _MODES: tuple[tuple[str, Norm], ...] = (("strict", _strict), ("tolerant", _loose))
