@@ -112,7 +112,7 @@ def main() -> int:
         if mode == "serve":
             return processes[-1].wait()
         tests = {
-            "test": ["tests/test_live_zotero_container.py"],
+            "test": ["tests/test_live_zotero_container.py", "tests/test_live_zotero_local_api.py"],
             "network": ["tests/test_live_zotero.py", "-m", "live_zotero"],
             "corpus": ["tests/test_live_zotero_corpus.py", "-m", "live_zotero_corpus"],
         }[mode]
