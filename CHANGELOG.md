@@ -14,6 +14,9 @@ All notable changes to this project are documented here. Format loosely follows
   matrix in `docs/zotero-compatibility.md`.
 - The live Zotero container takes the Zotero release as a build argument (`ZOTERO_VERSION`,
   `ZOTERO_SHA256`), and CI now runs the live tests against both Zotero 9.0.6 and 10.0.8.
+- Z5 spike (#135): live container tests of Zotero 10's local API (keys, server ID, version
+  preconditions, linked-file attachments, deletion) and a write-up with a per-call-site migration
+  map in `docs/zotero-local-api-spike.md`. Test-only; no runtime change.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 
