@@ -268,7 +268,7 @@ section counts as an empty list wherever the expectation has references.
   observation's `output_span` hashes are verified (`output_span_roundtrip`, strict only); the file is
   read byte-exactly so CRLF is preserved.
 - **Output.** `score["metrics"]` entries (`name`, `version`, `mode`, `value`, `n`) fit the run
-  schema; `METRIC_VERSIONS` pins them (scorer version 4). `score_to_result` copies the verdict and
+  schema; `METRIC_VERSIONS` pins them (scorer version 5). `score_to_result` copies the verdict and
   the count of verdict-relevant unscored items into the run result through two optional run-schema
   fields, `verdict` and `unscored_items`, so a partial score cannot read as a pass; `failure_result`
   builds entries for failures, timeouts and missing backends, which carry an error and no metrics.
@@ -354,3 +354,8 @@ uv run python tools/run_extraction_pilot.py --expectations <dir of reviewed reco
   the `observations/` and `markdown/` files those hashes point at. `output_sha256` is the hash of the
   observation file as written. `latency_seconds` is the whole-PDF time, shared by that PDF's
   expectations.
+
+The first baseline run (pymupdf4llm defaults, scorer version 5) and the classification of its
+strict failures by cause are in [extraction-baseline-2026-11.md](extraction-baseline-2026-11.md).
+Page-scoped extraction loses section state: on a references page whose heading is on an earlier
+page, the observer reports the entries as list items.
