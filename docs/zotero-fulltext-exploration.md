@@ -41,7 +41,7 @@ libraries therefore share the same layout.
   into the item's storage directory, not next to the PDF. Since 10.x it creates that directory
   only if it is missing. 9.0.6 used `createDirectoryForItem`, which recreated the directory.
 - **EPUB and HTML snapshots**: `indexEPUB` and `indexDocument` write the cache the same way.
-- **Plain-text attachments** (`text/*`) have no cache file. Zotero reads the file itself
+- **Plain-text attachments** (`text/*` other than `text/html`) have no cache file. Zotero reads the file itself
   (`isCachedMIMEType` covers only PDF, HTML and EPUB).
 - **Synced text not yet processed** goes first to `<storage>/<key>/.zotero-ft-unprocessed`, a
   JSON object with `text`, `indexedChars`, `totalChars`, `indexedPages`, `totalPages` and
