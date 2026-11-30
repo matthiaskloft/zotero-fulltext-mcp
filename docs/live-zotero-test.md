@@ -28,6 +28,10 @@ as `ZOTERO_VERSION` and `ZOTERO_SHA256`, and use a separate Compose project so i
 profile; see [Zotero compatibility](zotero-compatibility.md) for the tested pairs. CI runs every
 live-tested release.
 
+`tests/test_live_zotero_local_api.py` also probes Zotero's local API (Z5 spike, see
+[zotero-local-api-spike.md](zotero-local-api-spike.md)): its write tests run on Zotero 10 and
+skip on older releases.
+
 The default tests seed two synthetic papers through the **real Zotero API**, import real PDFs,
 wait for real ZotMoov to turn them into linked attachments, check duplicate detection through
 the CLI, convert and index the PDFs, and query a real MCP server. Assertions cover expected
