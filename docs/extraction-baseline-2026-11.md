@@ -64,14 +64,14 @@ markup-stripped output and every difference classified. A block can have several
 
 | Cause | Blocks | Sole cause | Example blocks |
 |---|---:|---:|---|
-| Space inserted before `, . ; : )` at a font change (superscripts, italics) | 55 | 28 | `natcomm-metascape-whole:p8-b6`, `crowdsourcing-survey` references |
+| Space inserted before `, . ; : )` at a font change (superscripts, italics) | 55 | 28 | `natcomm-metascape-whole:p8-b6`, `ap-high-q-nanocavity-whole:p1-b4` |
 | Real hyphen dropped where it falls at a line end (`two-dimensional` → `twodimensional`) | 23 | 10 | `ap-high-q-nanocavity-whole:p2-b2`, `natcomm-metascape-whole:p1-b7` |
-| Missing, or garbled beyond recognition | 23 | 23 | 17 blocks of `naca-lifting-surfaces-scan` (scan, no text layer); `natcomm-metascape-whole:p9-b18`, `sle-blockchain-education:p10-b17` (publication-date line dropped); `stam-iron-pnictides:p6-b4`, `p6-b5` (table legend merged into the table) |
+| Missing, or garbled beyond recognition | 23 | 23 | 17 blocks of `naca-lifting-surfaces-scan` (scan, no text layer); `natcomm-metascape-whole:p9-b18`, `sle-blockchain-education:p10-b17` (publication-date line dropped); `stam-iron-pnictides:p6-b4`, `p6-b5` (a heading and legend on table pages, absent from the output) |
 | Space inside a word (`scientifi c`, split subscripts such as `C λ`) | 21 | 8 | `plosmed-research-findings-false:p3-b2`, `gaussian-coresets:p18-b12` |
 | Other spurious spaces (around sub/superscripts) | 20 | 0 | `ap-high-q-nanocavity-whole:p5-b3` |
 | Font-encoding glyphs from a math font: `¼` for `=`, `ð Þ` for `( )`, `þ` for `+`, `∕` for `/` | 19 | 11 | 19 blocks of `ap-high-q-nanocavity-whole` |
 | Words run together (missing spaces) | 11 | 1 | `ap-high-q-nanocavity-whole:p5-b3` |
-| Private-use ligature glyphs (U+E103 for `fi`, U+E104 for `fl`) | 8 | 6 | `chemsci-sers-review:p5-b11`, `p8-b4` |
+| Private-use ligature glyphs (U+E103 for `fi`, U+E104 for `fl`, U+E09D for `ft`) | 8 | 6 | `chemsci-sers-review:p5-b11`, `p8-b4` |
 | Other character differences (`Q` for `Θ`, `=` for `≠`) | 13 | 4 | `chemsci-sers-review:p8-b5`, `gaussian-coresets:p18-b9` |
 | U+FFFD replacement character (`©`, `↦`, large parentheses) | 4 | 2 | `data-sharing:p1-b18`, `gaussian-coresets:p18-b11` |
 | Markup the scorer does not strip (italics split across `<sup>` tags) | 8 | 2 | `gaussian-coresets:p20-b18` |
@@ -79,8 +79,9 @@ markup-stripped output and every difference classified. A block can have several
 Much of the gap between strict and tolerant is the inserted spaces; the font-encoding glyphs,
 private-use ligatures and dropped hyphens survive tolerant matching and would also break full-text
 search for the affected words. The same causes explain the reference failures:
-`crowdsourcing-survey` (13 of 14 entries) fails only on a space before the comma after an
-italicised venue and on decomposed diacritics (`¨ı` for `ï`); `ap-high-q-nanocavity-whole` and
+`crowdsourcing-survey` (13 of 14 entries) fails strict matching on a space before the comma after
+an italicised venue, and two entries also on decomposed diacritics (`¨ı` for `ï`), the only ones
+still failing tolerant matching; `ap-high-q-nanocavity-whole` and
 `natcomm-metascape-whole` lose real hyphens; `sle-blockchain-education` loses en dashes.
 
 Structural zeros: pymupdf4llm emits no LaTeX, so every equation check fails by construction, and
@@ -91,8 +92,9 @@ the scan pages yield no text without full-page OCR
 
 Found by this run and fixed before the numbers above (scorer version 5): emphasis inside inline
 tags (`R<sup>_m_</sup>`) and nested emphasis (`**_Penicillium_**`) were left in the observed text,
-and observed reference entries were compared without their Markdown markup removed. The second fix
-does not change any pilot count; the reference failures have the causes above.
+and observed reference entries were compared without their Markdown markup removed. The last fix
+leaves every strict count unchanged; tolerant reference recall and precision on
+`crowdsourcing-survey` rise from 1 to 12 of 14, because its italicised venues now align.
 
 Still open, so read these metrics with care:
 
@@ -129,11 +131,14 @@ paper, a crop-OCR run, and calibration of the quality/language heuristics agains
 ## Reproducing
 
 ```console
-uv run python tools/fetch_public_pdf_corpus.py --id <each pilot id>   # three need a browser download
+uv run python tools/fetch_public_pdf_corpus.py --id <each pilot id>
 uv run python tools/run_extraction_pilot.py --expectations benchmarks/extraction/expectations/pilot \
     --cache benchmarks/public_pdfs/.cache --out <directory outside the checkout>
 ```
 
-The harness writes `run.json`, `summary.md` and the observations; the per-cause classification was
+Three publishers refuse scripted downloads (`pmet-srmr-covariates`, `sle-blockchain-education`,
+`jlmr-onet-content-model`; save them from a browser). On 2026-11-30 the publisher's current
+`pmet-srmr-covariates` file no longer matched the pinned SHA-256, so reproducing that record needs
+the pinned copy; this run used it. The harness writes `run.json`, `summary.md` and the observations; the per-cause classification was
 a one-off diff of each failing block against the stripped observed text and is not part of the
 harness.
