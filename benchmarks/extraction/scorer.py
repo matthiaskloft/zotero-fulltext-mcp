@@ -961,9 +961,11 @@ def _canon_latex(latex: str, *, tolerant: bool = False) -> str:
             if tolerant and end is not None and env in _LATEX_LAYOUT_ENVS:
                 i = end + 1
                 # Only array takes a column spec ({l}); in aligned etc. a leading group is formula content.
+                # A spec that prints material (@{+}, !{|}) is kept: it is not layout alone.
                 if t == "\\begin" and env == "array" and i < len(tokens) and tokens[i] == "{":
                     spec_end = _group_end(tokens, i)
-                    i = spec_end + 1 if spec_end is not None else i
+                    if spec_end is not None and not {"@", "!"} & set(tokens[i:spec_end]):
+                        i = spec_end + 1
                 continue
         if tolerant and t in ("&", "\\\\") and (not envs or envs[-1] in _LATEX_ALIGNMENT_ONLY_ENVS):
             i += 1

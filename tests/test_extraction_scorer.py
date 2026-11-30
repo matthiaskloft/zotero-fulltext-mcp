@@ -983,6 +983,7 @@ def test_latex_canonicalisation_keeps_real_differences(exp, obs, observed):
     (r"\textbf{if}", r"\text{if}", False, True),
     (r"\begin{aligned}{x+y}&=z\end{aligned}", r"\begin{aligned}{q}&=z\end{aligned}", False, False),
     (r"\begin{array}{l} a \end{array}", r"\begin{aligned} a \end{aligned}", False, True),
+    (r"\begin{array}{c@{+}c}a&b\end{array}", r"\begin{array}{c@{-}c}a&b\end{array}", False, False),
     (r"\begin{array}{l} a=b \\ =c \end{array}", r"\begin{aligned} a&=b \\ &=c \end{aligned}", False, True),
     # Alignment points and line breaks are layout only outside matrices, cases and arrays.
     (r"\begin{aligned}a&=b\\c&=d\end{aligned}", r"a=b c=d", False, True),
