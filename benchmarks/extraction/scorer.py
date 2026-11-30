@@ -8,7 +8,8 @@ Benchmark-side only: not shipped, no dependency beyond package A. Every check is
   Markdown markup from the *observed* block text and raw reference entries only (a heading marker
   at block start, bullet markers, paired ``**``/``__`` and ``_`` emphasis, single-backtick code
   spans, inline ``<sup>``/``<sub>``/``<u>``/``<i>``/``<b>``/``<em>``/``<strong>`` tags). Expected
-  text, table cells, LaTeX and expected raw references are never stripped. Block segmentation is scored separately (``text_segmentation``).
+  text, table cells and expected raw references are never stripped. LaTeX is compared on both sides
+  as a canonical token sequence that erases only spellings printing identically (``_canon_latex``). Block segmentation is scored separately (``text_segmentation``).
 - ``tolerant``: the same check after NFKC and case folding as well (DOIs also lose their
   ``doi:``/URL prefix; table header flags are ignored), and whitespace before ``, . ; : ) ]`` and
   after ``( [`` is ignored (extractors insert a space at font changes). Labelled as such, reported as separate
@@ -47,7 +48,7 @@ from .records import (
     verify_output_spans,
 )
 
-SCORER_VERSION = "5"
+SCORER_VERSION = "6"
 _METRICS = (
     "text_presence", "text_precision", "text_segmentation", "text_span_hash", "reading_order",
     "table_cell_match", "table_exact", "table_order", "table_precision", "equation_match",
@@ -890,8 +891,138 @@ def _check_table_order(wanted: list[Any], candidates: list[Any], matched: dict[s
                          "observed tables appear in the expected order")
 
 
+# A text-mode argument is one token: its spaces print (\text{for all} is not \text{forall}).
+_LATEX_TEXT_CMD = re.compile(r"\\(text|textrm|textbf|textit|textsf|texttt|textup|mbox)\s*\{([^{}]*)\}")
+_LATEX_TOKEN = re.compile(_LATEX_TEXT_CMD.pattern + r"|\\[A-Za-z]+|\\.|\S")
+# Only differences that leave the printed formula unchanged are erased: spacing, delimiter sizing,
+# display style, redundant braces. Anything that changes a glyph stays (signs, letters, scripts).
+_LATEX_SPACING = frozenset({"\\,", "\\;", "\\:", "\\!", "\\ ", "~", "\\quad", "\\qquad", "\\thinspace",
+                            "\\medspace", "\\thickspace", "\\displaystyle", "\\textstyle"})
+_LATEX_SIZING = frozenset({"\\left", "\\right", "\\middle"} | {
+    f"\\{size}{side}" for size in ("big", "Big", "bigg", "Bigg") for side in ("", "l", "r", "m")})
+_LATEX_SYNONYMS = {"\\dfrac": "\\frac", "\\tfrac": "\\frac", "\\to": "\\rightarrow", "\\le": "\\leq",
+                   "\\ge": "\\geq", "\\ne": "\\neq", "\\lbrace": "\\{", "\\rbrace": "\\}",
+                   "\\ldots": "\\dots", "\\mid": "|", "\\vert": "|"}
+# Multi-line layout (environment, alignment points, line breaks) changes where lines sit, not what
+# they say: ignored in tolerant mode only.
+_LATEX_LAYOUT_ENVS = frozenset({"aligned", "align", "align*", "array", "split", "gathered", "gather",
+                                "gather*", "eqnarray", "eqnarray*", "multline", "multline*"})
+# Where & and \\ are only alignment: at top level, directly inside these, and in a one-column array.
+# In a matrix, cases or wider array they separate cells, so they stay (a 2x2 matrix is not a 1x4 one).
+_LATEX_ALIGNMENT_ONLY_ENVS = _LATEX_LAYOUT_ENVS - {"array"}
+# Math font commands. A multi-letter argument is distributed (\mathbf{Kx} prints as \mathbf{K}\mathbf{x});
+# tolerant mode drops the font altogether (bold vector versus italic scalar is a real difference strictly).
+_LATEX_FONTS = frozenset({"\\mathbf", "\\boldsymbol", "\\bm", "\\mathrm", "\\mathit", "\\mathsf", "\\mathtt",
+                          "\\mathcal", "\\mathbb", "\\mathfrak", "\\mathscr"})
+_LATEX_TOLERANT_DROP = frozenset({"\\mathbf", "\\boldsymbol", "\\bm", "\\mathrm", "\\mathit", "\\mathsf",
+                                  "\\mathtt", "\\operatorname"})
+
+
+def _group_end(tokens: list[str], start: int) -> int | None:
+    """Index of the ``}`` closing the ``{`` at ``start``, or None if unbalanced."""
+    depth = 0
+    for i in range(start, len(tokens)):
+        depth += {"{": 1, "}": -1}.get(tokens[i], 0)
+        if depth == 0:
+            return i
+    return None
+
+
+def _canon_latex(latex: str, *, tolerant: bool = False) -> str:
+    """Canonical token sequence of a LaTeX formula, so spellings that print the same compare equal."""
+    tokens: list[str] = []
+    for match in _LATEX_TOKEN.finditer(latex):
+        t = match.group(0)
+        if match.group(1) is not None:  # text-mode argument: runs of spaces collapse, spaces stay
+            name = "text" if tolerant else match.group(1)  # tolerant ignores the text font
+            tokens.append("\\" + name + "{" + re.sub(r"\s+", " ", match.group(2)) + "}")
+        elif t not in _LATEX_SPACING:
+            tokens.append(_LATEX_SYNONYMS.get(t, t))
+    out: list[str] = []
+    envs: list[str] = []  # enclosing environments, innermost last
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if tokens[i:i + 3] == [".", ".", "."]:  # three periods print as an ellipsis
+            out.append("\\dots")
+            i += 3
+            continue
+        if t in ("\\begin", "\\end") and i + 1 < len(tokens) and tokens[i + 1] == "{":
+            end = _group_end(tokens, i + 1)
+            env = "".join(tokens[i + 2:end]) if end is not None else ""
+            if t == "\\begin":
+                # glm-ocr writes multi-line displays as \begin{array}{l} ... \\ ... : one column is layout.
+                spec_end = _group_end(tokens, end + 1) if env == "array" and end is not None else None
+                one_column = spec_end is not None and tokens[end + 1] == "{" and tokens[end + 2:spec_end] in (
+                    ["l"], ["c"], ["r"])
+                envs.append("aligned" if one_column else env)
+            elif envs:
+                envs.pop()
+            if tolerant and end is not None and env in _LATEX_LAYOUT_ENVS:
+                i = end + 1
+                # Only array takes a column spec ({l}); in aligned etc. a leading group is formula content.
+                # A spec that prints material (@{+}, !{|}) is kept: it is not layout alone.
+                if t == "\\begin" and env == "array" and i < len(tokens) and tokens[i] == "{":
+                    spec_end = _group_end(tokens, i)
+                    if spec_end is not None and not {"@", "!"} & set(tokens[i:spec_end]):
+                        i = spec_end + 1
+                continue
+        if tolerant and t in ("&", "\\\\") and (not envs or envs[-1] in _LATEX_ALIGNMENT_ONLY_ENVS):
+            i += 1
+            continue
+        if t == "\\tag" and i + 1 < len(tokens) and tokens[i + 1] == "{":  # a number, not formula content
+            end = _group_end(tokens, i + 1)
+            if end is not None:
+                i = end + 1
+                continue
+        if t in _LATEX_SIZING:
+            i += 2 if i + 1 < len(tokens) and tokens[i + 1] == "." else 1  # \left. is an invisible delimiter
+            continue
+        if t == "^" and i + 1 < len(tokens):  # x^{\prime\prime} and x^\prime print as x''
+            if tokens[i + 1] == "\\prime":
+                out.append("'")
+                i += 2
+                continue
+            if tokens[i + 1] == "{":
+                end = _group_end(tokens, i + 1)
+                inner = tokens[i + 2:end] if end is not None else []
+                if inner and all(x == "\\prime" for x in inner):
+                    out.extend("'" * len(inner))
+                    i = end + 1
+                    continue
+        if (t in _LATEX_FONTS or (tolerant and t in _LATEX_TOLERANT_DROP)) and i + 1 < len(tokens) and tokens[i + 1] == "{":
+            end = _group_end(tokens, i + 1)
+            inner = tokens[i + 2:end] if end is not None else None
+            if inner is not None and all(len(x) == 1 and x.isalnum() for x in inner):
+                for x in inner:
+                    out.extend([x] if tolerant and t in _LATEX_TOLERANT_DROP else [t, x])
+                i = end + 1
+                continue
+            if tolerant and t in _LATEX_TOLERANT_DROP and inner is not None:
+                # Drop the font and its argument braces together: \mathbf{x_i} is x_i once fonts are ignored.
+                tokens = tokens[:i] + inner + tokens[end + 1:]
+                continue
+        if tolerant and t in _LATEX_TOLERANT_DROP:
+            i += 1
+            continue
+        out.append(t)
+        i += 1
+    # Redundant braces around a single token print nothing: x_{i} is x_i, \hat{\mu} is \hat\mu.
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(out) - 2):
+            if out[i] == "{" and out[i + 2] == "}" and out[i + 1] not in ("{", "}"):
+                out[i:i + 3] = [out[i + 1]]
+                changed = True
+                break
+    return " ".join(out)
+
+
 def _norm_latex(mode: str, latex: str) -> str:
-    return "".join(_loose(latex).split()) if mode == "tolerant" else _strict(latex)
+    if mode == "tolerant":
+        return _canon_latex(unicodedata.normalize("NFKC", latex).casefold(), tolerant=True)
+    return _canon_latex(latex)
 
 
 def _check_equations(exp: dict[str, Any], obs: dict[str, Any], out: _Checks) -> dict[str, dict[str, set[str]]]:

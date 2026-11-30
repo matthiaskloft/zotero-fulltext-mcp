@@ -936,11 +936,70 @@ def test_unicode_whitespace_and_latex_spacing_are_tolerant_only(exp):
     _set_text(exp, "p2", "The final value is 3.14.")
     obs = _observation_of(exp)
     _set_text(obs, "p2", "The final value is ３.１４.")  # full-width digits: only NFKC maps them
-    _equation_of(obs)["latex"] = "y = -0.5x + 1"
+    _equation_of(obs)["latex"] = r"y=-0.5\mathbf{x}+1"  # a font change prints differently: tolerant only
     score = _rescore(exp, obs)
     assert {("text_presence", "p2"), ("equation_match", "e1")} <= _failed(score)
     assert not {("text_presence", "p2"), ("equation_match", "e1")} & _failed(score, "tolerant")
     assert score["tolerant_only_matches"] >= 2 and score["verdict"] == "failed"
+
+
+@pytest.mark.parametrize("observed", [
+    "y = -0.5x + 1",                       # spacing prints nothing in math mode (scorer version 6)
+    r"y\,=\,-0.5x+1",
+    r"{y} = - 0.5 {x} + {1}",
+    r"\displaystyle y=-0.5x+1",
+])
+def test_latex_spelling_that_prints_the_same_passes_strict(exp, obs, observed):
+    _equation_of(obs)["latex"] = observed
+    assert ("equation_match", "e1") not in _failed(_rescore(exp, obs))
+
+
+@pytest.mark.parametrize("observed", [
+    "y=0.5x+1", "y=-0.5x-1", "y=-0.6x+1", "y=-0.5x^1+1", "y=-0.5x_1+1", r"y=-\frac{0.5}{x}+1",
+    r"Y=-0.5x+1", r"y=-0.5\chi+1",
+])
+def test_latex_canonicalisation_keeps_real_differences(exp, obs, observed):
+    _equation_of(obs)["latex"] = observed
+    assert ("equation_match", "e1") in _failed(_rescore(exp, obs))
+
+
+@pytest.mark.parametrize("a,b,strict_equal,tolerant_equal", [
+    (r"x_{i}", r"x _ i", True, True),
+    (r"A'", r"A ^ {\prime}", True, True),
+    (r"x''", r"x^{\prime\prime}", True, True),
+    (r"\left( x \right)", r"(x)", True, True),
+    (r"\bigl( x \bigr)", r"(x)", True, True),
+    (r"\mathbf{Kx}", r"\mathbf{K}\mathbf{x}", True, True),
+    (r"\dfrac{a}{b}", r"\frac a b", True, True),
+    (r"x^{10}", r"x^10", False, False),
+    (r"\frac{ab}{c}", r"\frac{a}{bc}", False, False),
+    (r"\boldsymbol{\nu}", r"\nu", False, True),
+    (r"\mathrm{Cov}", r"C o v", False, True),
+    (r"\mathbb{R}", r"R", False, False),
+    # Review of #191: spaces inside text-mode arguments print; only array has a column spec;
+    # tolerant drops a font command together with its argument braces.
+    (r"\text{for all}", r"\text{forall}", False, False),
+    (r"\text{for  all}", r"\text {for all}", True, True),
+    (r"\textbf{if}", r"\text{if}", False, True),
+    (r"\begin{aligned}{x+y}&=z\end{aligned}", r"\begin{aligned}{q}&=z\end{aligned}", False, False),
+    (r"\begin{array}{l} a \end{array}", r"\begin{aligned} a \end{aligned}", False, True),
+    (r"\begin{array}{c@{+}c}a&b\end{array}", r"\begin{array}{c@{-}c}a&b\end{array}", False, False),
+    (r"\begin{array}{l} a=b \\ =c \end{array}", r"\begin{aligned} a&=b \\ &=c \end{aligned}", False, True),
+    # Alignment points and line breaks are layout only outside matrices, cases and arrays.
+    (r"\begin{aligned}a&=b\\c&=d\end{aligned}", r"a=b c=d", False, True),
+    (r"\begin{pmatrix}a&b\\c&d\end{pmatrix}", r"\begin{pmatrix}a&b&c&d\end{pmatrix}", False, False),
+    (r"\begin{cases}a&x>0\\b&x\le0\end{cases}", r"\begin{cases}a&x>0&b&x\le0\end{cases}", False, False),
+    (r"\begin{array}{cc}a&b\\c&d\end{array}", r"\begin{array}{cccc}a&b&c&d\end{array}", False, False),
+    (r"\begin{aligned}A&=\begin{pmatrix}a\\b\end{pmatrix}\end{aligned}", r"A=\begin{pmatrix}a&b\end{pmatrix}",
+     False, False),
+    (r"\mathbf{x_i}", r"x_i", False, True),
+    (r"\boldsymbol{\Sigma}_{i}", r"\Sigma_i", False, True),
+])
+def test_latex_canonical_form(a, b, strict_equal, tolerant_equal):
+    from extraction.scorer import _norm_latex
+
+    assert (_norm_latex("strict", a) == _norm_latex("strict", b)) is strict_equal
+    assert (_norm_latex("tolerant", a) == _norm_latex("tolerant", b)) is tolerant_equal
 
 
 def test_doi_prefix_is_tolerant_only(exp, obs):

@@ -194,7 +194,7 @@ table cells, LaTeX and raw references are never stripped, which means an expecte
 begins with `#` or a bullet cannot match (record such a block as uncertain). The `tolerant` mode
 additionally applies NFKC and case folding and ignores whitespace before `, . ; : ) ]` and after
 `( [` (pymupdf4llm inserts a space at font changes: `Babelomics53 , Intermine`, `word .`; strict keeps
-such a space as a difference) (DOIs lose `doi:`/URL prefixes, LaTeX loses whitespace,
+such a space as a difference) (DOIs lose `doi:`/URL prefixes, LaTeX loses font commands and multi-line layout,
 table header flags are ignored); it is reported as separate metrics, a check that only tolerant
 accepts is flagged `tolerant_only` and counted, and a normalized match is never evidence of
 transcription fidelity.
@@ -237,7 +237,12 @@ section counts as an empty list wherever the expectation has references.
   exhaustively per group of tables that share a page; the header flag is compared in strict mode
   only.
 - **Equations, captions, figures.** LaTeX, printed number and display flag, each observed equation
-  used once, plus `equation_precision` and `caption_precision` for extras. A caption needs exact text,
+  used once. LaTeX is compared as a canonical token sequence on both sides (scorer version 6): strict
+  erases only spellings that print identically (whitespace, spacing commands, delimiter sizing,
+  redundant single-token braces, primes, `\dots`/`...`, `\mid`/`|`, font commands distributed over
+  letters); spaces inside `\text{…}` print and are kept. Tolerant also drops font commands (with
+  their argument braces) and multi-line layout environments. Plus
+  `equation_precision` and `caption_precision` for extras. A caption needs exact text,
   the same page and a link to the corresponding target: tables use the table pairing, so an extra
   earlier table cannot break the link; other targets need the same type and an overlapping page, and
   the same position when both records hold the same number of them. Captions that span pages are not
@@ -268,7 +273,7 @@ section counts as an empty list wherever the expectation has references.
   observation's `output_span` hashes are verified (`output_span_roundtrip`, strict only); the file is
   read byte-exactly so CRLF is preserved.
 - **Output.** `score["metrics"]` entries (`name`, `version`, `mode`, `value`, `n`) fit the run
-  schema; `METRIC_VERSIONS` pins them (scorer version 5). `score_to_result` copies the verdict and
+  schema; `METRIC_VERSIONS` pins them (scorer version 6). `score_to_result` copies the verdict and
   the count of verdict-relevant unscored items into the run result through two optional run-schema
   fields, `verdict` and `unscored_items`, so a partial score cannot read as a pass; `failure_result`
   builds entries for failures, timeouts and missing backends, which carry an error and no metrics.
@@ -302,7 +307,7 @@ to, so `output_span_roundtrip` passes. The record pins pymupdf4llm/pymupdf versi
 (hash in `provenance.produced_by.options_sha256`, OCR model in `model`).
 
 Detected: headings (`#`), paragraphs, list items (one block per item), pipe tables (cells with the
-header row flagged; spans unknown), `$$` display equations (LaTeX, `display: true`, no printed number),
+header row flagged; spans unknown), `$$` display equations (LaTeX, `display: true`; a `\tag{n}` becomes the printed number `(n)`, observer version 3),
 captions (label emphasised or followed by `.`/`:`, so "Table 3 reports ..." stays a paragraph) linked by
 adjacency to a table or figure, figures (the `![](...)` crop placeholders production always leaves, typed `image`, and pymupdf4llm picture-text regions, no
 text so their internals are not scored as prose), a trailing bare number as `page_number`, and

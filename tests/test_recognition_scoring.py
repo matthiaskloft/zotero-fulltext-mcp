@@ -57,6 +57,35 @@ class NormalizationTests(unittest.TestCase):
         self.assertTrue(token_found("Gamma", normalize(r"\Gamma(x)")))
         self.assertFalse(token_found("Gamma", normalize(r"\gamma(x)")))
 
+    def test_glm_ocr_spacing_matches_compact_tokens(self):
+        # glm-ocr spaces scripts, groups and letters; none of that prints in math mode.
+        cases = [
+            ("x^", r"f (x) = x ^ {2} + 2 x + 1"),
+            ("2x", r"f (x) = x ^ {2} + 2 x + 1"),
+            ("X_1", r"Y = X _ {1} \beta"),
+            ("w_", r"\frac {\sum_ {i = 1} ^ {n} w _ {i} x _ {i}}{n}"),
+            ("MS", r"F = \frac {M S _ {\mathrm {b e t w e e n}}}{2}"),
+            ("total", r"E _ {\mathrm {t o t a l}} = m c ^ {2}"),
+            ("mc^", r"E _ {\mathrm {t o t a l}} = m c ^ {2}"),
+            ("-1", r"\left(X ^ {\top} X\right) ^ {- 1}"),
+        ]
+        for token, output in cases:
+            with self.subTest(token=token):
+                self.assertTrue(token_found(token, normalize(output)))
+
+    def test_spacing_normalisation_does_not_invent_tokens(self):
+        # A script on the wrong symbol, or a missing one, must still miss.
+        self.assertFalse(token_found("w_", normalize(r"\sum_ {i = 1} ^ {n} w x _ {i}")))
+        self.assertFalse(token_found("x^", normalize(r"y ^ {2} + x")))
+        self.assertFalse(token_found("2x", normalize(r"2 y + x")))
+
+    def test_adjacent_single_letter_cells_stay_separately_findable(self):
+        # Review of #191: joining single characters is only a second view, so table headers Y and X
+        # are both still found in a plain-text transcription (the TBL-002 contingency table).
+        result = score_element("CORPUSMARK-TBL-002", "Y X\n0.16 0.34 0.24 0.26",
+                               ["Y", "X", "0.16", "0.34", "0.24", "0.26"])
+        self.assertEqual(result.missing, ())
+
 
 class RecallMathTests(unittest.TestCase):
     def test_recall_counts_the_fraction_of_expected_tokens_present(self):

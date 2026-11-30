@@ -38,7 +38,28 @@ def normalize(text: str) -> str:
     are different symbols, and a recognition benchmark that treats them as equal would reward a
     wrong transcription.
     """
-    return re.sub(r"\s+", " ", text.replace("\\", " ")).strip()
+    text = re.sub(r"\s+", " ", text.replace("\\", " ")).strip()
+    # Spacing prints nothing in math mode, and glm-ocr spaces generously: ``x ^ {2}``, ``X _ {1}``,
+    # ``M S``, ``\mathrm {t o t a l}`` must match ``x^``, ``X_1``, ``MS`` and ``total``. Remove space
+    # around scripts and inside braces, and drop braces around a single script character. Space after
+    # a closing brace stays, so ``^{n} w_{i}`` keeps ``w`` a word. Runs of single characters are joined
+    # only as a second view in ``token_found`` (see ``_join_single_characters``).
+    text = re.sub(r"\s*([_^])\s*", r"\1", text)
+    text = re.sub(r"\s*\{\s*", "{", text)
+    text = re.sub(r"\s*\}", "}", text)
+    text = re.sub(r"(?<=[-+=/(])\s+(?=[A-Za-z0-9])", "", text)  # ``{- 1}`` is ``{-1}``
+    return re.sub(r"([_^])\{([A-Za-z0-9])\}", r"\1\2", text)
+
+
+def _join_single_characters(text: str) -> str:
+    """``M S`` -> ``MS``, ``t o t a l`` -> ``total``: glm-ocr spaces letters in math mode, where spaces
+    print nothing. Only a second view: in a table, ``Y X`` are two header cells and must stay
+    separately findable, so ``token_found`` accepts a match in either view."""
+    previous = None
+    while previous != text:
+        previous = text
+        text = re.sub(r"(?<![A-Za-z0-9])([A-Za-z0-9]) (?=[A-Za-z0-9](?![A-Za-z0-9]))", r"\1", text)
+    return text
 
 
 def token_found(token: str, normalized_text: str) -> bool:
@@ -58,7 +79,8 @@ def token_found(token: str, normalized_text: str) -> bool:
         return False
     left = r"(?<![A-Za-z0-9])" if needle[0].isalnum() else ""
     right = r"(?![A-Za-z0-9])" if needle[-1].isalnum() else ""
-    return re.search(left + re.escape(needle) + right, normalized_text) is not None
+    pattern = re.compile(left + re.escape(needle) + right)
+    return any(pattern.search(view) for view in (normalized_text, _join_single_characters(normalized_text)))
 
 
 @dataclass(frozen=True)
