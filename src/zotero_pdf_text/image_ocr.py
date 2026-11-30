@@ -439,6 +439,19 @@ def sanitize_ocr_output(text: str, *, max_chars: int = MAX_OCR_RESPONSE_CHARS) -
     return cleaned
 
 
+def _strip_display_delimiters(text: str) -> str:
+    """Remove one outer ``$$ … $$`` or ``\\[ … \\]`` wrapper, which glm-ocr adds to formula output
+    itself; wrapping that again leaves two empty math blocks with the LaTeX loose between them
+    (#188). Only a single wrapper is removed: ``$$a$$ and $$b$$`` is two blocks and stays as is."""
+    body = text.strip()
+    for opening, closing in (("$$", "$$"), ("\\[", "\\]")):
+        if body.startswith(opening) and body.endswith(closing) and len(body) >= len(opening) + len(closing):
+            inner = body[len(opening):len(body) - len(closing)]
+            if opening not in inner and closing not in inner:
+                return inner.strip()
+    return body
+
+
 def render_replacement(crop_class: str, ocr_text: str, markup: str) -> str:
     """Build the Markdown that replaces (or augments) one image reference.
 
@@ -450,7 +463,7 @@ def render_replacement(crop_class: str, ocr_text: str, markup: str) -> str:
     if not ocr_text:
         return markup
     if crop_class == CLASS_FORMULA:
-        return f"$$\n{ocr_text}\n$$"
+        return f"$$\n{_strip_display_delimiters(ocr_text)}\n$$"
     if crop_class == CLASS_TABLE:
         return ocr_text
     if crop_class == CLASS_FIGURE:

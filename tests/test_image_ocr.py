@@ -217,6 +217,17 @@ class RenderReplacementTests(unittest.TestCase):
         self.assertEqual(rendered, "$$\nE = mc^2\n$$")
         self.assertNotIn("crop.png", rendered)
 
+    def test_formula_already_wrapped_by_the_model_is_wrapped_once(self):
+        # glm-ocr returns formula output as "$$\n...\n$$" itself (#188).
+        latex = r"\mathbf {y} _ {i} = \mathbf {v} + \varepsilon_ {i}. \tag {6}"
+        for wrapped in (f"$$\n{latex}\n$$", f"$${latex}$$", f"\\[\n{latex}\n\\]", f"  $$\n{latex}\n$$\n"):
+            with self.subTest(wrapped=wrapped):
+                self.assertEqual(render_replacement(CLASS_FORMULA, wrapped, "![](crop.png)"), f"$$\n{latex}\n$$")
+
+    def test_formula_with_two_display_blocks_is_not_unwrapped(self):
+        text = "$$a = 1$$ and $$b = 2$$"
+        self.assertEqual(render_replacement(CLASS_FORMULA, text, "![](crop.png)"), f"$$\n{text}\n$$")
+
     def test_figure_keeps_the_image_and_appends_the_description(self):
         # A plot's pixels carry information no description reproduces, so the link stays.
         rendered = render_replacement(CLASS_FIGURE, "A scatter plot.", "![](crop.png)")
