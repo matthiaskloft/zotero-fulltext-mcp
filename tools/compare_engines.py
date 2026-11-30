@@ -148,6 +148,7 @@ def run_crop_mvp(settings, hardware_mode: str):
                 raw = generate(
                     settings.base_url, settings.model, prompt,
                     plan.ref.png_path, timeout=settings.per_image_timeout_seconds,
+                    num_ctx=settings.num_ctx, num_predict=settings.num_predict,
                 )
             except OllamaError:
                 # Production leaves the placeholder and carries on, so the benchmark must too: one

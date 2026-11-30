@@ -20,6 +20,12 @@ class ImageOcrSettings:
     port: int = 11434
     model: str = "glm-ocr:q8_0"
     per_image_timeout_seconds: int = 120
+    # Ollama otherwise loads the model's full 131,072-token context: 11 GB for glm-ocr:q8_0, mostly
+    # on the CPU. A crop needs at most ~4.4k tokens (image <= ~1.5k plus a large table's answer),
+    # so 16k leaves headroom at 2.4 GB. Output beyond ~3k tokens is cut by MAX_OCR_RESPONSE_CHARS
+    # anyway, so num_predict only stops runaway answers early. Measured in #187.
+    num_ctx: int = 16384
+    num_predict: int = 4096
     # Enrichment is written to a sibling file named "<stem><enriched_suffix>.md" and the original
     # is never modified. Set to "" to overwrite the original in place instead (no safety copy).
     enriched_suffix: str = "_ocr_eq"
@@ -75,6 +81,8 @@ def _load_image_ocr(data: object) -> ImageOcrSettings:
         per_image_timeout_seconds=int(
             data.get("per_image_timeout_seconds", defaults.per_image_timeout_seconds)
         ),
+        num_ctx=int(data.get("num_ctx", defaults.num_ctx)),
+        num_predict=int(data.get("num_predict", defaults.num_predict)),
         enriched_suffix=str(data.get("enriched_suffix", defaults.enriched_suffix)),
     )
 

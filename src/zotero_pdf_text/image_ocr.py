@@ -865,6 +865,8 @@ def _run_ocr(
                 prompt,
                 plan.ref.png_path,
                 timeout=settings.per_image_timeout_seconds,
+                num_ctx=settings.num_ctx,
+                num_predict=settings.num_predict,
             )
         except OllamaError as exc:
             updated.append(CropPlan(plan.ref, plan.crop_class, error=str(exc)))

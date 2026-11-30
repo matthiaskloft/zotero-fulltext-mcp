@@ -265,6 +265,8 @@ class CorpusRecognitionTests(unittest.TestCase):
                 TASK_PROMPTS[EXPECTED[marker]["expected_class"]],
                 crops[0].png_path,
                 timeout=settings.per_image_timeout_seconds,
+                num_ctx=settings.num_ctx,
+                num_predict=settings.num_predict,
             )
 
         # score() covers every token-bearing element, so a dropped crop lowers the score rather than

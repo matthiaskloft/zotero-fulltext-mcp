@@ -159,6 +159,17 @@ class GenerateTests(unittest.TestCase):
 
         self.assertEqual(fake.requests[0]["options"]["temperature"], 0)
 
+    def test_sends_context_and_output_limits_only_when_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            crop = Path(tmp) / "crop.png"
+            crop.write_bytes(_png())
+            with FakeOllama(models=["glm-ocr:q8_0"]) as fake:
+                generate(fake.base_url, "glm-ocr:q8_0", "p", crop, timeout=5, num_ctx=16384, num_predict=4096)
+                generate(fake.base_url, "glm-ocr:q8_0", "p", crop, timeout=5)
+
+        self.assertEqual(fake.requests[0]["options"], {"temperature": 0, "num_ctx": 16384, "num_predict": 4096})
+        self.assertEqual(fake.requests[1]["options"], {"temperature": 0})
+
     def test_retries_a_retryable_status_then_succeeds(self):
         with tempfile.TemporaryDirectory() as tmp:
             crop = Path(tmp) / "crop.png"

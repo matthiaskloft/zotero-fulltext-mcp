@@ -190,7 +190,7 @@ def _fake_ocr(monkeypatch, *, ok=True):
     from zotero_pdf_text import image_ocr
 
     monkeypatch.setattr(image_ocr, "probe", lambda base_url, model, **kw: SimpleNamespace(ok=ok, detail="server down"))
-    monkeypatch.setattr(image_ocr, "generate", lambda base_url, model, prompt, png, timeout=0: "x = \\alpha + 1")
+    monkeypatch.setattr(image_ocr, "generate", lambda base_url, model, prompt, png, timeout=0, **kw: "x = \\alpha + 1")
 
 
 def test_image_ocr_option_uses_package_ocr_path(monkeypatch):
@@ -255,7 +255,7 @@ def test_failed_crop_ocr_is_extraction_failed(monkeypatch):
     _fake_ocr(monkeypatch)
     calls = []
 
-    def flaky(base_url, model, prompt, png, timeout=0):
+    def flaky(base_url, model, prompt, png, timeout=0, **kw):
         calls.append(png)
         if len(calls) == 1:
             raise OllamaError("synthetic crop failure")
