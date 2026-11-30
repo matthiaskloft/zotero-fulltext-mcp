@@ -156,7 +156,8 @@ cells fall from 0.61 to 0.18 because most of `jlmr`'s 543 cells are not recovere
   LaTeX instead:
   - **Strict:** erases only differences that print identically: whitespace, spacing commands,
     delimiter sizing, redundant single-token braces, primes, `\dots`/`...`, `\mid`/`|`, and
-    distributed font commands. Observer version 3 moves `\tag` into the equation number.
+    distributed font commands. Spaces inside `\text{…}` print and are kept. Observer version 3
+    moves `\tag` into the equation number.
   - **Tolerant:** also ignores font commands and multi-line layout environments.
 
   With that, 11 of the 21 OCR'd equations match strictly and 15 tolerantly. Every remaining

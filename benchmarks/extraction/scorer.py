@@ -891,7 +891,9 @@ def _check_table_order(wanted: list[Any], candidates: list[Any], matched: dict[s
                          "observed tables appear in the expected order")
 
 
-_LATEX_TOKEN = re.compile(r"\\[A-Za-z]+|\\.|\S")
+# A text-mode argument is one token: its spaces print (\text{for all} is not \text{forall}).
+_LATEX_TEXT_CMD = re.compile(r"\\(text|textrm|textbf|textit|textsf|texttt|textup|mbox)\s*\{([^{}]*)\}")
+_LATEX_TOKEN = re.compile(_LATEX_TEXT_CMD.pattern + r"|\\[A-Za-z]+|\\.|\S")
 # Only differences that leave the printed formula unchanged are erased: spacing, delimiter sizing,
 # display style, redundant braces. Anything that changes a glyph stays (signs, letters, scripts).
 _LATEX_SPACING = frozenset({"\\,", "\\;", "\\:", "\\!", "\\ ", "~", "\\quad", "\\qquad", "\\thinspace",
@@ -910,7 +912,7 @@ _LATEX_LAYOUT_ENVS = frozenset({"aligned", "align", "align*", "array", "split", 
 _LATEX_FONTS = frozenset({"\\mathbf", "\\boldsymbol", "\\bm", "\\mathrm", "\\mathit", "\\mathsf", "\\mathtt",
                           "\\mathcal", "\\mathbb", "\\mathfrak", "\\mathscr"})
 _LATEX_TOLERANT_DROP = frozenset({"\\mathbf", "\\boldsymbol", "\\bm", "\\mathrm", "\\mathit", "\\mathsf",
-                                  "\\mathtt", "\\operatorname", "\\text", "\\textrm", "\\textbf", "\\textit"})
+                                  "\\mathtt", "\\operatorname"})
 
 
 def _group_end(tokens: list[str], start: int) -> int | None:
@@ -925,7 +927,14 @@ def _group_end(tokens: list[str], start: int) -> int | None:
 
 def _canon_latex(latex: str, *, tolerant: bool = False) -> str:
     """Canonical token sequence of a LaTeX formula, so spellings that print the same compare equal."""
-    tokens = [_LATEX_SYNONYMS.get(t, t) for t in _LATEX_TOKEN.findall(latex) if t not in _LATEX_SPACING]
+    tokens: list[str] = []
+    for match in _LATEX_TOKEN.finditer(latex):
+        t = match.group(0)
+        if match.group(1) is not None:  # text-mode argument: runs of spaces collapse, spaces stay
+            name = "text" if tolerant else match.group(1)  # tolerant ignores the text font
+            tokens.append("\\" + name + "{" + re.sub(r"\s+", " ", match.group(2)) + "}")
+        elif t not in _LATEX_SPACING:
+            tokens.append(_LATEX_SYNONYMS.get(t, t))
     out: list[str] = []
     i = 0
     while i < len(tokens):
@@ -936,9 +945,11 @@ def _canon_latex(latex: str, *, tolerant: bool = False) -> str:
             continue
         if tolerant and t in ("\\begin", "\\end") and i + 1 < len(tokens) and tokens[i + 1] == "{":
             end = _group_end(tokens, i + 1)
-            if end is not None and "".join(tokens[i + 2:end]) in _LATEX_LAYOUT_ENVS:
+            env = "".join(tokens[i + 2:end]) if end is not None else ""
+            if end is not None and env in _LATEX_LAYOUT_ENVS:
                 i = end + 1
-                if t == "\\begin" and i < len(tokens) and tokens[i] == "{":  # array column spec, e.g. {l}
+                # Only array takes a column spec ({l}); in aligned etc. a leading group is formula content.
+                if t == "\\begin" and env == "array" and i < len(tokens) and tokens[i] == "{":
                     spec_end = _group_end(tokens, i)
                     i = spec_end + 1 if spec_end is not None else i
                 continue
@@ -972,6 +983,10 @@ def _canon_latex(latex: str, *, tolerant: bool = False) -> str:
                 for x in inner:
                     out.extend([x] if tolerant and t in _LATEX_TOLERANT_DROP else [t, x])
                 i = end + 1
+                continue
+            if tolerant and t in _LATEX_TOLERANT_DROP and inner is not None:
+                # Drop the font and its argument braces together: \mathbf{x_i} is x_i once fonts are ignored.
+                tokens = tokens[:i] + inner + tokens[end + 1:]
                 continue
         if tolerant and t in _LATEX_TOLERANT_DROP:
             i += 1

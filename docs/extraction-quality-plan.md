@@ -240,7 +240,8 @@ section counts as an empty list wherever the expectation has references.
   used once. LaTeX is compared as a canonical token sequence on both sides (scorer version 6): strict
   erases only spellings that print identically (whitespace, spacing commands, delimiter sizing,
   redundant single-token braces, primes, `\dots`/`...`, `\mid`/`|`, font commands distributed over
-  letters); tolerant also drops font commands and multi-line layout environments. Plus
+  letters); spaces inside `	ext{…}` print and are kept. Tolerant also drops font commands (with
+  their argument braces) and multi-line layout environments. Plus
   `equation_precision` and `caption_precision` for extras. A caption needs exact text,
   the same page and a link to the corresponding target: tables use the table pairing, so an extra
   earlier table cannot break the link; other targets need the same type and an overlapping page, and

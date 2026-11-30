@@ -976,6 +976,15 @@ def test_latex_canonicalisation_keeps_real_differences(exp, obs, observed):
     (r"\boldsymbol{\nu}", r"\nu", False, True),
     (r"\mathrm{Cov}", r"C o v", False, True),
     (r"\mathbb{R}", r"R", False, False),
+    # Review of #191: spaces inside text-mode arguments print; only array has a column spec;
+    # tolerant drops a font command together with its argument braces.
+    (r"\text{for all}", r"\text{forall}", False, False),
+    (r"\text{for  all}", r"\text {for all}", True, True),
+    (r"\textbf{if}", r"\text{if}", False, True),
+    (r"\begin{aligned}{x+y}&=z\end{aligned}", r"\begin{aligned}{q}&=z\end{aligned}", False, False),
+    (r"\begin{array}{l} a \\ b \end{array}", r"\begin{aligned} a \\ b \end{aligned}", False, True),
+    (r"\mathbf{x_i}", r"x_i", False, True),
+    (r"\boldsymbol{\Sigma}_{i}", r"\Sigma_i", False, True),
 ])
 def test_latex_canonical_form(a, b, strict_equal, tolerant_equal):
     from extraction.scorer import _norm_latex
