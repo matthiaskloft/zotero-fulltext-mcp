@@ -909,6 +909,13 @@ Behaviour worth knowing:
   to `""` to overwrite in place instead, with no safety copy. Because the original is preserved,
   each run regenerates the enriched sibling from the pristine source — so `--force` always starts
   from clean placeholders rather than from an already-spliced file.
+- **Fits a small GPU.** Each request asks Ollama for a 16,384-token context (`image_ocr.num_ctx`)
+  and at most 4,096 output tokens (`image_ocr.num_predict`). Without a context size Ollama loads
+  glm-ocr's full 131,072-token window, about 11 GB, and runs most of it on the CPU. At 16k
+  `glm-ocr:q8_0` needs about 2.4 GB. The largest measured crop used about 4.4k tokens, and output
+  past the 8,000-character cap is discarded anyway, so the output limit only cuts runaway
+  answers short. An answer cut off by the limit counts as a failed crop: it is reported, not
+  cached, and a later run tries the crop again. Neither setting is part of the cache key.
 - **Resumable.** Results are cached beside the crops (`images/<stem>/.image-ocr-cache.json`),
   keyed by crop content plus prompt. An interrupted run picks up where it stopped; a regenerated
   crop correctly misses the cache.

@@ -21,6 +21,12 @@ All notable changes to this project are documented here. Format loosely follows
   original Markdown using the cached OCR answers, so no OCR calls are repeated. Files enriched in
   place (`image_ocr.enriched_suffix: ""`) no longer have their placeholders and need reconversion
   first.
+- Image OCR (`ocr-images`) now asks Ollama for a 16,384-token context and at most 4,096 output
+  tokens, set by the new `image_ocr.num_ctx` and `image_ocr.num_predict` config keys. Previously
+  Ollama loaded glm-ocr's full 131,072-token context, about 11 GB, mostly on the CPU. At the new
+  default `glm-ocr:q8_0` needs about 2.4 GB and runs on a 6 GB GPU. Existing configs need no
+  change, and cached OCR results are reused. An answer cut off by the output limit counts as a
+  failed crop and is not cached (#187).
 
 ## [0.17.0] - 2026-11-24
 
