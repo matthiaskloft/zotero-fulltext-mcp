@@ -586,6 +586,10 @@ Two counts sit outside the status vocabulary and explain it:
   `source_changed` cannot be evaluated at all. Until those records are reconverted, a low
   `source_changed` count means *not measured*, not *not drifted*.
 
+`audit-library --json` also carries `zotero_version`, the same object `library_status` reports
+(see [library_status](#library_status)): which Zotero last opened the database and whether its
+schema is verified. It is null when Zotero's database could not be read.
+
 ### Provenance Reconversion Plan
 
 `plan-provenance-reconvert` writes `plan.json` (and `plan.csv`, one row per record with `bucket`,

@@ -27,7 +27,10 @@ working, and the version check reports it as `newer_than_verified` instead of fa
 | 10.0.x (checked: 10.0.9) | 129 (10.0.0) to 131 (10.0.9) | 9 | yes | pending |
 
 The schema numbers come from Zotero's own `resource/schema/userdata.sql` and
-`chrome/content/zotero/xpcom/schema.js` at each release tag. Zotero 9 added
+`chrome/content/zotero/xpcom/schema.js` at each release tag. The compatibility column is the
+value a database carries once that release has created or fully migrated it; migration steps
+raise it to the same maximum. Every release from 7.0.32 to 10.0.9 writes the `settings` row
+`client`/`lastVersion` read below. Zotero 9 added
 `itemAttachments.lastRead`. Zotero 10 added normalized-text columns (`itemDataValues`, `creators`,
 `tags`) and `clientVersion` columns, and dropped the `fulltextWords`/`fulltextItemWords` tables.
 This package reads none of the changed columns or the dropped tables.
