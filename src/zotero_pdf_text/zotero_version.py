@@ -109,7 +109,9 @@ def _scalar(con: sqlite3.Connection, sql: str) -> object:
 
 
 def _as_int(value: object) -> int | None:
+    if not isinstance(value, (int, str)):
+        return None
     try:
-        return int(value) if value is not None else None
-    except (TypeError, ValueError):
+        return int(value)
+    except ValueError:
         return None
