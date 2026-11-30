@@ -240,7 +240,7 @@ section counts as an empty list wherever the expectation has references.
   used once. LaTeX is compared as a canonical token sequence on both sides (scorer version 6): strict
   erases only spellings that print identically (whitespace, spacing commands, delimiter sizing,
   redundant single-token braces, primes, `\dots`/`...`, `\mid`/`|`, font commands distributed over
-  letters); spaces inside `	ext{…}` print and are kept. Tolerant also drops font commands (with
+  letters); spaces inside `\text{…}` print and are kept. Tolerant also drops font commands (with
   their argument braces) and multi-line layout environments. Plus
   `equation_precision` and `caption_precision` for extras. A caption needs exact text,
   the same page and a link to the corresponding target: tables use the table pairing, so an extra
@@ -307,7 +307,7 @@ to, so `output_span_roundtrip` passes. The record pins pymupdf4llm/pymupdf versi
 (hash in `provenance.produced_by.options_sha256`, OCR model in `model`).
 
 Detected: headings (`#`), paragraphs, list items (one block per item), pipe tables (cells with the
-header row flagged; spans unknown), `$$` display equations (LaTeX, `display: true`; a `	ag{n}` becomes the printed number `(n)`, observer version 3),
+header row flagged; spans unknown), `$$` display equations (LaTeX, `display: true`; a `\tag{n}` becomes the printed number `(n)`, observer version 3),
 captions (label emphasised or followed by `.`/`:`, so "Table 3 reports ..." stays a paragraph) linked by
 adjacency to a table or figure, figures (the `![](...)` crop placeholders production always leaves, typed `image`, and pymupdf4llm picture-text regions, no
 text so their internals are not scored as prose), a trailing bare number as `page_number`, and
