@@ -66,6 +66,7 @@ SUSPENDED_HYPHENS = {
     ("pilot-natcomm-metascape-whole", "p9-b28", "Meta- and"),
     ("pilot-natcomm-metascape-whole", "ref9", "Meta- and"),
     ("pilot-plosmed-research-findings-false", "p5-b3", "pre- and"),
+    ("pilot-jlmr-onet-content-model-whole", "p1-b10", "Arbeitsmarkt- und"),
 }
 PRINTED_SPACE_CELLS = {
     ("pilot-stam-iron-pnictides", "p6-b6", f"{prefix}- Ca10(Ir4As8)(Fe2As2)5")
