@@ -260,17 +260,19 @@ def parse_equation(raw: str) -> str:
     return body.strip()
 
 
-_TAG = re.compile(r"\\tag\*?\s*\{([^{}]*)\}")
+_TAG = re.compile(r"\\tag(\*?)\s*\{([^{}]*)\}")
 
 
 def equation_payload(raw: str) -> dict[str, Any]:
-    """Display-equation payload: the LaTeX, with a ``\\tag{n}`` moved into ``number`` as ``(n)``
-    (the printed equation number is a separate field in the schema, not formula content)."""
+    """Display-equation payload: the LaTeX, with a ``\\tag{n}`` moved into ``number`` as printed,
+    ``(n)``; ``\\tag*{n}`` prints without parentheses, so it becomes ``n`` (the printed equation
+    number is a separate field in the schema, not formula content)."""
     latex = parse_equation(raw)
     payload: dict[str, Any] = {"display": True}
     tag = _TAG.search(latex)
     if tag:
-        payload["number"] = f"({tag.group(1).strip()})"
+        number = tag.group(2).strip()
+        payload["number"] = number if tag.group(1) else f"({number})"
         latex = (latex[:tag.start()] + latex[tag.end():]).strip()
     payload["latex"] = latex
     return payload

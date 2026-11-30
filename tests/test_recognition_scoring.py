@@ -79,6 +79,13 @@ class NormalizationTests(unittest.TestCase):
         self.assertFalse(token_found("x^", normalize(r"y ^ {2} + x")))
         self.assertFalse(token_found("2x", normalize(r"2 y + x")))
 
+    def test_adjacent_single_letter_cells_stay_separately_findable(self):
+        # Review of #191: joining single characters is only a second view, so table headers Y and X
+        # are both still found in a plain-text transcription (the TBL-002 contingency table).
+        result = score_element("CORPUSMARK-TBL-002", "Y X\n0.16 0.34 0.24 0.26",
+                               ["Y", "X", "0.16", "0.34", "0.24", "0.26"])
+        self.assertEqual(result.missing, ())
+
 
 class RecallMathTests(unittest.TestCase):
     def test_recall_counts_the_fraction_of_expected_tokens_present(self):

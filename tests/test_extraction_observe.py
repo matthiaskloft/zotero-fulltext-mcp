@@ -717,6 +717,7 @@ def test_continuation_block_is_chained_and_validates_across_pages(monkeypatch):
 @pytest.mark.parametrize("raw,latex,number", [
     ("$$\n" r"\mathbf {y} _ {i} = \varepsilon_ {i}. \tag {6}" "\n$$", r"\mathbf {y} _ {i} = \varepsilon_ {i}.", "(6)"),
     ("$$\n" r"E = mc^2 \tag{2a}" "\n$$", "E = mc^2", "(2a)"),
+    ("$$\n" r"E = mc^2 \tag*{6}" "\n$$", "E = mc^2", "6"),  # starred tag prints without parentheses
     ("$$\nE = mc^2\n$$", "E = mc^2", None),
 ])
 def test_equation_tag_becomes_the_printed_number(raw, latex, number):
