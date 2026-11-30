@@ -1301,8 +1301,8 @@
         "x1": 291.62,
         "y1": 680.67
       },
-      "text": "To draw samples of job incumbents, O*NET staff use data from the U.S. Bureau of Labor Statistics to identify industries that make significant use of the occupations tar",
-      "text_sha256": "7eb097707daa2eb8d9c6838fc8bf81276c995c251855135c193ed05ebe2fc3d8"
+      "text": "To draw samples of job incumbents, O*NET staff use data from the U.S. Bureau of Labor Statistics to identify industries that make significant use of the occupations targeted",
+      "text_sha256": "b5675c92df9ac1569afdc3354d7b0fd4fccb5d96cbadde37284f6b9589e707e0"
     },
     {
       "id": "p4-b10",
@@ -1329,9 +1329,9 @@
         "x1": 546.78,
         "y1": 230.66
       },
-      "text": "geted in a data collection cycle and construct a sampling frame of establishments within those industries. Staff contact a random sample of employers and mailed surveys to those agreeing to participate, who then distribute surveys to a random group of employees in the target occupation(s). All employers receive a mix of different questionnaires for each occupation to help ensure the representativeness of data. Respondents receive a prepaid $ 10 incentive for completing the survey. Spanish-language versions of the surveys are sent to workers who need them as determined by employers and notices accompany all survey packets indicating the availability of Spanish-language versions, though they were not a part of the earliest years of data collection (U.S. Department of Labor 2005, pp.B-18 f., B-27 f.).",
+      "text": "in a data collection cycle and construct a sampling frame of establishments within those industries. Staff contact a random sample of employers and mailed surveys to those agreeing to participate, who then distribute surveys to a random group of employees in the target occupation(s). All employers receive a mix of different questionnaires for each occupation to help ensure the representativeness of data. Respondents receive a prepaid $ 10 incentive for completing the survey. Spanish-language versions of the surveys are sent to workers who need them as determined by employers and notices accompany all survey packets indicating the availability of Spanish-language versions, though they were not a part of the earliest years of data collection (U.S. Department of Labor 2005, pp.B-18 f., B-27 f.).",
       "continues_from": "p4-b9",
-      "text_sha256": "c0f312faee6dd4530a9e55d62a05f6a78594cf3a058df2bc7fab870a310406ec"
+      "text_sha256": "40bdc1393f2b5b770592ded43ab999451f83a0a25ba25a4a3b6dab05418a649e"
     },
     {
       "id": "p4-b12",
@@ -2934,8 +2934,8 @@
         "x1": 291.62,
         "y1": 718.19
       },
-      "text": "Despite the limitations of the O*NET items and scales, there is reason to believe à priori that the O*NET rankings con",
-      "text_sha256": "d4a121dc54f174f78d18cc88220745d094f1ccb9da01f63424c080bbfbc41016"
+      "text": "Despite the limitations of the O*NET items and scales, there is reason to believe à priori that the O*NET rankings contain",
+      "text_sha256": "080b2fff825283b5473c5dec4c214826a638f465468b6278e6c1c0b29b9f0422"
     },
     {
       "id": "p10-b10",
@@ -2948,9 +2948,9 @@
         "x1": 546.77,
         "y1": 543.18
       },
-      "text": "tain useful information. Research on occupational prestige scales within sociology shows that when respondents are asked to sort occupational titles without further instructions, they rank them in a manner consistent with other surveys asking respondents to rank occupations in terms of their prestige (Kraus et al. 1978). Prestige scores, in turn, correlate strongly with objective data on occupational earnings and education levels (Hauser and Warren 1997). Respondents who are trying to make sense out of ambiguous or confusing tasks will supply their own meanings or best guesses in such situations. Therefore, it would not be surprising if O*NET respondents provided broadly reasonable ratings of their jobs even if both the question wording and behavioural anchors were somewhat confusing and distracting. Respondents undoubtedly use the ranking implicit in the numerical scale as a guide if nothing else. Averaging ratings over respondents within occupations also reduces the influence of idiosyncratic rating behaviours. The high reported response rates, including low rates of item non-response, also suggest that the O*NET instruments have face validity, though the reassignment of the Skills questionnaire from incumbents to analysts because of respondent confusion over the instrument also argues for caution. The greater reliability of O*NET’s occupational coding also improves the reliability of its occupational skill scores.",
+      "text": "useful information. Research on occupational prestige scales within sociology shows that when respondents are asked to sort occupational titles without further instructions, they rank them in a manner consistent with other surveys asking respondents to rank occupations in terms of their prestige (Kraus et al. 1978). Prestige scores, in turn, correlate strongly with objective data on occupational earnings and education levels (Hauser and Warren 1997). Respondents who are trying to make sense out of ambiguous or confusing tasks will supply their own meanings or best guesses in such situations. Therefore, it would not be surprising if O*NET respondents provided broadly reasonable ratings of their jobs even if both the question wording and behavioural anchors were somewhat confusing and distracting. Respondents undoubtedly use the ranking implicit in the numerical scale as a guide if nothing else. Averaging ratings over respondents within occupations also reduces the influence of idiosyncratic rating behaviours. The high reported response rates, including low rates of item non-response, also suggest that the O*NET instruments have face validity, though the reassignment of the Skills questionnaire from incumbents to analysts because of respondent confusion over the instrument also argues for caution. The greater reliability of O*NET’s occupational coding also improves the reliability of its occupational skill scores.",
       "continues_from": "p10-b9",
-      "text_sha256": "dfa2272acd9e828072a5649347fca5d52842358692861bd764ddec8511420139"
+      "text_sha256": "079d63b57b727028e0f8127ffef6eedea973ece1f16dfc7a89bc491c58b47d4b"
     },
     {
       "id": "p10-b11",
@@ -6152,8 +6152,8 @@
         "x1": 291.66,
         "y1": 718.15
       },
-      "text": "One of the principles of Item Response Theory is to array both items and subjects on the same scale. This same property would be desirable for measures of job characteristics; they should use the same units as measures of person characteristics. For example, one can easily compare O*NET’s measure of occupational educational requirements with the educational attainment of the labour force because jobs and persons are measured in a common, natural unit, i.e., degree levels. By contrast, it is not easy to know whether workers are well matched with jobs on dimensions measured with the 0–7 Level scales because there are no corresponding person measures that use these yardsticks. This limits the usefulness of such items for individual employment coun",
-      "text_sha256": "bca5434cf5ca84f3db6fd4c66677952e6adce9cd278608ea9d7b6d010a01f58e"
+      "text": "One of the principles of Item Response Theory is to array both items and subjects on the same scale. This same property would be desirable for measures of job characteristics; they should use the same units as measures of person characteristics. For example, one can easily compare O*NET’s measure of occupational educational requirements with the educational attainment of the labour force because jobs and persons are measured in a common, natural unit, i.e., degree levels. By contrast, it is not easy to know whether workers are well matched with jobs on dimensions measured with the 0–7 Level scales because there are no corresponding person measures that use these yardsticks. This limits the usefulness of such items for individual employment counselling,",
+      "text_sha256": "e85ff3cfb207b5e81a29ae47ae889b14e851ce7bafa68a61f0e31b192393d38b"
     },
     {
       "id": "p14-b9",
@@ -6166,9 +6166,9 @@
         "x1": 546.76,
         "y1": 118.16
       },
-      "text": "selling, public policy planning for education and training, and research on the congruence or mismatch between the distributions of the nation’s workforce characteristics and the jobs available. If people and jobs are not measured on the same or equivalent scales, they cannot be compared.",
+      "text": "public policy planning for education and training, and research on the congruence or mismatch between the distributions of the nation’s workforce characteristics and the jobs available. If people and jobs are not measured on the same or equivalent scales, they cannot be compared.",
       "continues_from": "p14-b8",
-      "text_sha256": "d1b28d358e4c2343be7e85a4550624f95bfc58f344d3cf4c544e63017e0faa81"
+      "text_sha256": "9c391096c6d6c6dbdf8dc20ab3c87792a3d48eaa5055d22c106c5a557a2a636f"
     },
     {
       "id": "p14-b10",

@@ -199,8 +199,10 @@ Additions made for `jlmr-onet-content-model` (Springer layout, raster survey exh
 - The Springer footer mark (`1 3` in the text layer, a logo on the page) and the CrossMark logo are
   not labelled, as logos.
 - A word split by a line-end hyphen across a column or page break, where the two halves sit in
-  blocks linked by `continues_from`, is recorded without the hyphen in both blocks (`tar` …
-  `geted`, `con` … `tain`, `coun` … `selling`).
+  blocks linked by `continues_from`, is recorded whole, without the hyphen, at the end of the
+  block where it starts (`targeted`, `contain`, `counselling,`); the next block starts with the
+  following word. The scorer matches whole words, so two halves (`tar` … `geted`) could never match
+  an extractor that correctly rejoins the word.
 - Table 3 is one chain of five fragments (pages 12–14); each fragment repeats its `Variable | r`
   header row as `is_header` and has its own `Table 3 (continued)` caption. Group rows such as
   `Work Styles` are single cells spanning both columns with `is_header`, as in the Stam record.
