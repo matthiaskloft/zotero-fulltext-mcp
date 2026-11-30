@@ -914,7 +914,8 @@ Behaviour worth knowing:
   glm-ocr's full 131,072-token window, about 11 GB, and runs most of it on the CPU. At 16k
   `glm-ocr:q8_0` needs about 2.4 GB. The largest measured crop used about 4.4k tokens, and output
   past the 8,000-character cap is discarded anyway, so the output limit only cuts runaway
-  answers short. Neither setting is part of the cache key.
+  answers short. An answer cut off by the limit counts as a failed crop: it is reported, not
+  cached, and a later run tries the crop again. Neither setting is part of the cache key.
 - **Resumable.** Results are cached beside the crops (`images/<stem>/.image-ocr-cache.json`),
   keyed by crop content plus prompt. An interrupted run picks up where it stopped; a regenerated
   crop correctly misses the cache.

@@ -123,6 +123,9 @@ def generate(
     response = body.get("response")
     if not isinstance(response, str):
         raise OllamaError("Ollama returned no 'response' field.")
+    # A cut-off answer must fail, not be cached as a transcription.
+    if body.get("done_reason") == "length":
+        raise OllamaError(f"output hit the num_predict limit ({num_predict} tokens); answer is incomplete")
     return response
 
 

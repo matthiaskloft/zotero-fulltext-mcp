@@ -617,6 +617,25 @@ class CacheKeyTests(unittest.TestCase):
             self.assertEqual(again[0].ocr_text, "x")
             self.assertEqual(gen.call_count, 0)
 
+    def test_run_ocr_does_not_cache_a_failed_crop(self):
+        from zotero_pdf_text._ollama_client import OllamaError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            images_dir = Path(tmp)
+            _write_png(images_dir, "crop.png", 537, 28)
+            plan = CropPlan(find_crop_refs("![](crop.png)", images_dir)[0], CLASS_FORMULA)
+            cut_off = OllamaError("output hit the num_predict limit (1024 tokens); answer is incomplete")
+            with patch("zotero_pdf_text.image_ocr.generate", side_effect=cut_off):
+                failed = _run_ocr([plan], settings=ImageOcrSettings(model="A"), images_dir=images_dir)
+            self.assertEqual(failed[0].ocr_text, "")
+            self.assertIn("num_predict", failed[0].error)
+
+            # A rerun (say with a larger budget) asks the model again instead of serving a partial answer.
+            with patch("zotero_pdf_text.image_ocr.generate", return_value="x") as gen:
+                again = _run_ocr([plan], settings=ImageOcrSettings(model="A"), images_dir=images_dir)
+            self.assertEqual(gen.call_count, 1)
+            self.assertEqual(again[0].ocr_text, "x")
+
     def test_config_limits_default_and_override(self):
         import json
 
