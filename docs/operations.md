@@ -24,7 +24,9 @@ sync or re-clone elsewhere just creates dead weight.
 Read-only and fast: validates that the config loads, that `zotero_data_directory`,
 `linked_attachments`, and `zotero.sqlite` exist, that `output_root` exists (or is creatable) and
 writable, and reports Python version and which optional extras (`mcp`, `zotero-write`)
-are installed. Exits non-zero if any required check fails. Optional extras are informational by
+are installed. It also reports `zotero_version`: which Zotero last opened the database and whether
+that schema is verified (see [Zotero compatibility](zotero-compatibility.md)). That check reads a
+throwaway copy of `zotero.sqlite` and only warns. Exits non-zero if any required check fails. Optional extras are informational by
 default — pass `--require-mcp` to fail if `mcp` isn't installed. Add `--json` for machine-readable
 output. Run this first on a new machine or after editing `config.json`, before `dry-run` or any
 conversion command.

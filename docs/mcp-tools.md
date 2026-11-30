@@ -172,6 +172,10 @@ The safe default server exposes:
   because a comparison *was* produced; check `inventory_available` before reading membership
   counts.
 
+  `library.zotero_version` reports which Zotero last opened the audited database and whether
+  its schema is verified (`status`, plus a `warning` when it is not `supported`); it is `null`
+  when the inventory could not be read.
+
   The audit half is cached briefly, keyed on both the index generation and the mapping
   snapshot it ran against, and never cached when it could not read Zotero. The response
   reports `from_cache`, `cache_age_seconds` and `audited_generation_id`, and the index half

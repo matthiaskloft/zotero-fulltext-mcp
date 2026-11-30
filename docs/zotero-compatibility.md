@@ -1,0 +1,65 @@
+# Zotero compatibility
+
+Which Zotero releases this package supports, how that is checked, and what to do when Zotero ships
+a new release. Tracked in [#137](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/137).
+
+## Support policy
+
+Supported: **Zotero 7.0 through 10.0.9**, on Windows, macOS and Linux. "Supported" has two
+levels, and the matrix below says which one each release has reached:
+
+- **Schema-verified:** every read this package makes from `zotero.sqlite` runs against a
+  database with that release's table shapes. These tests run in CI on every pull request, on
+  Windows, macOS and Linux.
+- **Live-tested:** the [live Zotero test](live-zotero-test.md) passed against that release in a
+  container, including the plugin-dependent paths (debug-bridge, ZotMoov).
+
+Releases older than 7.0 are not supported. A newer release is not refused: its reads usually keep
+working, and the version check reports it as `newer_than_verified` instead of failing.
+
+## Matrix
+
+| Zotero | userdata schema | compatibility | Schema-verified | Live-tested |
+|---|---|---|---|---|
+| 7.0.x (checked: 7.0.32) | 123 | 7 | yes | no |
+| 8.0.x (checked: 8.0.5) | 123 | 7 | yes | no |
+| 9.0.x (checked: 9.0.6) | 125 | 7 | yes | yes, 9.0.6 (2026-10-06) |
+| 10.0.x (checked: 10.0.9) | 129 (10.0.0) to 131 (10.0.9) | 9 | yes | pending |
+
+The schema numbers come from Zotero's own `resource/schema/userdata.sql` and
+`chrome/content/zotero/xpcom/schema.js` at each release tag. Zotero 9 added
+`itemAttachments.lastRead`. Zotero 10 added normalized-text columns (`itemDataValues`, `creators`,
+`tags`) and `clientVersion` columns, and dropped the `fulltextWords`/`fulltextItemWords` tables.
+This package reads none of the changed columns or the dropped tables.
+
+Plugins, as pinned in the live-test container: debug-bridge 3.0.1 and ZotMoov 1.2.32, both with
+Zotero 9.0.6. Better BibTeX is installed by the user and not pinned.
+
+## Runtime detection
+
+`library_status` (CLI and MCP) and `check-setup` report the version stamps Zotero writes into its
+own database:
+
+- `last_opened_by`: the `settings` row `client`/`lastVersion`, the release string of the last
+  Zotero that opened this database. A database copied from another machine keeps that machine's
+  stamp, so this is not necessarily the Zotero running now.
+- `userdata_schema`, `compatibility`: the `version` table rows of the same names.
+- `status`: `supported`, `newer_than_verified` (userdata above 131 or compatibility above 9),
+  `older_than_supported` (userdata below 123, i.e. before Zotero 7) or `unknown` (no stamps).
+- `warning`: a sentence explaining any status other than `supported`, otherwise null.
+
+Support is judged on the schema numbers, not the release string, because the schema is what the
+SQL depends on and several releases share one userdata step. The read uses the same throwaway
+copy of the database as the rest of the audit; `check-setup` makes its own copy and only warns,
+never fails.
+
+## When Zotero ships a new release
+
+1. Fetch `resource/schema/userdata.sql` for the new tag from github.com/zotero/zotero and diff it
+   against the newest verified release. Check every changed table against the SQL in
+   `zotero_db.py`, `zotero_metadata.py` and `ingestion.py`.
+2. Add the release to `RELEASES` in `tests/test_zotero_version.py`, with any added columns in
+   `build_zotero_db`, and raise the constants in `zotero_version.py`. The drift-guard test fails
+   until both agree.
+3. Run the live Zotero test against the new release (change the version and checksum in
+   `containers/live-zotero/Dockerfile`), and record the result in the matrix above.
