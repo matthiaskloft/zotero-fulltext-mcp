@@ -1540,7 +1540,9 @@ def create_server(
             magenta, orange, gray, or '#rrggbb'), types (highlight, underline, note, text, image,
             ink), tags (every tag must be on the annotation), attachment_key, parent_key. Supply a
             query or at least one filter. pdf_pages are measured physical PDF pages; page_label is
-            the label printed in the PDF. chunk_link is reserved and currently always null.
+            the label printed in the PDF. indexed null means the index cannot be matched safely
+            (another Zotero library uses the same key): do not read that PDF by attachment_key.
+            chunk_link is reserved and currently always null.
             refreshed_at says when the store was copied from Zotero: newer annotations are absent
             until the user runs refresh-annotations. Page through with offset and next_offset.
             """
@@ -1550,14 +1552,14 @@ def create_server(
                 validated_query = _validate_optional_query(query)
                 if validated_query is not None:
                     _validate_query_for_mode(validated_query, validated_mode)
-                filters = {
-                    "colors": _validate_colors(colors),
-                    "types": _validate_annotation_types(types),
-                    "tags": _validate_tags(tags),
-                    "attachment_key": _validate_optional_key(attachment_key),
-                    "parent_key": _validate_optional_key(parent_key),
-                }
-                if validated_query is None and not any(filters.values()):
+                validated_colors = _validate_colors(colors)
+                validated_types = _validate_annotation_types(types)
+                validated_tags = _validate_tags(tags)
+                validated_attachment = _validate_optional_key(attachment_key)
+                validated_parent = _validate_optional_key(parent_key)
+                if validated_query is None and not (
+                    validated_colors or validated_types or validated_tags or validated_attachment or validated_parent
+                ):
                     raise PublicMcpError(
                         "invalid_query",
                         "Supply a query or at least one of colors, types, tags, attachment_key, parent_key.",
@@ -1566,9 +1568,13 @@ def create_server(
                     db_path,
                     query=validated_query,
                     search_mode=validated_mode,
+                    colors=validated_colors,
+                    types=validated_types,
+                    tags=validated_tags,
+                    attachment_key=validated_attachment,
+                    parent_key=validated_parent,
                     limit=_validate_annotation_limit(limit),
                     offset=_validate_offset(offset),
-                    **filters,
                 )
 
             return _public_call(operation)
@@ -2361,7 +2367,9 @@ def _annotations_response(
             "annotations_unavailable",
             "The annotation store cannot be read. Ask the user to run the CLI's refresh-annotations command.",
         ) from None
-    indexed = _indexed_attachment_keys(db_path, {record.attachment_key for record in records})
+    indexed = _indexed_attachment_keys(
+        db_path, {record.attachment_key for record in records if not record.attachment_key_shared}
+    )
     return AnnotationsResponse(
         no_results=not records,
         has_more=has_more,
@@ -2401,7 +2409,9 @@ def serialize_annotation(record: AnnotationRecord, indexed: set[str] | None) -> 
         author=record.author,
         date_modified=record.date_modified,
         external=record.external,
-        indexed=None if indexed is None else record.attachment_key in indexed,
+        # A key another library also uses cannot be matched to the index, which records no
+        # library: say unknown rather than claim the index holds this PDF.
+        indexed=None if indexed is None or record.attachment_key_shared else record.attachment_key in indexed,
         chunk_link=None,
         provenance={"content_trust": "untrusted_source", "source_kind": "zotero_annotation"},
     )

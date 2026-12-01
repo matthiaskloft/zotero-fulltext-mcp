@@ -371,6 +371,17 @@ class AnnotationToolTests(unittest.TestCase):
         group = self.server.tools["search_annotations"](query="estimation")["annotations"]
         self.assertEqual([(r["annotation_key"], r["indexed"]) for r in group], [("ANNO0018", False)])
 
+    def test_a_key_shared_across_libraries_is_never_reported_as_indexed(self):
+        # The group library's PDF takes the personal PDF's key: legal in Zotero, where keys are
+        # unique per library, but the index records no library and could hold either PDF.
+        with contextlib.closing(sqlite3.connect(self.zotero_db)) as con:
+            con.execute("UPDATE items SET key = 'BBBB2222' WHERE itemID = 4")
+            con.commit()
+        refresh_annotation_store(self.zotero_db, self.db_path.parent)
+        results = self.server.tools["search_annotations"](attachment_key="BBBB2222", limit=20)["annotations"]
+        self.assertEqual({r["library_id"] for r in results}, {1, 2})
+        self.assertEqual({r["indexed"] for r in results}, {None})
+
     def test_get_annotations_lists_one_item_in_reading_order_and_pages(self):
         refresh_annotation_store(self.zotero_db, self.db_path.parent)
         response = self.server.tools["get_annotations"](parent_key="AAAA1111", limit=2)

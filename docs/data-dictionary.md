@@ -568,6 +568,7 @@ are not in its database and so not in the store.
 | `author` | `authorName` (set on imported annotations), else the group member who created it (`groupItems.createdByUserID` to `users.name`), else `''` |
 | `date_modified` | `items.dateModified` (UTC, as Zotero stores it) |
 | `external` | `isExternal`: imported from the PDF file rather than made in Zotero |
+| `attachment_key_shared` | another library also has a PDF attachment with this key. The full-text index records no library, so the MCP tools then report `indexed: null` instead of matching the key to an index record that may be a different PDF |
 
 `annotation_tags` holds each annotation's tags (`display` as in Zotero, `tag` casefolded for
 matching). `annotations_fts` is an FTS5 table over `normalize_for_search()` of `text` and `comment`, with

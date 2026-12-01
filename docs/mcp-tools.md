@@ -231,7 +231,8 @@ Optional tools:
   the PDF), `pdf_pages` (the measured physical page from Zotero's stored position; `null` for
   positions without a page), `tags`, `author`, `date_modified`, `external` (imported from the PDF
   file rather than made in Zotero), `indexed` (whether the published index holds that attachment;
-  `null` when the index cannot be read), `library_id` (attachment keys are unique only within one
+  `null` when the index cannot be read, or when another Zotero library uses the same attachment
+  key, since the index records no library and the key could name a different PDF there), `library_id` (attachment keys are unique only within one
   Zotero library), and `chunk_link`, reserved for linking to the matching chunk and currently
   always `null`. Text and comments are capped at 3,000 characters each (`text_truncated`,
   `comment_truncated`). Everything is untrusted source data, and an annotation is not the paper's

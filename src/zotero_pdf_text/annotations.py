@@ -93,6 +93,17 @@ _ANNOTATIONS_SQL = """
     ORDER BY ai.libraryID, att.key, an.sortIndex, an.itemID
 """
 
+# PDF attachment keys held by more than one library (trashed ones included: they still exist).
+_SHARED_ATTACHMENT_KEYS_SQL = """
+    SELECT att.key
+    FROM itemAttachments ia
+    JOIN items att ON att.itemID = ia.itemID
+    WHERE lower(coalesce(ia.contentType, '')) = 'application/pdf'
+       OR lower(coalesce(ia.path, '')) LIKE '%.pdf'
+    GROUP BY att.key
+    HAVING count(DISTINCT att.libraryID) > 1
+"""
+
 
 class AnnotationStoreUnavailableError(LookupError):
     """No annotation store exists beside the index: annotations were never refreshed."""
@@ -123,6 +134,10 @@ class AnnotationRecord:
     author: str
     date_modified: str
     external: bool
+    # Zotero keys are unique only within one library, and the full-text index records no library.
+    # True when another library has a PDF attachment with the same key, so index membership (and
+    # which PDF the key names there) cannot be established from the key alone.
+    attachment_key_shared: bool = False
 
 
 @dataclass(frozen=True)
@@ -201,6 +216,7 @@ def read_annotations(snapshot: Path) -> list[AnnotationRecord]:
         annotation_ids = [int(row["annotation_item_id"]) for row in rows]
         tags = _load_tags(cur, annotation_ids)
         group_authors = _load_group_authors(cur, annotation_ids, tables)
+        shared_keys = {str(key) for (key,) in con.execute(_SHARED_ATTACHMENT_KEYS_SQL)}
 
     records: list[AnnotationRecord] = []
     for row in rows:
@@ -232,6 +248,7 @@ def read_annotations(snapshot: Path) -> list[AnnotationRecord]:
                 author=str(row["author_name"] or group_authors.get(item_id, "")),
                 date_modified=str(row["date_modified"] or ""),
                 external=bool(row["is_external"]),
+                attachment_key_shared=(row["attachment_key"] or "") in shared_keys,
             )
         )
     return records
@@ -394,7 +411,8 @@ def _write_store(con: sqlite3.Connection, records: list[AnnotationRecord]) -> No
             sort_index TEXT NOT NULL,
             author TEXT NOT NULL,
             date_modified TEXT NOT NULL,
-            external INTEGER NOT NULL
+            external INTEGER NOT NULL,
+            attachment_key_shared INTEGER NOT NULL
         );
         CREATE INDEX annotations_attachment_idx ON annotations(attachment_key);
         CREATE INDEX annotations_parent_idx ON annotations(parent_key);
@@ -410,7 +428,7 @@ def _write_store(con: sqlite3.Connection, records: list[AnnotationRecord]) -> No
     con.execute(f"CREATE VIRTUAL TABLE annotations_fts USING fts5(text, comment, tokenize='{FTS_TOKENIZER}')")
     for annotation_id, record in enumerate(records, start=1):
         con.execute(
-            "INSERT INTO annotations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO annotations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 annotation_id,
                 record.annotation_key,
@@ -431,6 +449,7 @@ def _write_store(con: sqlite3.Connection, records: list[AnnotationRecord]) -> No
                 record.author,
                 record.date_modified,
                 int(record.external),
+                int(record.attachment_key_shared),
             ),
         )
         con.executemany(
@@ -495,6 +514,7 @@ def _record_from_row(con: sqlite3.Connection, row: sqlite3.Row) -> AnnotationRec
         author=row["author"],
         date_modified=row["date_modified"],
         external=bool(row["external"]),
+        attachment_key_shared=bool(row["attachment_key_shared"]),
     )
 
 
