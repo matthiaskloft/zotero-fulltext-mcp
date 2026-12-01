@@ -7,6 +7,15 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Pre-release agent workflow suite (`python tools/dev_tests.py agent-suite`, see
+  `docs/agent-workflow-suite.md`): Claude Code (`claude -p`, isolated from the operator's
+  settings, plugins and MCP servers) works through five fixed user requests against the real MCP
+  server on a fixture library of three public papers and one synthetic paper. Deterministic
+  graders check the tool trace and the index: verified passages, quotations grounded in
+  retrieved text, measured page citations, absent papers reported after checking, and planted
+  instructions not followed. Results are compared with a committed per-release baseline (the
+  first, from `claude-sonnet-5-5`, passed 15/15 for about $0.70); the release checklist now
+  includes the run. Development tool only; no runtime change.
 - Elicitation probe for curation (#134 WP0): `tools/elicitation_probe.py`, a stand-alone MCP
   server that logs how a client answers an approval form, and the measured support matrix in
   `docs/elicitation-support.md`. Headless Claude Code and Codex never approve. A Claude Code
