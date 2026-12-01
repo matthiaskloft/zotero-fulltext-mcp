@@ -81,32 +81,84 @@ in `defaults/preferences/zotero.js`; confirmed on a fresh 9.0.6 profile). Users 
 
 Implement the `zotero_local_api.py` client from #135's plan, with three changes the spike forces:
 
-1. **Authorization flow.** The first write asks Zotero for a key through
-   `/api/local/authorize`, telling the user that a dialog will appear in Zotero, and asking them
-   to choose **Always Allow**. Store the key with the server ID it was granted under, outside the
-   repository and the Zotero data directory, and never print it. On a 401 or a changed server
-   ID, ask again instead of failing silently.
+1. **Authorization is an explicit user step.** `POST /api/local/authorize` opens a modal dialog
+   in Zotero and answers only when the user clicks (Deny is the default button; Zotero allows
+   5 requests a minute). So it runs only from `zotero-local-api authorize`, never inside a write
+   or from the MCP server. Only an **Always Allow** key is stored, under the server ID it was
+   granted by, outside the repository and the Zotero data directory, and never printed. A 401
+   or an unknown server ID makes the write fail with "run `zotero-local-api authorize`".
 2. **Capability probe** from one `GET /api/`: `X-Zotero-Version` for the version, the presence of
    `Zotero-Server-ID` for write support, 403 for "local API disabled" with instructions to enable
    it, and a connection error for "Zotero not running".
-3. **No `DELETE` for user-facing removals.** Use `PATCH deleted: 1` (trash, to be confirmed
-   live) unless the approved plan says erase.
+3. **No `DELETE` for user-facing removals.** `PATCH` with `deleted: true` moves an item to the
+   trash (confirmed live on 10.0.8); erase only when the approved plan says so.
 
-Migrate the reads first (`list_file_attachments`, the two live pre-write checks), then item
-creation and `link_local_pdf`.
+## Status
 
-**Status (reads done).** `src/zotero_pdf_text/zotero_local_api.py` holds the capability probe and
-the three reads, and the call sites ask it before debug-bridge. Reads need no key and work from
-Zotero 7.0 (the 7.0, 9.0.6 and 10.0.8 sources share the routes used), so they are not gated on
-`Zotero-Server-ID`. `tests/test_live_zotero_local_api_reads.py` compares each answer with
-debug-bridge's in the container, on 9.0.6 and 10.0.8. Three source facts shaped the client:
-`items/<key>/children` answers 200 with `[]` for an unknown key, so the parent is fetched first;
-children in the trash are left out unless `includeTrashed=1` (sent for the PDF check, whose SQL
-counts trashed attachments, and not for the attachment list); and stored files carry `filename`,
-not `path`, so the client rebuilds `storage:<filename>`. The DOI search covers group libraries,
-as the SQL does, and refuses a DOI with whitespace, quotes or non-ASCII characters, which
-quicksearch cannot be trusted to find. Keep debug-bridge only for `find_available_pdf_for_item` and as a
-fallback for Zotero 9 and earlier. Decide on the debug-bridge deprecation once those land.
+- **Reads (done, #195).** `src/zotero_pdf_text/zotero_local_api.py` holds the probe and the
+  three reads; the call sites ask it before debug-bridge. Reads need no key and work from Zotero
+  7.0 (the 7.0, 9.0.6 and 10.0.8 sources share the routes used), so they are not gated on
+  `Zotero-Server-ID`. `tests/test_live_zotero_local_api_reads.py` compares each answer with
+  debug-bridge's on 9.0.6 and 10.0.8. Source facts that shaped the client:
+  `items/<key>/children` answers 200 with `[]` for an unknown key, so the parent is fetched
+  first; without `includeTrashed=1` Zotero drops trashed children *and the children of a
+  trashed parent*, so it is always sent and the attachment list filters on each child's own
+  `deleted`; stored files carry `filename`, not `path`, so the client rebuilds
+  `storage:<filename>`. The PDF check and the DOI search cover group libraries, as their SQL
+  does, and a DOI quicksearch cannot be trusted with (whitespace, quotes, non-ASCII) is refused.
+- **Write foundation (done).** `src/zotero_pdf_text/zotero_local_api_write.py`: the key store,
+  `authorize`, and `LocalApiWriter` (`create_items`, `patch_item`, `trash_item`); CLI
+  `zotero-local-api status|authorize|forget`. Every write failure says whether it certainly did
+  not apply (`not_applied`: refused connection, 401, 403, 412, 428, other 4xx) or might have
+  (`unknown`: timeout, reset, 5xx, an unreadable answer). Items get client keys sent with
+  `version: 0`; resending them is refused per item with 412 (confirmed live), so a retry cannot
+  duplicate, and an `unknown` batch's keys can be looked up. The authorize request itself needs
+  `Zotero-Server-ID` (428 without). `tests/test_live_zotero_local_api_writes.py` exercises the
+  real authorize endpoint with only the dialog's answer stubbed (Zotero's
+  `_promptForAuthorization` hook): Deny, Allow (single-use: consumed by the first write, then
+  401), Always Allow, creation, retry, trash and a stale-version PATCH. No call site uses the
+  writer yet.
+
+## Debug-bridge deprecation plan
+
+Debug-bridge goes only when nothing needs it (ROADMAP Z5). Two facts set the pace: local API
+writes need Zotero 10, and the support policy covers Zotero 7.0 to 10.0.9
+([zotero-compatibility.md](zotero-compatibility.md)), so a Zotero 7 to 9 user can write only
+through debug-bridge or the generated script run by hand.
+
+| Call site | Zotero 10, local API on | Zotero 7 to 9, or local API off | Status |
+|---|---|---|---|
+| `list_file_attachments` | local API | debug-bridge | moved (#195) |
+| `check_doi_duplicate` | local API | debug-bridge, then a copy of `zotero.sqlite` | moved (#195) |
+| `check_existing_pdf` | local API | debug-bridge, then a copy | moved (#195) |
+| `zotero-write apply`: create, update, trash | `LocalApiWriter` | debug-bridge, or the script run by hand | next |
+| `link_local_pdf` | `POST` a `linked_file` attachment | debug-bridge | next; ZotMoov relocation open |
+| `attach_pdf_from_url` | download and hash-check here, then link | debug-bridge | after `link_local_pdf` |
+| `import_doi_via_connector` | resolve the DOI here, then `POST` the item | connector `saveItems` (no plugin) | after item creation |
+| `find_available_pdf_for_item` | no local API route | debug-bridge | stays; candidate for an optional feature |
+| live test harness (`run.py`, `agent_workflow.py`, live tests) | n/a | debug-bridge in the container only | stays as a test tool |
+
+Rules while both paths exist:
+
+- A write tries the local API first and falls back to debug-bridge only when the local API
+  certainly did not apply it (`not_applied`) because it cannot write: Zotero 9 or older, API
+  off, or no write access granted. An `unknown` outcome is never retried on another path.
+- A refusal that concerns the data (412 on a changed item, a per-item failure) is reported, not
+  handed to debug-bridge.
+
+Stages:
+
+1. **Now:** reads local-API first; write foundation in place.
+2. **Migrate** the rows marked "next" one PR at a time, each with a live parity test on 9.0.6
+   (bridge path) and 10.0.8 (local API path).
+3. **Make debug-bridge optional** once every row but `find_available_pdf_for_item` has a local
+   API path: setup docs recommend enabling the local API and running `zotero-local-api
+   authorize`; debug-bridge is described as needed only for find-pdf and for writes on Zotero 7
+   to 9; `check-setup` reports which of the two a machine can use.
+4. **Remove the runtime fallbacks** only when both hold: the support policy no longer promises
+   writes on Zotero 7 to 9, and find-pdf has another route or is declared optional. That is a
+   support-policy decision for the maintainer, recorded in `zotero-compatibility.md` and the
+   changelog. Debug-bridge then remains only in the live test container.
 
 ## Open
 
@@ -114,8 +166,8 @@ fallback for Zotero 9 and earlier. Decide on the debug-bridge deprecation once t
   `link_local_pdf` should relocate files if it does not.
 - A linked file outside the base directory (absolute path stored as absolute).
 - Stored-file upload (`items/<key>/file`) and the connector's attachment-resolver endpoints.
-- Single-use keys ("Allow") are consumed by the first successful write. A multi-write plan needs
-  "Always Allow", or a fresh authorization per write.
-- The test provisions its key by writing Zotero's key file (`<profile>/localAPIKeys.json`)
-  before the first keyed request, because the container has no one to click the dialog. A real
-  client must never do this; it has to go through `/api/local/authorize`.
+- A single-use key from "Allow" stays unused in Zotero's own key list when the client discards
+  it; Zotero offers no way to revoke one key (only `clearAuthorizations`, which drops all).
+- The spike test (`test_live_zotero_local_api.py`) provisions its key by writing Zotero's key
+  file, because it predates the dialog hook. A real client must never do this; the write tests
+  use `/api/local/authorize`.

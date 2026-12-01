@@ -32,6 +32,7 @@ from .bibtex import (
     list_file_attachments,
 )
 from .pre_write_checks import PreWriteCheckUnavailable, check_doi_duplicate, check_existing_pdf
+from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
 from .artifacts import (
     ArtifactError,
     ManagedIndexMissingError,
@@ -714,6 +715,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     write_status = write_subparsers.add_parser("status", help="Summarize a Zotero write plan.")
     write_status.add_argument("--plan", type=Path, required=True, help="Write-plan JSONL.")
+    local_api = subparsers.add_parser(
+        "zotero-local-api", help="Zotero's local API: write authorization and status (Zotero 10+ for writes)."
+    )
+    local_api_subparsers = local_api.add_subparsers(dest="local_api_command", required=True)
+    for name, help_text in (
+        ("status", "Report the running Zotero, its local API and whether write access is stored. Read-only."),
+        ("authorize", "Ask Zotero for persistent write access. Opens a dialog in Zotero; choose 'Always Allow'."),
+        ("forget", "Delete the stored write key for the running Zotero (Zotero keeps its own record)."),
+    ):
+        sub = local_api_subparsers.add_parser(name, help=help_text)
+        sub.add_argument("--endpoint", default=DEFAULT_LOCAL_API_ENDPOINT, help="Local API base URL.")
+        sub.add_argument("--json", action="store_true", help="Print JSON.")
     import_doi = subparsers.add_parser(
         "import-doi",
         help=(
@@ -1687,6 +1700,8 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         return 0
+    if args.command == "zotero-local-api":
+        return _run_zotero_local_api(args)
     if args.command == "zotero-write":
         if args.write_command == "plan":
             config = load_config(args.config)
@@ -2788,6 +2803,45 @@ def _check_zotero_version(zotero_sqlite: Path) -> SetupCheckResult:
     if version.warning:
         detail = f"{detail}. {version.warning}"
     return SetupCheckResult("zotero_version", version.status == SUPPORTED, detail, required=False)
+
+
+def _run_zotero_local_api(args: argparse.Namespace) -> int:
+    """`zotero-local-api status|authorize|forget`. Never prints the key itself."""
+    from . import zotero_local_api_write as writes
+    from .zotero_local_api import probe
+
+    def emit(payload: dict[str, object], text: str, rc: int) -> int:
+        print(json.dumps(payload, ensure_ascii=False, indent=2) if args.json else text)
+        return rc
+
+    caps = probe(args.endpoint)
+    key_file = writes.key_file_path()
+    if args.local_api_command == "authorize":
+        print(
+            "Asking Zotero for write access: a dialog titled for local API access will open in Zotero. "
+            "Choose 'Always Allow' to keep access for later writes, or 'Deny'. Waiting for your answer...",
+            file=sys.stderr,
+        )
+        result = writes.authorize(args.endpoint)
+        return emit(result.to_dict(), result.message, 0 if result.ok else 1)
+    if not caps.server_id:
+        detail = caps.error or f"Zotero {caps.zotero_version} has no local API writes (Zotero 10+)"
+        if args.local_api_command == "forget":
+            return emit({"ok": False, "forgotten": False, "error": detail}, f"Nothing to forget: {detail}", 1)
+        payload = {**caps.to_dict(), "write_access_stored": False, "key_file": str(key_file)}
+        return emit(payload, f"No write access possible: {detail}", 0)
+    try:
+        if args.local_api_command == "forget":
+            forgotten = writes.forget_key(caps.server_id)
+            message = (f"Stored write key for server {caps.server_id} deleted from {key_file}" if forgotten
+                       else f"No write key was stored for server {caps.server_id}")
+            return emit({"ok": True, "forgotten": forgotten, "key_file": str(key_file)}, message, 0)
+        stored = writes.stored_key(caps.server_id) is not None
+    except writes.LocalApiWriteError as exc:
+        return emit({"ok": False, "error": str(exc)}, str(exc), 1)
+    payload = {**caps.to_dict(), "write_access_stored": stored, "key_file": str(key_file)}
+    access = "write access stored" if stored else f"no write access stored; run `{writes.AUTHORIZE_COMMAND}`"
+    return emit(payload, f"Zotero {caps.zotero_version}, local API enabled, writes supported; {access}.", 0)
 
 
 def _check_zotero_local_api() -> SetupCheckResult:
