@@ -68,7 +68,7 @@ _AUTHOR_START_RE = re.compile(
     rf"|^(?:[{_UPPER}]\.\s*-?)+\s?[{_UPPER}][\w'’\-]+"
     rf"|^[{_UPPER}][a-zß-ÿ]+ (?:[{_UPPER}]\.? )?[{_UPPER}][\w'’\-]+(?:,| and | & )"
 )
-_ENTRY_SIGNAL_RE = re.compile(r"10\.\d{4,9}/|\bdoi\b|\bet al\.", re.I)
+_DOI_RE = re.compile(r"10\.\d{4,9}/|\bdoi:|doi\.org", re.I)
 MIN_ENTRY_CHARS = 25
 MAX_ENTRY_CHARS = 1500
 
@@ -119,7 +119,8 @@ def looks_like_entry(paragraph: str) -> bool:
     numbered = _ENTRY_MARKER_RE.match(text)
     body = text[numbered.end():] if numbered else _LIST_BULLET_RE.sub("", text, count=1)
     body = body.lstrip("*_ ")
-    return bool(numbered or _AUTHOR_START_RE.match(body) or _ENTRY_SIGNAL_RE.search(text))
+    # A DOI is a cue only in a short paragraph: prose citing "et al." or a DOI is not an entry.
+    return bool(numbered or _AUTHOR_START_RE.match(body) or (len(text) <= 600 and _DOI_RE.search(text)))
 
 
 def entry_share(text: str, start: int, end: int) -> tuple[float, int, int]:
@@ -149,6 +150,9 @@ def classify_regions(text: str, headings: list[Heading]) -> list[Region]:
     # A reference heading with nothing under it ("Literatur" directly above "Zitierte Literatur")
     # is decided by the section after it.
     empty_reference_headings: list[int] = []
+    # An empty heading inside a list (a page number set as a heading) continues it only when the
+    # next section does; an empty chapter title after a list does not.
+    empty_continuations: list[int] = []
     for i, heading in enumerate(headings):
         name = normalize_heading(heading.title)
         sec_start, sec_end = heading.start, bounds[i + 1]
@@ -171,17 +175,24 @@ def classify_regions(text: str, headings: list[Heading]) -> list[Region]:
             in_references = False
             appendix_level = heading.level
             continue
-        if in_references:
+        if in_references and not _BODY_START_RE.match(name):
             share, _entries, paragraphs = entry_share(text, sec_start, sec_end)
-            if not paragraphs or share >= CONTINUATION_ENTRY_SHARE:
+            if not paragraphs:
+                empty_continuations.append(i)
                 labels[i + 1] = ("references", "medium")
                 continue
-            in_references = False
+            if share >= CONTINUATION_ENTRY_SHARE:
+                labels[i + 1] = ("references", "medium")
+                continue
+        in_references = False
         if appendix_level is not None:
             if heading.level > appendix_level and not _BODY_START_RE.match(name):
                 labels[i + 1] = ("appendix", "medium")
                 continue
             appendix_level = None
+    for i in reversed(empty_continuations):
+        if i + 2 >= len(labels) or labels[i + 2][0] != "references":
+            labels[i + 1] = ("body", "")
     for i in reversed(empty_reference_headings):
         if i + 2 >= len(labels) or labels[i + 2][0] != "references":
             labels[i + 1] = ("body", "low")

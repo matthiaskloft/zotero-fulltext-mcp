@@ -62,7 +62,7 @@ All notable changes to this project are documented here. Format loosely follows
 
 - Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short
   section (acknowledgements, a funding note) is no longer merged into the first chunk of a
-  reference list. A plain `rebuild-index` re-chunks (about 0.5% more chunks on a real library);
+  reference list. A plain `rebuild-index` re-chunks (about 0.35% more chunks on a real library);
   locators issued before it answer `stale_locator` where a chunk changed. Custom chunk sizes set
   under `structure-v1` carry over. The extraction observer shares the index's reference-heading
   rule, which now also knows German and "further reading" variants (observer version 4).

@@ -391,9 +391,10 @@ exclusion is visible: `index-stats` and `library_status` count such records unde
 before section roles has neither column; search reports an empty `section_role` and a `sections`
 filter answers `sections_unavailable` until a plain `rebuild-index`.
 
-Measured on the maintainer's library (2,166 records, 2026-12-01): 1,886 records have a detected
-reference list, 107 a low-confidence candidate; roles cover 87% body, 9% references, 2.5% appendix
-and 0.5% front matter of the text, and role boundaries add 0.45% chunks.
+Measured on the maintainer's library (2,166 records, 2026-12-01): 1,881 records have a detected
+reference list and 116 a low-confidence candidate; by chunks, 89% are body, 7.6% references, 2.8%
+appendix and 0.4% front matter, and role boundaries add 0.35% chunks. Detection works per heading
+section, so a section mixing prose with a short reading list takes the label of its majority.
 Each chunk stores `heading_path` (enclosing headings joined by ` > `) and `page_start`/`page_end`,
 the physical, 1-based PDF pages its characters fall on, computed from the record's `page_map`; both
 page columns are null when the record has no page map. The `pages` table holds each mapped page's

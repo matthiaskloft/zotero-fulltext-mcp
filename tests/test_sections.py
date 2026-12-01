@@ -122,6 +122,24 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(_role_of(text, "## 12"), ("references", "high"))
         self.assertEqual(_role_of(text, "## Acknowledgements"), ("body", ""))
 
+    def test_citation_dense_prose_is_not_a_reference_list(self):
+        cited = (
+            "Quill et al. (2019) showed that scales drift, and Marlow et al. (2020) replicated it "
+            "with doi-registered data; later work (Quill, 2021; Marlow, 2022) extended the design. "
+        ) * 3
+        paragraphs = "\n\n".join([cited] * 4)
+        after = f"# Intro\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n## Author contributions\n\n{paragraphs}"
+        self.assertEqual(_role_of(after, "## Author contributions"), ("body", ""))
+        review = f"# Intro\n\n{PROSE}\n\n## Literature\n\n{paragraphs}\n\n## Method\n\n{PROSE}"
+        self.assertEqual(_role_of(review, "## Literature"), ("body", "low"))
+
+    def test_an_empty_chapter_heading_ends_a_reference_list(self):
+        text = f"# Chapter 1\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n# Measuring Scales\n\n## Case study\n\n{PROSE}"
+        self.assertEqual(_role_of(text, "# Measuring Scales"), ("body", ""))
+        self.assertEqual(_role_of(text, "## Case study"), ("body", ""))
+        chapter = f"# Chapter 1\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n# Chapter 2\n\n{_entries(6)}"
+        self.assertEqual(_role_of(chapter, "# Chapter 2"), ("body", ""))
+
     def test_front_matter_needs_evidence(self):
         text = f"# A Study of Scales\n\nQuill Marlow\n\n## Abstract\n\nShort abstract.\n\n## 1 Introduction\n\n{PROSE * 3}"
         self.assertEqual(_role_of(text, "Quill Marlow"), ("front_matter", "medium"))
