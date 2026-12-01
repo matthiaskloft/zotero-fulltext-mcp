@@ -23,6 +23,12 @@ input. Three classifications are the ones worth acting on before converting anyt
 - Two `mapped_verified` (or better) rows sharing the same `zotero_parent_key` — a duplicate
   attachment, not a mapping problem.
 
+Zotero links that point at no file are listed in the same run's `link_report.csv`. The rows are
+`missing_link` (the file is gone from the linked-attachment folder) or `foreign_path` (a path on
+another machine or outside the configured folder). See the
+[data dictionary](data-dictionary.md#link-report). No command repairs them yet; relink them in
+Zotero by hand.
+
 ## "Does this PDF actually match the item it's linked to?"
 
 Run **Unverified PDF Review** (`docs/operations.md`). `verify-unverified` compares Zotero's

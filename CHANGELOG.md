@@ -7,6 +7,23 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Section roles (#81) and a `sections` search filter (#77 H): every chunk is labelled
+  `front_matter`, `body`, `references` or `appendix`, with a detection confidence. Reference lists
+  are found by their heading (English and German) checked against entry density, or without a
+  heading by a run of entries late in the document; candidates that fail the check stay `body`
+  with confidence `low` and are counted in `index-stats`/`library_status`
+  (`records_with_low_confidence_sections`). `search_fulltext`, `search_within_fulltext` and
+  `search-fts --sections` restrict hits to the given roles; with `references` the query matches
+  body text only, so `sections=["references"]` finds papers citing an author rather than the
+  author's own papers. Hits and passages report `section_role`. The default still searches every
+  role. Entry-level reference chunks remain open (#81, needs #83/E4).
+- Elicitation probe for curation (#134 WP0): `tools/elicitation_probe.py`, a stand-alone MCP
+  server that logs how a client answers an approval form, and the measured support matrix in
+  `docs/elicitation-support.md`. Headless Claude Code and Codex never approve. A Claude Code
+  `Elicitation` hook can approve without a human. Interactive Claude Code and Codex CLIs render
+  the form and return the chosen values; Codex shows one field per screen in alphabetical order
+  and has no decline action. The desktop Code tab declines every form at once while still
+  advertising form support. Each client rejects a different part of the SDK's default schema. Development tool only; no runtime change.
 - Zotero version detection (Z1, #137): `library_status` (CLI and MCP) and `check-setup` report
   which Zotero last opened the database, its userdata schema and compatibility level, and warn
   when the schema is newer than verified or older than Zotero 7. Every database read is now
@@ -66,6 +83,22 @@ All notable changes to this project are documented here. Format loosely follows
   would read with a different translator than its DOI lookup is refused; an import without an
   answer is `unknown`, looked up once, never retried.
 - Roadmap rows for #147 (E5), #155 (M6) and #163 (M7).
+- Dead PDF links in `dry-run` (#134 WP1, part 1). `link_report.csv` and `link_report.jsonl` list
+  Zotero PDF links that point at no file:
+  - `missing_link`: the file is gone from the linked-attachment folder;
+  - `foreign_path`: a path outside it, or a path written on another OS family.
+
+  `summary.md` counts them under "Link Problems". `mapping_report` is unchanged, so no command
+  that reads it sees new rows. Format in `docs/data-dictionary.md#link-report`.
+
+### Changed
+
+- Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short
+  section (acknowledgements, a funding note) is no longer merged into the first chunk of a
+  reference list. A plain `rebuild-index` re-chunks (about 0.35% more chunks on a real library);
+  locators issued before it answer `stale_locator` where a chunk changed. Custom chunk sizes set
+  under `structure-v1` carry over. The extraction observer shares the index's reference-heading
+  rule, which now also knows German and "further reading" variants (observer version 4).
 
 ### Fixed
 

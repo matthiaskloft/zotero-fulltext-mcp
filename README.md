@@ -16,7 +16,8 @@ MCP server for clients such as Claude Code and Codex.
 - **Search across your papers' full text** and narrow results by author, title, citation key,
   or publication year. Match word beginnings (`psychometr*`), English word forms
   (`model` finds `models` and `modeling` with stemming on), or terms close together in any
-  order (`near` mode).
+  order (`near` mode). Leave reference lists out of a search, or search only reference lists to
+  find the papers that cite an author or title.
 - **Read the passages behind an answer**, search within one paper, and retrieve papers by
   their Better BibTeX citation keys, DOIs or ISBNs. Source locators let your assistant check that a cited
   passage has not changed.
@@ -295,6 +296,7 @@ Normal PDF conversion, timeout retries and experimental local-service image OCR 
 - [MCP tool reference](docs/mcp-tools.md) — tool contracts and agent guidance.
 - [Architecture](docs/architecture.md) and [data dictionary](docs/data-dictionary.md) — pipeline design and schemas.
 - [Zotero compatibility](docs/zotero-compatibility.md) — supported Zotero releases and how they are verified.
+- [Elicitation support](docs/elicitation-support.md) — how MCP clients answer approval forms (curation groundwork).
 - [Contribution policy](CONTRIBUTING.md) — issues welcome; pull requests by invitation only.
 - [Developer guide](docs/contributing.md) — development, test workflows, privacy checks, and repository history.
 - [Releasing](docs/releasing.md) — maintainer release procedure.

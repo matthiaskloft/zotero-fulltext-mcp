@@ -168,6 +168,44 @@ This derivation never rewrites `timeout_candidates.jsonl`: history, `occurrence_
 stored status are kept as recorded. Candidates also record `source_sha256`, the PDF's hash when
 the timed-out attempt started (empty in records written before this field existed).
 
+### Link Report
+
+`dry-run` writes `link_report.csv` and `link_report.jsonl` next to `mapping_report.*`. They list
+Zotero PDF attachment links that point at no file on this machine. Every `mapping_report` row
+stands for a file on disk, and several commands act on any row with an attachment key, so these
+rows are kept out of it; `mapping_report` is unchanged. Both files are written on every run, the
+CSV with its header even when empty. `summary.md` counts them under "Link Problems".
+
+A link is reported only when all of these hold:
+- the attachment is a PDF, by content type or file extension;
+- it was not matched to a file by any mapping method, including `basename_fallback` and the
+  filename-metadata candidate. This includes a record that matched a file but lost that file's
+  mapping row to another record;
+- its stored path is an `attachments:` path or an absolute path.
+
+`storage:` paths, linked URLs, empty paths and EPUB links are out of scope. Trashed items are
+excluded, as in the mapping report.
+
+- `classification`:
+  - `missing_link`: an `attachments:` path, or an absolute path inside `linked_attachments`, with
+    no file at the resolved location.
+  - `foreign_path`: an absolute path outside `linked_attachments` with no file there, or any
+    absolute path written for the other OS family (a POSIX path on Windows, a drive-letter path on
+    macOS/Linux), which is never looked up.
+
+  A readable absolute path outside `linked_attachments` is not a link problem; it is mapped as a
+  normal source.
+- `path_kind`: `attachments_relative`, `windows_absolute` (drive-letter or UNC network path) or
+  `posix_absolute`, decided from the stored string alone. On Windows, checking a UNC path for a
+  file can wait on an unreachable server.
+- `link_basename`: the file name in the stored path, parsed with that path's own syntax, so a
+  Windows path gives the right name on macOS/Linux too.
+- `zotero_attachment_key`, `zotero_parent_key`, `link_mode`, `item_type`, `title`, `year`, `doi`,
+  `citation_key`: from the Zotero record.
+- `zotero_path`: the stored path, unchanged. It can contain another machine's user name. That is
+  fine in this local report, but anything that exposes these rows over MCP must not pass the path
+  through (#134 WP1).
+
 ### Orphan Candidates
 
 `mapper.py`'s own `_metadata_candidates` fallback only matches an `orphan_pdf` row's *filename*
@@ -365,11 +403,36 @@ and null for an unscored index), `library_status` counts records by label under
 `by_extraction_quality`, and `list-degraded-records` lists the `degraded` and `unusable` records
 without any paths. A degraded record may be missing from search because extraction failed.
 
-Chunks follow document structure (`chunking_strategy: "structure-v1"` in the generation
+Chunks follow document structure (`chunking_strategy: "structure-v2"` in the generation
 manifest): the text is split at Markdown headings, each section's paragraphs are packed whole up to
 `chunk_chars` (default 1,500), and a paragraph longer than that is split at sentence ends with up to
 `overlap_chars` (default 150) of overlap. A chunk never crosses a heading, except that a section
-shorter than `chunk_chars / 4` (a heading followed directly by a subheading) is merged into the next.
+shorter than `chunk_chars / 4` (a heading followed directly by a subheading) is merged into the next,
+and never crosses a section-role boundary (below), not even by that merge. `structure-v1` was the
+same without role boundaries; a library built with custom `chunk_chars`/`overlap_chars` under v1
+keeps them on rebuild.
+
+Each chunk has a `section_role` and `section_confidence` (#81, `sections.py`):
+
+| Role | What it covers | How it is found |
+|---|---|---|
+| `front_matter` | Text before the first heading, a short title section, abstract and keyword sections | Only with evidence: an abstract/keywords heading in the opening, or an introduction-like heading ending it; at most 30% of the text |
+| `references` | Reference lists and bibliographies | A reference heading (English or German: References, Bibliography, Literature, Works Cited, Literatur, Literaturverzeichnis, Zitierte/Weiterführende Literatur, Further Reading, ...) over a section where at least 30% of paragraphs read as entries (a year plus an author pattern, an entry number or a DOI). The list continues over following headings whose sections are at least 50% entries (page-number and other junk headings). Without a heading: a run of at least 8 entry paragraphs starting in the last 60% of the text, searched back from the end or from the first appendix |
+| `appendix` | Appendices, supplementary material and back-of-book indexes (Appendix, Anhang, Supplementary Material, Supporting Information, Index, Stichwortverzeichnis, ...) | The heading, plus deeper subheadings |
+| `body` | Everything else, including acknowledgements, notes and glossaries | |
+
+Confidence is `high` (a reference heading over entries; an abstract heading) or `medium` (other
+detected roles). A candidate that failed its check -- a reference heading over prose, an annotated
+reading list, an unheaded list of 5-7 entries -- stays `body` with confidence `low`, so a wrong
+exclusion is visible: `index-stats` and `library_status` count such records under
+`records_with_low_confidence_sections`. Plain body text has an empty confidence. An index built
+before section roles has neither column; search reports an empty `section_role` and a `sections`
+filter answers `sections_unavailable` until a plain `rebuild-index`.
+
+Measured on the maintainer's library (2,166 records, 2026-12-01): 1,881 records have a detected
+reference list and 116 a low-confidence candidate; by chunks, 89% are body, 7.6% references, 2.8%
+appendix and 0.4% front matter, and role boundaries add 0.35% chunks. Detection works per heading
+section, so a section mixing prose with a short reading list takes the label of its majority.
 Each chunk stores `heading_path` (enclosing headings joined by ` > `) and `page_start`/`page_end`,
 the physical, 1-based PDF pages its characters fall on, computed from the record's `page_map`; both
 page columns are null when the record has no page map. The `pages` table holds each mapped page's
@@ -392,7 +455,10 @@ Search normalizes query text into at most 20 word terms. `all_terms` is the defa
 `any_terms` matches any normalized term, `phrase` requires the normalized terms in order, and
 `near` requires at least two terms within `near_distance` tokens (FTS5 `NEAR`). A query term
 ending in `*` (at least three characters first) is an FTS5 prefix query. With `stemming=true` the
-same MATCH expression (query and filters) runs against `chunks_fts_stemmed` instead.
+same MATCH expression (query and filters) runs against `chunks_fts_stemmed` instead. A `sections`
+filter adds `chunks.section_role IN (...)`; when it includes `references`, the query is also
+restricted to the `text` column, because every chunk's row repeats the paper's own title and
+creators.
 
 Optional filters (no schema change; they read existing columns) narrow the search before ranking
 and the result limit:

@@ -42,6 +42,10 @@ Options:
 - `--mode` may repeat: `per-question` (default: each question's own `search_mode`, else
   `all_terms`), `all_terms`, `any_terms`, `phrase`.
 - `--k 5,10,20` sets the cutoffs. The search limit is the largest k (at most 100).
+- `--sections` may repeat to compare section scopes on the same index: `all` (default) or a
+  comma-separated list of roles, e.g. `--sections all --sections front_matter,body,appendix` to
+  measure leaving reference lists out (#81). Works in passage mode too. Needs an index built
+  with section roles.
 
 The current published generation is scored by pointing `--db` at it. To score a change that
 needs a rebuilt index, build it into a scratch output root and compare, exactly as

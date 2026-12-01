@@ -46,6 +46,7 @@ from zotero_pdf_text.fts import (
     connect_readonly,
     lookup_citation_key,
     search_fts,
+    validate_sections,
 )
 
 FORMAT = "zotero-fulltext-retrieval-questions"
@@ -273,7 +274,8 @@ def _absent_entries(db: Path, questions: list[Question]) -> set[str]:
 
 
 def run_configuration(
-    db: Path, questions: list[Question], mode: str, ks: list[int], absent: set[str]
+    db: Path, questions: list[Question], mode: str, ks: list[int], absent: set[str],
+    sections: tuple[str, ...] | None = None,
 ) -> dict[str, object]:
     limit = min(max(ks), MAX_SEARCH_RESULTS)
     scores: dict[str, QuestionScore] = {}
@@ -281,7 +283,7 @@ def run_configuration(
     for q in questions:
         search_mode = (q.search_mode or DEFAULT_MODE) if mode == PER_QUESTION else mode
         try:
-            hits = search_fts(db, q.query, limit=limit, search_mode=search_mode)  # type: ignore[arg-type]
+            hits = search_fts(db, q.query, limit=limit, search_mode=search_mode, sections=sections)  # type: ignore[arg-type]
         except ValueError:
             hits = []
             invalid.append(q.id)
@@ -397,7 +399,8 @@ def render_markdown(report: dict, ks: list[int]) -> str:
 
 
 def build_report(
-    questions: list[Question], dbs: list[Path], labels: list[str], modes: list[str], ks: list[int]
+    questions: list[Question], dbs: list[Path], labels: list[str], modes: list[str], ks: list[int],
+    section_specs: list[tuple[str, ...] | None] | None = None,
 ) -> dict:
     absent_by_db: dict[int, set[str]] = {}
     for i, db in enumerate(dbs):
@@ -406,8 +409,9 @@ def build_report(
         except Exception as exc:  # never echo the path
             raise SystemExit(f"Cannot open index {labels[i]!r}: {type(exc).__name__}.") from None
     runs = []
-    for (i, db), mode in itertools.product(enumerate(dbs), modes):
-        runs.append((labels[i], mode, run_configuration(db, questions, mode, ks, absent_by_db[i])))
+    for (i, db), sections, mode in itertools.product(enumerate(dbs), section_specs or [None], modes):
+        label = labels[i] + (f"[{','.join(sections)}]" if sections else "")
+        runs.append((label, mode, run_configuration(db, questions, mode, ks, absent_by_db[i], sections)))
     changes = []
     for label, mode, run in runs[1:]:
         result = compare(runs[0][2], run, questions)
@@ -427,6 +431,22 @@ def build_report(
         ],
         "changes": changes,
     }
+
+
+def _section_specs(values: list[str] | None) -> list[tuple[str, ...] | None]:
+    """--sections values as search_fts sections (None = every role), duplicates dropped."""
+    specs: list[tuple[str, ...] | None] = []
+    for value in values or ["all"]:
+        if value.strip() == "all":
+            spec = None
+        else:
+            try:
+                spec = validate_sections([part.strip() for part in value.split(",") if part.strip()])
+            except ValueError as exc:
+                raise SystemExit(f"--sections: {exc}.") from None
+        if spec not in specs:
+            specs.append(spec)
+    return specs
 
 
 def _parse_ks(text: str) -> list[int]:
@@ -555,7 +575,9 @@ def run_passage_mode(args, questions: list[Question], ks: list[int], modes: list
         root = args.experiment_dir or Path(scratch)
         try:
             for db, label in zip(args.db or [], labels, strict=True):
-                retrievers.append(passages.GenerationRetriever(db, tokenizer, label))
+                for sections in _section_specs(args.sections):
+                    name = label + (f"[{','.join(sections)}]" if sections else "")
+                    retrievers.append(passages.GenerationRetriever(db, tokenizer, name, sections=sections))
             for spec in specs:
                 name = f"{spec.strategy}-{spec.target}-{spec.overlap}{chunking.EXPERIMENT_SUFFIX}"
                 summary = chunking.build_experiment_index(docs, spec, tokenizer, root / name)
@@ -584,6 +606,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--k", default=",".join(map(str, DEFAULT_KS)), help="Comma-separated cutoffs.")
     parser.add_argument("--json", action="store_true", help="Emit JSON instead of Markdown.")
     parser.add_argument("--split", choices=["all", *SPLITS], default="all", help="Score only this split.")
+    parser.add_argument(
+        "--sections", action="append",
+        help=(
+            "Section roles to search, comma-separated, or 'all'; repeatable to compare, e.g. "
+            "--sections all --sections front_matter,body,appendix (reference lists left out)."
+        ),
+    )
     passage = parser.add_argument_group("passage mode (S1a)")
     passage.add_argument("--passages", action="store_true", help="Score passages for the --db generations.")
     passage.add_argument(
@@ -630,7 +659,7 @@ def main(argv: list[str] | None = None) -> None:
             print(render_passage_markdown(report), end="")
         return
     labels = _labels(args.label, len(args.db))
-    report = build_report(questions, args.db, labels, modes, ks)
+    report = build_report(questions, args.db, labels, modes, ks, _section_specs(args.sections))
     if args.json:
         print(json.dumps(report, indent=2))
     else:

@@ -1,12 +1,13 @@
 # Development Roadmap
 
 What to work on next, and why. Reviewed against local code on **2026-12-01**;
-latest published release: **0.17.0** (2026-11-24); Zotero track work since then is unreleased. Status describes implementation, not live GitHub issue/alert state.
+latest published release: **0.17.0** (2026-11-24); Zotero track work and section roles since then are unreleased. Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
 
 Read-only Zotero PDFs → Markdown → immutable SQLite FTS5 generations → MCP/CLI search.
 Implemented: metadata filters, prefix, proximity and opt-in stemmed search, DOI/ISBN lookup (0.17.0),
+section roles with an opt-in reference-list filter (unreleased),
 quality/language heuristics, physical page maps where measured,
 verified passage locators, passage images, library audits, crash-safe publication and retrieval
 benchmark harnesses. Production chunks use structure-v1: 1500 characters with up to 150 overlap
@@ -79,10 +80,10 @@ repeated headers and assembled context retain source mappings and count toward c
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
 | **S1a** | Reviewed evidence judgments, agent trials and size/boundary/overlap sweeps | Validation pending: harness and first measurements shipped | Frozen Markdown; E1/E2 baseline before default promotion | [#107](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/107) |
-| **S4-structure** | Source-block IDs, hierarchy, neighbor links, section labels and production token budgets; preserve equations/captions/table rows | Partial: pages, spans, heading paths and character chunks shipped | S1a; E1/E2 before default promotion | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) prerequisites; [#81](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/81) section scope |
+| **S4-structure** | Source-block IDs, hierarchy, neighbor links, section labels and production token budgets; preserve equations/captions/table rows | Partial: pages, spans, heading paths, character chunks and section roles (front matter/body/references/appendix with confidence, `structure-v2`, unreleased) shipped | S1a; E1/E2 before default promotion | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) prerequisites; [#81](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/81) section scope |
 | **S4-lexical** | Abstract/tag FTS columns, stemming and prefix/proximity search | Partial (0.17.0): opt-in `*` prefix terms, `near` mode, opt-in Porter stemming via an external-content table, and DOI/ISBN lookup (#77 C–E, part of F); abstract/tag FTS columns (F) planned; making stemming the default needs S1a evidence | S1a for default changes and new columns; independent of hierarchy where possible | [#77](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/77) C–F |
 | **S4a** | Bounded parent/neighbor/caption context and deduplicated path assembly, with per-span citations and explicit gaps | Planned: manual navigation exists | S1a, S4-structure | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) assembly scope |
-| **S5** | Section filtering and reference-entry search; raw bibliography search may precede parsed-entry search | Planned | S4-structure section labels; E4 for parsed entries | [#77](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/77) H; [#81](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/81) |
+| **S5** | Section filtering and reference-entry search; raw bibliography search may precede parsed-entry search | Partial (unreleased): opt-in `sections` filter, including raw reference-list search; excluding references by default needs S1a judged evidence: a proxy on 296 queries of three random words from body chunks (so unable to show losses where the answer is in a reference list) removed 1.6% of hits that were reference chunks and improved the target's rank in 4 queries, worsening none; `benchmarks/retrieval.py --sections` runs the judged comparison; parsed entry-level search planned | S4-structure section labels; E4 for parsed entries | [#77](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/77) H; [#81](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/81) |
 | **S6** | Optional semantic paper discovery with an independently published local embedding index/tool | Planned: no production backend | Existing metadata/evaluation; S4-structure for passage extension | [#1](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/1) |
 | **S6a** | Fixed-span leaf versus ancestor-context embeddings and lexical/semantic/hybrid passage ranking | Planned, conditional on passage-retrieval benefit | S1a, S4a, S6 | [#109](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/109) |
 | **S6b** | Late versus independent embeddings on fixed spans/model weights, keeping assembly fixed | Planned experiment | S1a, S6a | [#110](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/110) |
@@ -109,7 +110,7 @@ Live collection/tag/note browsing belongs to the companion Zotero MCP server.
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
-| **M3** | Opt-in curation group on the existing server: state, jobs, review/approval and guarded apply; default remains read-only | Planned; #34 superseded | #134 WP0–WP6; coordinate Z5 before write implementation where practical | [#134](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/134) |
+| **M3** | Opt-in curation group on the existing server: state, jobs, review/approval and guarded apply; default remains read-only | Partial: WP0 done, see the [elicitation support matrix](docs/elicitation-support.md). WP4 amended to two approval channels writing one record store: `curation approve` (primary, built first) and in-conversation forms (convenience; the desktop Code tab declines them). Neither channel proves a human decided. WP1 next; #34 superseded | #134 WP1–WP6; coordinate Z5 before write implementation where practical | [#134](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/134) |
 | **M4** | Reader comments in a sidecar, linked to verified source passages | Planned | Stable locators/lifecycle across S4-structure; embeddings optional | [#2](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/2), [#3](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/3) |
 | **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 | **M6** | Approval-gated writing of text highlights and comments into Zotero PDF attachments | Planned | Z5 write path; M3 approval gates | [#155](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/155) |

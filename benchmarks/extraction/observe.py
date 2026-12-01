@@ -33,10 +33,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from zotero_pdf_text.sections import REFERENCES_HEADING_RE
+
 from .records import options_sha256, sha256_bytes, sha256_text, validate_record
 
 OBSERVER_NAME = "extraction-observe"
-OBSERVER_VERSION = "3"
+OBSERVER_VERSION = "4"
 DEFAULT_TIMEOUT_S = 600
 # A folio is digits or a strict roman numeral below 400 (no m/d, so "mix", "mild", "civil" are words).
 _ROMAN = r"(?:c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
@@ -74,10 +76,9 @@ _CAPTION_EMPHASISED = re.compile(r"^[\s#>]*(?:\*\*|__|\*|_)\s*" + _LABEL + r"\s*
 _CAPTION_SEPARATED = re.compile(r"^[\s#>*_]*" + _LABEL + r"\s*\d+[A-Za-z]?\s*[.:]\s", re.I)
 _TABLE_LABEL = re.compile(r"^[\s#>*_]*(?:table|tab\.?|tabelle)", re.I)
 _FIGURE_LABEL = re.compile(r"^[\s#>*_]*(?:figure|fig\.?|abbildung|abb\.?)", re.I)
-_REFERENCES_HEADING = re.compile(
-    r"^[\s#>*_]*(?:\d+\.?\s*|[ivx]+\.\s*)?(?:references?|bibliography|literature(?: cited)?|works cited|literatur(?:verzeichnis)?)[\s*_.:]*$",
-    re.I,
-)
+# Shared with the index's section roles (zotero_pdf_text.sections), so both agree on what a
+# reference heading is.
+_REFERENCES_HEADING = REFERENCES_HEADING_RE
 _DOI = re.compile(r"10\.\d{4,9}/[^\s<>\"'|\]]+", re.I)
 # A link destination may hold one level of balanced parentheses (DOIs such as 10.1016/S0169-7439(95)00013-9).
 _MD_LINK = re.compile(r"\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))*)(?:\s[^)]*)?\)")
