@@ -69,6 +69,7 @@ class HeadingTests(unittest.TestCase):
             "- [4] Q. Marlow and R. Quill, “A title,” Journal, vol. 1, 2019.",
             "- Marlow, Q . R . (2005) . A spaced title . Journal .",
             "Quill Marlow, Ann Other. 2018. A title. In Proceedings, pages 1-9.",
+            "Marlow A. Partial pooling in small-area estimation. Synthetic Journal. 2015.",
         ):
             with self.subTest(entry=entry):
                 self.assertTrue(looks_like_entry(entry))
@@ -82,6 +83,19 @@ class ClassifyTests(unittest.TestCase):
         text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{_entries(6)}"
         self.assertEqual(_role_of(text, "## References"), ("references", "high"))
         self.assertEqual(_role_of(text, "This paragraph"), ("body", ""))
+
+    def test_entries_on_single_lines_without_blank_lines(self):
+        lines = "\n".join(
+            f"{i + 1}. Marlow Q, Quill R. Study {i} of a long title about rating scales and their drift. "
+            f"Journal of Tests. {1990 + i};{i}:1-9." for i in range(30)
+        )
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{lines}"
+        self.assertEqual(_role_of(text, "## References"), ("references", "high"))
+        unnumbered = "\n".join(
+            f"Marlow Q{chr(65 + i)}. Partial pooling study {i}. Synthetic Journal. {2000 + i}." for i in range(12)
+        )
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{unnumbered}"
+        self.assertEqual(_role_of(text, "## References"), ("references", "high"))
 
     def test_german_heading_and_numbered_style(self):
         text = f"# Einleitung\n\n{PROSE}\n\n## Literaturverzeichnis\n\n{_entries(6, numbered=True)}"

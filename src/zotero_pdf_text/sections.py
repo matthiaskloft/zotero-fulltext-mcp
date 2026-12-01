@@ -65,6 +65,8 @@ _AUTHOR_START_RE = re.compile(
     # Surname, I.  |  Surname, Firstname  |  Surname IJ,  |  I. Surname  |  Firstname [I.] Surname, ...
     rf"^[{_UPPER}][\w'’\-]+(?: [\w'’\-]+)?,\s*(?:[{_UPPER}]\s?\.|[{_UPPER}][a-zß-ÿ]+)"
     rf"|^[{_UPPER}][\w'’\-]+ [{_UPPER}]{{1,3}}\.?(?:,| and | & )"
+    # Surname IJ. Title (Vancouver without a comma after the initials)
+    rf"|^[{_UPPER}][\w'’\-]+ [{_UPPER}]{{1,3}}\. [{_UPPER}0-9]"
     rf"|^(?:[{_UPPER}]\.\s*-?)+\s?[{_UPPER}][\w'’\-]+"
     rf"|^[{_UPPER}][a-zß-ÿ]+ (?:[{_UPPER}]\.? )?[{_UPPER}][\w'’\-]+(?:,| and | & )"
 )
@@ -319,12 +321,36 @@ def _paragraphs(text: str, start: int, end: int) -> list[tuple[int, int, str]]:
         pos = match.end()
     if pos < end:
         spans.append((pos, end, text[pos:end]))
-    # A paragraph's offset points at its first non-blank character.
+    # A paragraph's offset points at its first non-blank character. Entries separated by single
+    # newlines are split apart at each line that opens an entry, so a list without blank lines is
+    # still counted entry by entry.
     out = []
     for p_start, p_end, paragraph in spans:
-        lead = len(paragraph) - len(paragraph.lstrip())
-        out.append((p_start + lead, p_end, paragraph))
+        for u_start, u_end in _entry_units(paragraph):
+            unit = paragraph[u_start:u_end]
+            lead = len(unit) - len(unit.lstrip())
+            out.append((p_start + u_start + lead, p_start + u_end, unit))
     return out
+
+
+def _entry_units(paragraph: str) -> list[tuple[int, int]]:
+    """(start, end) offsets of the paragraph's parts, split before every line that opens an entry."""
+    starts = [0]
+    offset = 0
+    # Split on newlines only: str.splitlines also splits at U+2028 and other separators in text.
+    for line in paragraph.split("\n"):
+        if offset and line.strip() and _opens_entry(line):
+            starts.append(offset)
+        offset += len(line) + 1
+    return [(a, b) for a, b in zip(starts, starts[1:] + [len(paragraph)])]
+
+
+def _opens_entry(line: str) -> bool:
+    text = line.strip()
+    if _ENTRY_MARKER_RE.match(text):
+        return True
+    body = _LIST_BULLET_RE.sub("", text, count=1).lstrip("*_ ")
+    return bool(_AUTHOR_START_RE.match(body) and _YEAR_RE.search(text))
 
 
 def region_at(regions: list[Region], offset: int) -> Region:
