@@ -31,6 +31,10 @@ live-tested release.
 `tests/test_live_zotero_local_api.py` also probes Zotero's local API (Z5 spike, see
 [zotero-local-api-spike.md](zotero-local-api-spike.md)): its write tests run on Zotero 10 and
 skip on older releases.
+`tests/test_live_zotero_local_api_reads.py` checks that every local-API read gives the same
+answer as the debug-bridge path it replaces, on every live-tested release. Both modules turn the
+local API on for themselves only; `run.py` keeps it off for the other tests, so they exercise
+debug-bridge.
 
 The default tests seed two synthetic papers through the **real Zotero API**, import real PDFs,
 wait for real ZotMoov to turn them into linked attachments, check duplicate detection through

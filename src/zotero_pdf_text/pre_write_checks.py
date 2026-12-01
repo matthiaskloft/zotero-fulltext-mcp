@@ -4,7 +4,8 @@ A wrong "nothing there" from one of these can cause a duplicate item or a second
 answer must come from a source that sees recent commits, and an unanswered check must never look
 like an empty one:
 
-1. Live, through Zotero's local API (`zotero_local_api`; off unless the user enabled it).
+1. Live, through Zotero's local API (`zotero_local_api`; off unless the user enabled it), on the
+   same host and port as the debug-bridge endpoint.
 2. Live, through debug-bridge (`Zotero.DB.queryAsync`: sees the WAL; the script waits for any open
    Zotero write transaction first).
 3. Otherwise a hash-verified copy of `zotero.sqlite` (`zotero_db.snapshot_for_reading`), reported
@@ -59,14 +60,15 @@ def check_doi_duplicate(
     *,
     debug_bridge_endpoint: str = DEFAULT_DEBUG_BRIDGE_ENDPOINT,
     debug_bridge_token: str = "",
-    local_api_endpoint: str = zotero_local_api.DEFAULT_LOCAL_API_ENDPOINT,
+    local_api_endpoint: str | None = None,
 ) -> dict[str, object]:
     """Find an existing item with this DOI: ``{"key", "source", "live"[, ...errors]}``.
 
     ``key`` is None only when the DOI was really checked and is absent.
     """
     try:
-        rows = zotero_local_api.doi_rows(normalize_doi(doi), local_api_endpoint)
+        endpoint = local_api_endpoint or zotero_local_api.endpoint_beside(debug_bridge_endpoint)
+        rows = zotero_local_api.doi_rows(normalize_doi(doi), endpoint)
     except zotero_local_api.LocalApiUnavailable as exc:
         local_api_error = str(exc)
     else:
@@ -93,7 +95,7 @@ def check_existing_pdf(
     *,
     debug_bridge_endpoint: str = DEFAULT_DEBUG_BRIDGE_ENDPOINT,
     debug_bridge_token: str = "",
-    local_api_endpoint: str = zotero_local_api.DEFAULT_LOCAL_API_ENDPOINT,
+    local_api_endpoint: str | None = None,
 ) -> dict[str, object]:
     """PDF attachments of an item, in the `check_pdf_attachment` shape plus ``source``/``live``.
 
@@ -101,7 +103,8 @@ def check_existing_pdf(
     verified copy did.
     """
     try:
-        rows = zotero_local_api.pdf_attachment_rows(parent_key, local_api_endpoint)
+        endpoint = local_api_endpoint or zotero_local_api.endpoint_beside(debug_bridge_endpoint)
+        rows = zotero_local_api.pdf_attachment_rows(parent_key, endpoint)
     except zotero_local_api.LocalApiUnavailable as exc:
         local_api_error = str(exc)
     else:

@@ -77,10 +77,15 @@ def zotero() -> Iterator[tuple[FakeZotero, str]]:
         server.server_close()
 
 
-def _children(fake: FakeZotero, children: list[dict[str, Any]], *, trashed: list[dict[str, Any]] = ()) -> None:
-    fake.route(f"/api/users/0/items/{PARENT}", _item(PARENT, itemType="journalArticle"))
-    fake.route(f"/api/users/0/items/{PARENT}/children", children)
-    fake.route(f"/api/users/0/items/{PARENT}/children", [*children, *trashed], query={"includeTrashed": "1"})
+def _children(
+    fake: FakeZotero, children: list[dict[str, Any]], *, trashed: list[dict[str, Any]] = (),
+    library: str = "users/0", groups: list[int] = (),
+) -> None:
+    """Zotero leaves trashed items out unless includeTrashed=1, which the client always sends."""
+    fake.route("/api/users/0/groups", [{"id": g, "data": {"id": g}} for g in groups])
+    fake.route(f"/api/{library}/items/{PARENT}", _item(PARENT, itemType="journalArticle"))
+    fake.route(f"/api/{library}/items/{PARENT}/children", children)
+    fake.route(f"/api/{library}/items/{PARENT}/children", [*children, *trashed], query={"includeTrashed": "1"})
 
 
 class TestProbe:
@@ -123,11 +128,18 @@ class TestFileAttachments:
             _item("ANNOT001", itemType="annotation", parentItem="STORED01"),
             _attachment("EMBED001", "embedded_image", "image/png") | {"data": {
                 "key": "EMBED001", "itemType": "attachment", "parentItem": "NOTE0001", "linkMode": "embedded_image"}},
-        ], trashed=[_attachment("TRASHED1", "imported_file", filename="c.pdf", deleted=1)])
+        ], trashed=[_attachment("TRASHED1", "imported_file", filename="c.pdf", deleted=True)])
         assert api.list_file_attachments(PARENT, endpoint) == [
             {"key": "STORED01", "link_mode": "imported_file", "content_type": "application/pdf"},
             {"key": "LINKED01", "link_mode": "linked_file", "content_type": "application/pdf"},
         ]
+
+    def test_children_of_a_trashed_parent_still_count(self, zotero: tuple[FakeZotero, str]) -> None:
+        """Zotero drops them unless includeTrashed=1, though they are not in the trash themselves."""
+        fake, endpoint = zotero
+        _children(fake, [], trashed=[_attachment("STORED01", "imported_file", filename="a.pdf")])
+        assert [a["key"] for a in api.list_file_attachments(PARENT, endpoint)] == ["STORED01"]
+        assert [r["attachment_key"] for r in api.pdf_attachment_rows(PARENT, endpoint)] == ["STORED01"]
 
     def test_unknown_parent_is_not_an_empty_list(self, zotero: tuple[FakeZotero, str]) -> None:
         fake, endpoint = zotero
@@ -173,7 +185,7 @@ class TestPdfAttachmentRows:
             _attachment("LINKED01", "linked_file", "", path="attachments:b.PDF"),  # matched on the path
             _attachment("EPUB0001", "imported_file", "application/epub+zip", filename="c.epub"),
             _attachment("PDFURL01", "linked_url", "application/pdf"),
-        ], trashed=[_attachment("TRASHED1", "imported_url", filename="d.pdf", deleted=1)])
+        ], trashed=[_attachment("TRASHED1", "imported_url", filename="d.pdf", deleted=True)])
         assert api.pdf_attachment_rows(PARENT, endpoint) == [
             {"attachment_key": "STORED01", "path": "storage:a.pdf", "content_type": "application/pdf"},
             {"attachment_key": "LINKED01", "path": "attachments:b.PDF", "content_type": ""},
@@ -182,8 +194,15 @@ class TestPdfAttachmentRows:
         ]
 
     def test_unknown_parent_has_no_rows(self, zotero: tuple[FakeZotero, str]) -> None:
-        _, endpoint = zotero
+        fake, endpoint = zotero
+        fake.route("/api/users/0/groups", [{"id": 42}])
         assert api.pdf_attachment_rows(PARENT, endpoint) == []
+
+    def test_a_group_parent_is_found(self, zotero: tuple[FakeZotero, str]) -> None:
+        """The SQL matches the key in every library, so the API path must look in groups too."""
+        fake, endpoint = zotero
+        _children(fake, [_attachment("GROUPPDF", "imported_file", filename="g.pdf")], library="groups/42", groups=[42])
+        assert [r["attachment_key"] for r in api.pdf_attachment_rows(PARENT, endpoint)] == ["GROUPPDF"]
 
 
 class TestDoiRows:
@@ -220,6 +239,7 @@ class TestUntrustworthyAnswers:
         self, zotero: tuple[FakeZotero, str], status: int, body: Any, headers: dict[str, str]
     ) -> None:
         fake, endpoint = zotero
+        fake.route("/api/users/0/groups", [])
         fake.route(f"/api/users/0/items/{PARENT}", _item(PARENT))
         fake.route(f"/api/users/0/items/{PARENT}/children", body, status=status, headers=headers,
                    query={"includeTrashed": "1"})
@@ -255,3 +275,12 @@ class TestSetupCheck:
             result = _check_zotero_local_api()
         assert (result.name, result.ok, result.required) == ("zotero_local_api", ok, False)
         assert phrase in result.detail
+
+
+@pytest.mark.parametrize("bridge, expected", [
+    ("http://127.0.0.1:23119/debug-bridge/execute", "http://127.0.0.1:23119/api"),
+    ("http://127.0.0.1:23120/debug-bridge/execute", "http://127.0.0.1:23120/api"),
+    ("not a url", api.DEFAULT_LOCAL_API_ENDPOINT),
+])
+def test_local_api_follows_the_bridge_endpoint(bridge: str, expected: str) -> None:
+    assert api.endpoint_beside(bridge) == expected

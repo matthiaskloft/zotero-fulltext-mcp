@@ -91,15 +91,23 @@ var note = new Zotero.Item('note');
 note.parentID = item.id;
 note.setNote('<p>a child note</p>');
 await note.saveTx();
+var binned = new Zotero.Item('journalArticle');
+binned.setField('title', 'Local API read parity, parent in the trash');
+await binned.saveTx();
+var binnedPdf = await A.importFromFile({{ file: {json.dumps(str(files["stored"]))}, parentItemID: binned.id }});
+binned.deleted = true;
+await binned.saveTx();
 return {{
     parent: item.key, stored: stored.key, text: text.key, linked: linked.key, web: web.key,
-    trashed: trashed.key, note: note.key
+    trashed: trashed.key, note: note.key, binned: binned.key, binned_pdf: binnedPdf.key
 }};
 """)
     yield {"keys": keys, "config": config}
     _js(f"""
-var item = Zotero.Items.getByLibraryAndKey(Zotero.Libraries.userLibraryID, {json.dumps(keys["parent"])});
-if (item) {{ await item.eraseTx(); }}
+for (var key of {json.dumps([keys["parent"], keys["binned"]])}) {{
+    var item = Zotero.Items.getByLibraryAndKey(Zotero.Libraries.userLibraryID, key);
+    if (item) {{ await item.eraseTx(); }}
+}}
 return true;
 """)
     for path in [*files.values(), text_file]:
@@ -127,6 +135,18 @@ def test_file_attachments_match_debug_bridge(library: dict) -> None:
 
     assert by_key(via_api.attachments) == by_key(via_bridge.attachments)
     assert {e["key"] for e in via_api.attachments} == {keys["stored"], keys["text"], keys["linked"]}
+
+
+def test_children_of_a_trashed_parent_match_debug_bridge(library: dict) -> None:
+    """The local API hides them unless includeTrashed=1; debug-bridge still lists them."""
+    keys = library["keys"]
+    via_api = list_file_attachments(keys["binned"])
+    via_bridge = list_file_attachments(keys["binned"], local_api_endpoint=NO_LOCAL_API)
+    assert via_api.ok and via_api.source == "local_api", via_api
+    assert [a["key"] for a in via_api.attachments] == [a["key"] for a in via_bridge.attachments] == [keys["binned_pdf"]]
+    rows = zotero_local_api.pdf_attachment_rows(keys["binned"])
+    bridge_rows = query_pdf_attachment_rows_live(keys["binned"])
+    assert [r["attachment_key"] for r in rows] == [r["attachment_key"] for r in bridge_rows.rows] == [keys["binned_pdf"]]
 
 
 def test_unknown_parent_is_an_error_on_both_paths(library: dict) -> None:

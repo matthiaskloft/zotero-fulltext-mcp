@@ -16,7 +16,6 @@ from typing import Any, TypedDict, cast
 from .pdf_fetch import DEFAULT_MAX_BYTES, PdfFetchError, check_url, fetch_pdf, sha256_file
 from .zotero_db import DOI_ROWS_SQL, PDF_ATTACHMENTS_SQL
 from . import zotero_local_api
-from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
 
 
 DEFAULT_BBT_ENDPOINT = "http://127.0.0.1:23119/better-bibtex/json-rpc"
@@ -745,16 +744,18 @@ def list_file_attachments(
     *,
     debug_bridge_endpoint: str = DEFAULT_DEBUG_BRIDGE_ENDPOINT,
     debug_bridge_token: str = "",
-    local_api_endpoint: str = DEFAULT_LOCAL_API_ENDPOINT,
+    local_api_endpoint: str | None = None,
 ) -> FileAttachmentList:
     """Read the parent's file attachments live from Zotero (read-only), trashed ones left out.
 
     Asks Zotero's local API first and debug-bridge when the local API gives no answer (disabled,
     unreachable, unexpected response). Unlike a read of the SQLite file, both see attachments
-    added seconds ago. An unknown parent is an error, never an empty list.
+    added seconds ago. An unknown parent is an error, never an empty list. The local API defaults
+    to the one beside ``debug_bridge_endpoint``, so both answers come from the same Zotero.
     """
+    endpoint = local_api_endpoint or zotero_local_api.endpoint_beside(debug_bridge_endpoint)
     try:
-        entries = zotero_local_api.list_file_attachments(parent_key, local_api_endpoint)
+        entries = zotero_local_api.list_file_attachments(parent_key, endpoint)
     except zotero_local_api.LocalApiItemNotFound:
         return FileAttachmentList(ok=False, attachments=[], error="item not found")
     except zotero_local_api.LocalApiUnavailable as exc:

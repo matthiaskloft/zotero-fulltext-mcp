@@ -25,6 +25,17 @@ from email.message import Message
 from typing import Any
 
 DEFAULT_LOCAL_API_ENDPOINT = "http://127.0.0.1:23119/api"
+
+
+def endpoint_beside(debug_bridge_endpoint: str) -> str:
+    """The local API of the Zotero that `debug_bridge_endpoint` points at (same scheme, host, port).
+
+    Keeps both live sources on one Zotero when a non-default bridge endpoint is configured.
+    """
+    parts = urllib.parse.urlsplit(debug_bridge_endpoint)
+    if not parts.scheme or not parts.netloc:
+        return DEFAULT_LOCAL_API_ENDPOINT
+    return f"{parts.scheme}://{parts.netloc}/api"
 LOCAL_API_TIMEOUT_SECONDS = 10
 _API_VERSION = "3"
 _ENABLE_HINT = (
@@ -154,18 +165,32 @@ def _item_data(entry: object) -> dict[str, Any]:
     return data
 
 
-def _child_attachments(
-    parent_key: str, endpoint: str, *, include_trashed: bool, timeout: float
-) -> list[dict[str, Any]]:
-    """Direct attachment children of `parent_key` in the user library.
+def _libraries(endpoint: str, timeout: float) -> list[str]:
+    """The user library and every group library, as API path prefixes."""
+    groups = _get_json(endpoint, "users/0/groups", None, timeout)
+    if not isinstance(groups, list):
+        raise LocalApiUnavailable("Zotero's local API returned no list of groups")
+    libraries = ["users/0"]
+    for group in groups:
+        group_id = group.get("id") if isinstance(group, dict) else None
+        if not isinstance(group_id, int) or isinstance(group_id, bool):
+            raise LocalApiUnavailable("Zotero's local API returned a group without an id")
+        libraries.append(f"groups/{group_id}")
+    return libraries
+
+
+def _child_attachments(parent_key: str, endpoint: str, library: str, timeout: float) -> list[dict[str, Any]]:
+    """Direct attachment children of `parent_key` in `library`, trashed ones included.
 
     `items/<key>/children` searches for the key and drops the parent, so a missing parent gives
     200 with an empty list, not 404. The parent is therefore fetched first; a missing one raises
-    `LocalApiItemNotFound`. Children in the trash are left out unless ``include_trashed``.
+    `LocalApiItemNotFound`. `includeTrashed=1` is always sent: without it the search also drops
+    the children of a trashed parent, which are not trashed themselves. Each child carries
+    `deleted: true` only when it is in the trash itself.
     """
-    _item_data(_get_json(endpoint, f"users/0/items/{urllib.parse.quote(parent_key, safe='')}", None, timeout))
-    params = {"includeTrashed": "1"} if include_trashed else None
-    entries = _get_json(endpoint, f"users/0/items/{urllib.parse.quote(parent_key, safe='')}/children", params, timeout)
+    quoted = urllib.parse.quote(parent_key, safe="")
+    _item_data(_get_json(endpoint, f"{library}/items/{quoted}", None, timeout))
+    entries = _get_json(endpoint, f"{library}/items/{quoted}/children", {"includeTrashed": "1"}, timeout)
     if not isinstance(entries, list):
         raise LocalApiUnavailable("Zotero's local API returned no list of children")
     children = [_item_data(entry) for entry in entries]
@@ -191,10 +216,11 @@ def list_file_attachments(
 ) -> list[dict[str, str]]:
     """The parent's file attachments (every link mode but `linked_url`), not counting trashed ones.
 
-    Matches debug-bridge's `item.getAttachments()` filtered by `isFileAttachment()`. Each entry has
-    `key`, `link_mode` and `content_type`. Raises `LocalApiItemNotFound` for an unknown parent.
+    Matches debug-bridge's `item.getAttachments()` filtered by `isFileAttachment()`, in the user
+    library as debug-bridge reads it. Each entry has `key`, `link_mode` and `content_type`. Raises
+    `LocalApiItemNotFound` for an unknown parent.
     """
-    children = _child_attachments(parent_key, endpoint, include_trashed=False, timeout=timeout)
+    children = _child_attachments(parent_key, endpoint, "users/0", timeout)
     return [
         {
             "key": c["key"],
@@ -202,7 +228,7 @@ def list_file_attachments(
             "content_type": str(c.get("contentType") or ""),
         }
         for c in children
-        if c.get("linkMode") != "linked_url"
+        if c.get("linkMode") != "linked_url" and not c.get("deleted")
     ]
 
 
@@ -212,14 +238,18 @@ def pdf_attachment_rows(
     """`PDF_ATTACHMENTS_SQL` rows (`attachment_key`, `path`, `content_type`) read from the local API.
 
     Same rule as the SQL: content type `application/pdf` or a stored path ending in `.pdf`,
-    trashed attachments included. An unknown parent gives no rows, as the SQL does.
+    trashed attachments included. Like the SQL, which matches the key in every library, a parent
+    not in the user library is looked up in each group; one found nowhere gives no rows.
     """
-    try:
-        children = _child_attachments(parent_key, endpoint, include_trashed=True, timeout=timeout)
-    except LocalApiItemNotFound:
-        return []
+    children: list[dict[str, Any]] | None = None
+    for library in _libraries(endpoint, timeout):
+        try:
+            children = _child_attachments(parent_key, endpoint, library, timeout)
+        except LocalApiItemNotFound:
+            continue
+        break
     rows: list[dict[str, object]] = []
-    for c in children:
+    for c in children or []:
         path = _stored_path(c)
         content_type = str(c.get("contentType") or "")
         if content_type.lower() == "application/pdf" or path.lower().endswith(".pdf"):
@@ -239,15 +269,7 @@ def doi_rows(
     """
     if not doi or not doi.isascii() or any(ch.isspace() or ch in _UNSAFE_QUERY_CHARS for ch in doi):
         raise LocalApiUnavailable("this DOI cannot be searched reliably through Zotero's quicksearch")
-    groups = _get_json(endpoint, "users/0/groups", None, timeout)
-    if not isinstance(groups, list):
-        raise LocalApiUnavailable("Zotero's local API returned no list of groups")
-    libraries = ["users/0"]
-    for group in groups:
-        group_id = group.get("id") if isinstance(group, dict) else None
-        if not isinstance(group_id, int) or isinstance(group_id, bool):
-            raise LocalApiUnavailable("Zotero's local API returned a group without an id")
-        libraries.append(f"groups/{group_id}")
+    libraries = _libraries(endpoint, timeout)
     rows: list[dict[str, object]] = []
     for library in libraries:
         entries = _get_json(endpoint, f"{library}/items", {"q": doi, "qmode": "everything"}, timeout)
