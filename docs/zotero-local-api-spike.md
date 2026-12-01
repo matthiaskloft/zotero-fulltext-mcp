@@ -124,6 +124,13 @@ Implement the `zotero_local_api.py` client from #135's plan, with three changes 
   `tests/test_live_zotero_apply_local_api.py` compares it with the script on 10.0.8 (created
   item JSON and result lines, duplicates, the two update scenarios the script tests pin, trash)
   and checks that 9.0.6 plans go to debug-bridge.
+- **`zotero-write apply`: `link_pdf`, `create_item_with_linked_pdf` (done).** The script's
+  `linkPdf` (`Zotero.Attachments.linkFromFile`, no copy, no ZotMoov call) becomes one `POST` of
+  a `linked_file` attachment with the same path, title and content type, after the same skip
+  check (an attachment not in the trash with that title or file). Live on 10.0.8 the attachment
+  matches the script's (link mode, stored path, resolved path, title, content type) for a file
+  inside the base directory (stored as `attachments:<name>`) and outside it (stored absolute),
+  also after ZotMoov's delay has passed; the file stays where it is.
 - **`link-pdf --file` (done, upload path).** `link_pdf_local_api.py` creates a stored
   attachment and uploads the file at once (MD5 computed first), then watches for ZotMoov's
   linked replacement (`attached`: a new linked file whose content has the uploaded MD5, read
@@ -183,8 +190,8 @@ through debug-bridge or the generated script run by hand.
 | `check_doi_duplicate` | local API | debug-bridge, then a copy of `zotero.sqlite` | moved (#195) |
 | `check_existing_pdf` | local API | debug-bridge, then a copy | moved (#195) |
 | `zotero-write apply`: `create_item` (supplied metadata), `update_metadata`, `trash_item` | `LocalApiWriter` | debug-bridge, or the script run by hand | moved; a plan with any other row goes to debug-bridge whole |
+| `zotero-write apply`: `link_pdf`, `create_item_with_linked_pdf` | `POST` a `linked_file` attachment | debug-bridge, or the script run by hand | moved |
 | `zotero-write apply`: `metadata_strategy: zotero_identifier` | no translator route | debug-bridge | stays until DOI import moves (resolve here, then `POST`) |
-| `zotero-write apply`: `link_pdf`, `create_item_with_linked_pdf` | `POST` a `linked_file` attachment | debug-bridge | next, with `link_local_pdf` |
 | `zotero-write apply`: `find_pdf_for_item`, `create_item_and_find_pdf` | no local API route | debug-bridge | stays with find-pdf |
 | `link_local_pdf` (`link-pdf --file`) | upload a stored copy, then ZotMoov's auto-move | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
 | `attach_pdf_from_url` | download and hash-check here, then link | debug-bridge | after `link_local_pdf` |
@@ -203,7 +210,8 @@ Rules while both paths exist:
 Stages:
 
 1. **Now:** reads local-API first; write foundation in place.
-2. **Migrate** the rows marked "next" one PR at a time, each with a live parity test on 9.0.6
+2. **Migrate** the remaining rows (next: DOI import, `import_doi_via_connector` and
+   `zotero_identifier`) one PR at a time, each with a live parity test on 9.0.6
    (bridge path) and 10.0.8 (local API path).
 3. **Make debug-bridge optional** once every row but `find_available_pdf_for_item` has a local
    API path: setup docs recommend enabling the local API and running `zotero-local-api
@@ -221,7 +229,6 @@ Stages:
   (tried). A file whose upload outlasts ZotMoov's delay stays a stored copy; `link-pdf --file`
   therefore sends files over 15 MB to debug-bridge first. A chunked or streaming upload in
   Zotero would remove the limit.
-- A linked file outside the base directory (absolute path stored as absolute).
 - Stored-file upload (`items/<key>/file`) and the connector's attachment-resolver endpoints.
 - A single-use key from "Allow" stays unused in Zotero's own key list when the client discards
   it; Zotero offers no way to revoke one key (only `clearAuthorizations`, which drops all).

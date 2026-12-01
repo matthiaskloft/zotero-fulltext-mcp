@@ -44,6 +44,11 @@ All notable changes to this project are documented here. Format loosely follows
   `--no-local-api`. Files over 15 MB use debug-bridge first, since a longer upload can outlast
   ZotMoov's default 5 s delay. The live upload spike behind it is in
   `docs/zotero-local-api-spike.md`.
+- `zotero-write apply` links PDFs through the local API (Z5, #135): `link_pdf` and
+  `create_item_with_linked_pdf` rows now take the local API path too, as a `linked_file`
+  attachment at the plan's `pdf_path` with the script's title and skip rules (`LINKED`, `SKIP
+  existing attachment`, `MISSING parent`). Plans with `find_pdf_for_item`,
+  `create_item_and_find_pdf` or `zotero_identifier` still run through debug-bridge.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 

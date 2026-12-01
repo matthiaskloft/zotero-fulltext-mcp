@@ -41,6 +41,7 @@ class FakeZotero:
         self.posts: list[list[dict[str, Any]]] = []
         self.patches: list[tuple[str, dict[str, Any], str]] = []
         self.post_status = 200
+        self.base = Path(".")  # the linked attachment base directory, for `attachments:` paths
 
     def add(self, key: str, **data: Any) -> None:
         self.version += 1
@@ -77,6 +78,20 @@ def zotero() -> Iterator[tuple[FakeZotero, str]]:
                 return self._reply(200, SCHEMA)
             if path == "/api/users/0/items/top":
                 return self._reply(200, fake.top())
+            if path.endswith("/children"):
+                parent = path.rsplit("/", 2)[-2]
+                if parent not in fake.items:
+                    return self._reply(200, [])
+                return self._reply(200, [{"key": k, "version": d["version"], "data": d}
+                                         for k, d in fake.items.items() if d.get("parentItem") == parent])
+            if path.endswith("/file/view/url"):
+                data = fake.items.get(path.split("/")[-4], {})
+                stored = str(data.get("path") or "")
+                if stored.startswith("attachments:"):
+                    return self._reply(200, (fake.base / stored.removeprefix("attachments:")).resolve().as_uri())
+                if stored:
+                    return self._reply(200, Path(stored).as_uri())
+                return self._reply(404, "Not found")
             key = path.rsplit("/", 1)[-1]
             if path.startswith("/api/users/0/items/") and key in fake.items:
                 data = fake.items[key]
@@ -327,3 +342,111 @@ class TestRouting:
         result, script = _apply(tmp_path, origin, [_record("create_item", title="Plain")])
         script.assert_called_once()
         assert result.via == "debug_bridge" and writes.AUTHORIZE_COMMAND in result.local_api_error
+
+
+class TestLinkPdf:
+    @pytest.fixture
+    def pdf(self, tmp_path: Path) -> Path:
+        path = tmp_path / "papers" / "paper.pdf"
+        path.parent.mkdir()
+        path.write_bytes(b"%PDF-1.4 test")
+        return path
+
+    def _attachments(self, fake: FakeZotero, parent: str) -> list[dict[str, Any]]:
+        return [d for d in fake.items.values() if d.get("parentItem") == parent]
+
+    def test_links_the_file_like_link_from_file(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path
+    ) -> None:
+        fake, origin = zotero
+        fake.add("PARENT23", itemType="journalArticle", title="Paper")
+        result, script = _apply(tmp_path, origin, [
+            _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
+                    pdf_path=str(pdf)),
+        ])
+        script.assert_not_called()
+        assert result.via == "local_api" and result.results == ["LINKED PARENT23 -> paper.pdf"]
+        [attachment] = self._attachments(fake, "PARENT23")
+        assert {k: attachment[k] for k in ("itemType", "linkMode", "path", "title", "contentType")} == {
+            "itemType": "attachment", "linkMode": "linked_file", "path": str(pdf), "title": "paper.pdf",
+            "contentType": "application/pdf"}
+
+    @pytest.mark.parametrize("existing", [
+        {"title": "paper.pdf", "linkMode": "linked_url"},
+        {"title": "Other", "linkMode": "linked_file", "path": "SAME"},
+        {"title": "Other", "linkMode": "linked_file", "path": "attachments:papers/paper.pdf"},
+    ])
+    def test_an_attachment_with_the_title_or_file_is_skipped(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path, existing: dict[str, str]
+    ) -> None:
+        fake, origin = zotero
+        fake.base = tmp_path
+        fake.add("PARENT23", itemType="journalArticle", title="Paper")
+        if existing.get("path") == "SAME":
+            existing = {**existing, "path": str(pdf)}
+        fake.add("OLD23456", itemType="attachment", parentItem="PARENT23", **existing)
+        result, _ = _apply(tmp_path, origin, [
+            _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
+                    pdf_path=str(pdf)),
+        ])
+        assert result.results == ["SKIP existing attachment PARENT23 -> paper.pdf"]
+        assert len(self._attachments(fake, "PARENT23")) == 1
+
+    def test_a_trashed_attachment_does_not_count(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path
+    ) -> None:
+        fake, origin = zotero
+        fake.add("PARENT23", itemType="journalArticle", title="Paper")
+        fake.add("OLD23456", itemType="attachment", parentItem="PARENT23", title="paper.pdf",
+                 linkMode="linked_file", path=str(pdf), deleted=True)
+        result, _ = _apply(tmp_path, origin, [
+            _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
+                    pdf_path=str(pdf)),
+        ])
+        assert result.results == ["LINKED PARENT23 -> paper.pdf"]
+
+    def test_missing_parent_and_vanished_file(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path
+    ) -> None:
+        fake, origin = zotero
+        fake.add("PARENT23", itemType="journalArticle", title="Paper")
+        rows = [
+            _record("link_pdf", target={"zotero_parent_key": "GONE2345"}, pdf_strategy="link_local_pdf",
+                    pdf_path=str(pdf)),
+            _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
+                    pdf_path=str(pdf)),
+        ]
+        with patch("zotero_pdf_text.zotero_write_local_api.os.path.isfile", return_value=False):
+            result, _ = _apply(tmp_path, origin, rows)
+        assert result.results[0] == "MISSING parent GONE2345 for paper.pdf"
+        assert result.results[1].startswith("ERROR link_pdf: the PDF is not an existing file")
+        assert self._attachments(fake, "PARENT23") == []
+
+    def test_create_with_linked_pdf_links_to_the_new_or_the_duplicate_item(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path
+    ) -> None:
+        fake, origin = zotero
+        fake.add("DUPE2345", itemType="journalArticle", title="Known paper")
+        result, _ = _apply(tmp_path, origin, [
+            _record("create_item_with_linked_pdf", pdf_strategy="link_local_pdf", title="New paper",
+                    pdf_path=str(pdf)),
+            _record("create_item_with_linked_pdf", pdf_strategy="link_local_pdf", title="Known paper",
+                    pdf_path=str(pdf)),
+        ])
+        new_key = result.results[0].rsplit(" ", 1)[-1]
+        assert result.results == [
+            f"create_item_with_linked_pdf: CREATED item {new_key}", f"LINKED {new_key} -> paper.pdf",
+            "create_item_with_linked_pdf: SKIP existing item DUPE2345", "LINKED DUPE2345 -> paper.pdf",
+        ]
+        assert len(self._attachments(fake, new_key)) == len(self._attachments(fake, "DUPE2345")) == 1
+
+    def test_identifier_import_with_linked_pdf_goes_to_the_bridge(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path
+    ) -> None:
+        fake, origin = zotero
+        result, script = _apply(tmp_path, origin, [
+            _record("create_item_with_linked_pdf", pdf_strategy="link_local_pdf", title="T", doi="10.1/x",
+                    metadata_strategy="zotero_identifier", pdf_path=str(pdf)),
+        ])
+        script.assert_called_once()
+        assert result.via == "debug_bridge" and fake.posts == []

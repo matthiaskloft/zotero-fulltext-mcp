@@ -1,6 +1,6 @@
 # Development Roadmap
 
-What to work on next, and why. Reviewed against local code on **2026-11-24**;
+What to work on next, and why. Reviewed against local code on **2026-12-01**;
 latest published release: **0.16.1**; **0.17.0** prepared. Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
@@ -33,7 +33,10 @@ invalidate locators; older extractions need reconversion for measured pages. See
    inserted spaces, dropped real hyphens) are the first E3 candidates.
 2. **S1a — retrieval evidence:** owner-reviewed judgments, broader agent trials and budget/overlap
    sweeps on frozen, hashed Markdown. The harness and initial measurements already exist.
-3. **Z1 — compatibility:** supported-version matrix and tests, independently of extraction work.
+3. **Z5 — local API writes:** creates, updates, trash, linked PDFs in write plans and
+   `link-pdf` go through Zotero 10's local API; DOI import is next. `find-pdf`, PDFs over 15 MB
+   and every write on Zotero 7–9 keep needing debug-bridge (see the
+   [deprecation plan](docs/zotero-local-api-spike.md#debug-bridge-deprecation-plan)).
 
 Chunker prototypes can proceed now on frozen Markdown. Promote production extraction/chunking
 defaults only after reviewed extraction evidence and downstream held-out retrieval checks.
@@ -95,7 +98,7 @@ from transcription repair (E3), and coordinate index rebuilds with S4-lexical wh
 | **Z2** | Investigate synced full-text as fallback/cross-check; deliver a recommendation | Done: [write-up and recommendation](docs/zotero-fulltext-exploration.md); coverage count on a real library deferred | Z1 | [#136](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/136) (closed) |
 | **Z3** | Evaluate broader Unicode/typographic normalization and CJK matching | Planned; baseline folding exists, previous normalization experiment retained defaults | Retrieval regression evidence | [#138](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/138) |
 | **Z4** | Searchable read-only highlights/annotation notes/colours linked to source chunks | Planned | Z1, stable source spans from S4-structure | [#139](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/139) |
-| **Z5** | Migrate writes to the local API; deprecate debug-bridge only if no remaining consumer | Partial: [spike](docs/zotero-local-api-spike.md) done on Zotero 10.0.8 (linked files, keys, server ID and version checks work; writes need a user-approved key); the read client and the pre-write reads moved to the local API; write foundation (authorization, key store, keyed creation, trash) live-tested on 10.0.8; [deprecation plan](docs/zotero-local-api-spike.md#debug-bridge-deprecation-plan) written; `zotero-write apply` creates, updates and trashes through it; `link-pdf --file` uploads through it (ZotMoov's auto-move relocates; files over 15 MB still prefer debug-bridge) | Z1; existing safe pre-write checks | [#135](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/135) |
+| **Z5** | Migrate writes to the local API; deprecate debug-bridge only if no remaining consumer | Partial: [spike](docs/zotero-local-api-spike.md) done on Zotero 10.0.8 (linked files, keys, server ID and version checks work; writes need a user-approved key); the read client and the pre-write reads moved to the local API; write foundation (authorization, key store, keyed creation, trash) live-tested on 10.0.8; [deprecation plan](docs/zotero-local-api-spike.md#debug-bridge-deprecation-plan) written; `zotero-write apply` creates, updates, trashes and links PDFs through it; `link-pdf --file` uploads through it (ZotMoov's auto-move relocates; files over 15 MB still prefer debug-bridge); remaining on debug-bridge: DOI import (next), find-pdf, Zotero 7–9 writes | Z1; existing safe pre-write checks | [#135](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/135) |
 
 ### Optional writes and user workflows
 
