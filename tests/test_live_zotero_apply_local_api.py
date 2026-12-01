@@ -13,10 +13,12 @@ import urllib.request
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from test_live_zotero import live as live  # noqa: F401 -- imported pytest fixture
+from test_live_zotero_doi_import import collections as collections  # noqa: F401 -- imported pytest fixture
 from zotero_pdf_text import zotero_local_api
 from zotero_pdf_text import zotero_local_api_write as writes
 from zotero_pdf_text.bibtex import execute_javascript
@@ -321,3 +323,96 @@ def test_pre_10_link_pdf_goes_to_debug_bridge(access: Any, tmp_path: Path) -> No
         assert result.via == "debug_bridge" and f"LINKED {parent}" in str(result.instructions), result
     finally:
         _erase([parent])
+
+
+# ---------------------------------------------------------------------------
+# metadata_strategy zotero_identifier: Zotero's translators through the connector
+# ---------------------------------------------------------------------------
+
+IDENTIFIER_DOI, IDENTIFIER_RECORD = "10.3233/SW-140134", "crossref_10.3233_SW-140134.xml"
+
+
+def _selected_row() -> str:
+    return str(_js("""
+var zp = Zotero.getActiveZoteroPane();
+return zp && zp.collectionsView ? zp.collectionsView.selectedTreeRow.id : Zotero.Prefs.get('lastViewedFolder');
+"""))
+
+
+def _identifier_record(pdf: Path) -> WritePlanRecord:
+    candidate = ImportCandidate(title="Supplied identifier title", doi=f"https://doi.org/{IDENTIFIER_DOI}",
+                                authors="Supplied, Author", pdf_path=str(pdf))
+    return replace(_record("create_item_with_linked_pdf", candidate), pdf_strategy="link_local_pdf",
+                   metadata_strategy="zotero_identifier")
+
+
+def test_identifier_row_imports_with_zoteros_translator(access: Any, tmp_path: Path, collections: dict) -> None:
+    """The item equals Zotero's own import of the record, sits in the library root although a
+    collection is selected, gets the PDF, and the selection in Zotero's window stays as it was."""
+    from test_live_zotero_doi_import import _comparable, _fetch, _reference, _select
+
+    _require_writes(access)
+    _select(f"C{collections['parent']}")
+    pdf = Path("/work/linked/apply-identifier.pdf")
+    pdf.write_bytes(b"%PDF-1.4\n% apply identifier\n%%EOF\n")
+    record = _identifier_record(pdf)
+    keys: list[str] = []
+    try:
+        with patch("zotero_pdf_text.doi_import.fetch_doi_record", side_effect=_fetch(IDENTIFIER_RECORD)):
+            result = _apply(tmp_path, [record])
+        assert result.via == "local_api" and not result.local_api_error, result
+        key = result.results[0].split()[3]
+        keys.append(key)
+        assert result.results == [
+            f"create_item_with_linked_pdf: CREATED item {key} from Zotero identifier lookup",
+            f"LINKED {key} -> {pdf.name}",
+        ], result.results
+        assert _selected_row() == f"C{collections['parent']}"
+        imported = _item(key)
+        assert imported["collections"] == []
+        assert imported["title"] != "Supplied identifier title"
+        [link] = _links(key)
+        assert (link["linkMode"], link["path"]) == (2, str(pdf))
+
+        reference = _reference((Path(__file__).parent / "fixtures" / "doi_records" / IDENTIFIER_RECORD)
+                               .read_text(encoding="utf-8"), "Crossref Unixref XML")
+        by_import = _js(f"""
+var item = Zotero.Items.getByLibraryAndKey(Zotero.Libraries.userLibraryID, {json.dumps(key)});
+var json = item.toJSON(); json.childNotes = item.getNotes().length; return json;
+""")
+        assert _comparable(by_import) == _comparable(reference)
+
+        with patch("zotero_pdf_text.doi_import.fetch_doi_record", side_effect=AssertionError("imported twice")):
+            again = _apply(tmp_path, [record])
+        assert again.results == [f"create_item_with_linked_pdf: SKIP existing item {key}",
+                                 f"SKIP existing attachment {key} -> {pdf.name}"], again.results
+    finally:
+        for key in keys:
+            _js(f"""
+var item = Zotero.Items.getByLibraryAndKey(Zotero.Libraries.userLibraryID, {json.dumps(key)});
+if (item) {{ for (var id of item.getNotes().concat(item.getAttachments())) {{ await Zotero.Items.get(id).eraseTx(); }}
+             await item.eraseTx(); }}
+return true;
+""")
+        pdf.unlink(missing_ok=True)
+
+
+def test_identifier_row_without_record_falls_back(access: Any, tmp_path: Path) -> None:
+    from zotero_pdf_text import doi_import
+
+    _require_writes(access)
+
+    def unknown(doi: str) -> Any:
+        raise doi_import._Refused(f"doi.org does not know the DOI {doi}", no_record=True)
+
+    record = replace(_record("create_item", ImportCandidate(title="Apply fallback paper", doi="10.1000/z5.no.record")),
+                     metadata_strategy="zotero_identifier")
+    with patch("zotero_pdf_text.doi_import.fetch_doi_record", side_effect=unknown):
+        result = _apply(tmp_path, [record])
+    assert result.via == "local_api", result
+    key = _created_key(result.results[-1])
+    try:
+        assert result.results[0].startswith("WARN identifier lookup returned no item for 10.1000/z5.no.record")
+        assert _item(key)["title"] == "Apply fallback paper"
+    finally:
+        _erase([key])

@@ -21,9 +21,10 @@ Differences from "Add by Identifier", by design of the endpoint:
   downloading).
 
 Outcomes: ``imported`` (one item with the DOI; ``ok`` is False when a requested collection move
-or the library check failed afterwards), ``ambiguous`` (several), ``refused`` (nothing written),
-``error`` (Zotero saved items, but none with the DOI), ``unknown`` (Zotero may have saved it:
-check, never rerun).
+or the library check failed afterwards), ``ambiguous`` (several), ``refused`` (nothing written;
+``no_record`` when the answer is that there is nothing to import, as opposed to a network or
+Zotero problem worth retrying), ``error`` (Zotero saved items, but none with the DOI, or not in
+My Library), ``unknown`` (Zotero may have saved it: check, never rerun).
 """
 
 from __future__ import annotations
@@ -88,6 +89,8 @@ class DoiImportResult:
     save_target: dict[str, object] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     connector_endpoint: str = DEFAULT_CONNECTOR_ENDPOINT
+    no_record: bool = False  # refused: not a DOI, unknown to doi.org, or no translator for it
+    saved_keys: list[str] = field(default_factory=list)  # every top-level regular item Zotero saved
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -100,7 +103,11 @@ class DoiRecord:
 
 
 class _Refused(Exception):
-    """Nothing was written; the message says why."""
+    """Nothing was written; the message says why. ``no_record``: there is nothing to import."""
+
+    def __init__(self, message: str, *, no_record: bool = False):
+        super().__init__(message)
+        self.no_record = no_record
 
 
 def clean_doi(value: str) -> str:
@@ -111,6 +118,19 @@ def clean_doi(value: str) -> str:
     """
     match = _DOI_RE.search(value or "")
     return match.group(0) if match else ""
+
+
+def doi_key(value: str) -> str:
+    """``value`` as a comparable DOI: URL and ``doi:`` forms, case and trailing punctuation ignored."""
+    return normalize_doi(clean_doi(value) or value)
+
+
+def item_dois(item: dict[str, Any]) -> list[str]:
+    """The DOIs of item JSON: the DOI field and any "DOI:" line in Extra (types without the field)."""
+    dois = [str(item.get("DOI") or "")]
+    dois += [line.split(":", 1)[1] for line in str(item.get("extra") or "").splitlines()
+             if line.strip().lower().startswith("doi:")]
+    return [d.strip() for d in dois if d.strip()]
 
 
 def translator_choice(text: str) -> str:
@@ -164,14 +184,14 @@ def fetch_doi_record(doi: str, *, timeout: float = FETCH_TIMEOUT_SECONDS) -> Doi
             charset = response.headers.get_content_charset() or "utf-8"
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            raise _Refused(f"doi.org does not know the DOI {doi}") from exc
+            raise _Refused(f"doi.org does not know the DOI {doi}", no_record=True) from exc
         raise _Refused(f"doi.org answered HTTP {exc.code} for {doi}") from exc
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         raise _Refused(f"could not reach doi.org ({getattr(exc, 'reason', exc)})") from exc
     if len(body) > MAX_RECORD_BYTES:
         raise _Refused(f"the record from doi.org is larger than {MAX_RECORD_BYTES // (1024 * 1024)} MB")
     if content_type == "text/html":
-        raise _Refused(f"doi.org has no metadata record for {doi} (it answered with a web page)")
+        raise _Refused(f"doi.org has no metadata record for {doi} (it answered with a web page)", no_record=True)
     try:
         text = body.decode(charset)
     except (LookupError, UnicodeDecodeError) as exc:
@@ -268,18 +288,21 @@ def _save_target(endpoint: str, collection: str | None) -> tuple[dict[str, objec
     return target, tree_id
 
 
+def save_target_problem(endpoint: str) -> str:
+    """Why an import now would not land in My Library (or "" when it would). Writes nothing."""
+    try:
+        _save_target(endpoint, None)
+    except _Refused as exc:
+        return str(exc)
+    return ""
+
+
 def _regular_items_with_doi(items: Any, doi: str) -> tuple[list[dict[str, Any]], list[str]]:
     """Top-level regular items whose DOI (field, or a "DOI:" line in Extra) is ``doi``."""
     wanted = normalize_doi(doi)
     regular = [i for i in items if isinstance(i, dict) and i.get("key")
                and i.get("itemType") not in _NOT_REGULAR and not i.get("parentItem")] if isinstance(items, list) else []
-    matching = []
-    for item in regular:
-        dois = [str(item.get("DOI") or "")]
-        dois += [line.split(":", 1)[1] for line in str(item.get("extra") or "").splitlines()
-                 if line.lower().startswith("doi:")]
-        if any(normalize_doi(d) == wanted for d in dois if d.strip()):
-            matching.append(item)
+    matching = [item for item in regular if any(normalize_doi(d) == wanted for d in item_dois(item))]
     return matching, [str(i["key"]) for i in regular]
 
 
@@ -296,6 +319,7 @@ def import_doi(
     cleaned = clean_doi(doi)
     if not cleaned:
         result.error = f"{doi!r} is not a DOI (expected 10.<registrant>/<suffix>)"
+        result.no_record = True
         return result
     result.doi = cleaned
     try:
@@ -307,10 +331,12 @@ def import_doi(
             raise _Refused(
                 f"Zotero would read this record with {detected or 'no translator'!s}, but its DOI lookup "
                 f"uses {result.translator}; nothing was imported, so the metadata cannot differ from "
-                "Zotero's own lookup"
+                "Zotero's own lookup",
+                no_record=True,
             )
     except _Refused as exc:
         result.error = str(exc)
+        result.no_record = exc.no_record
         result.message = "Nothing was imported."
         return result
 
@@ -334,6 +360,7 @@ def import_doi(
         not_written = status in (400, 403, 404, 409) or (status == 500 and '"libraryEditable":false' in text.replace(" ", ""))
         if not not_written:
             return _unknown(result, f"Zotero answered HTTP {status} to the import: {' '.join(text.split())[:200]}")
+        result.no_record = status == 400
         result.error = ("Zotero found no translator for the record (HTTP 400)" if status == 400
                         else f"Zotero refused the import (HTTP {status}): {' '.join(text.split())[:200]}")
         result.message = "Nothing was imported."
@@ -344,6 +371,7 @@ def import_doi(
     except ValueError:
         return _unknown(result, "Zotero confirmed the import but its answer was not JSON")
     matching, regular_keys = _regular_items_with_doi(items, cleaned)
+    result.saved_keys = regular_keys
     if not matching:
         result.outcome = "error"
         result.item_keys = regular_keys
@@ -360,7 +388,7 @@ def import_doi(
     else:
         result.ok, result.outcome, result.item_key = True, "imported", result.item_keys[0]
 
-    if result.item_key:
+    if result.item_keys:
         # Before any move: moving an item between libraries would give it a new key.
         _confirm_library(result, local_api_endpoint or connector_endpoint.rstrip("/") + "/api")
     if collection_tree_id and result.outcome != "error":
@@ -404,13 +432,17 @@ def _move_unknown(result: DoiImportResult, where: object, reason: str) -> None:
 
 
 def _confirm_library(result: DoiImportResult, endpoint: str) -> None:
-    """Check through the local API (readable from Zotero 7 once enabled) that the item is in My Library."""
+    """Check through the local API (readable from Zotero 7 once enabled) that the item is in My Library.
+
+    One item stands for the import: all items of one import go to the same library.
+    """
+    key = result.item_keys[0]
     try:
-        zotero_local_api._get_json(endpoint, f"users/0/items/{result.item_key}", None,
+        zotero_local_api._get_json(endpoint, f"users/0/items/{key}", None,
                                    zotero_local_api.LOCAL_API_TIMEOUT_SECONDS)
     except zotero_local_api.LocalApiItemNotFound:
         result.ok, result.outcome = False, "error"
-        result.error = (f"Zotero created {result.item_key}, but not in My Library: the selection in Zotero's "
+        result.error = (f"Zotero created {key}, but not in My Library: the selection in Zotero's "
                         "window changed during the import")
         result.message = "Find the item in Zotero and move it; do not rerun import-doi."
     except zotero_local_api.LocalApiUnavailable:

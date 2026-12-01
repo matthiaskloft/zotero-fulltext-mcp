@@ -313,8 +313,64 @@ def test_the_doi_matches_case_insensitively_and_in_extra(zotero: FakeZotero) -> 
 
 def test_several_items_with_the_doi_are_ambiguous(zotero: FakeZotero) -> None:
     zotero.import_body = [{"key": k, "itemType": "journalArticle", "DOI": CROSSREF_DOI} for k in ("A1111111", "B2222222")]
+    zotero.local_items = {"A1111111": 200, "B2222222": 200}
     result = zotero.run()
     assert (result.ok, result.outcome, result.item_key, result.item_keys) == (True, "ambiguous", "", ["A1111111", "B2222222"])
+    assert result.save_target["library_confirmed"] is True
+
+
+def test_ambiguous_items_outside_my_library_are_an_error(zotero: FakeZotero) -> None:
+    zotero.import_body = [{"key": k, "itemType": "journalArticle", "DOI": CROSSREF_DOI} for k in ("A1111111", "B2222222")]
+    zotero.local_items = {}
+    result = zotero.run()
+    assert (result.ok, result.outcome) == (False, "error") and "A1111111" in result.error
+
+
+@pytest.mark.parametrize("case,no_record", [
+    ("not a doi", True), ("no translator", True), ("other translator", True), ("forbidden", False),
+    ("unreachable doi.org", False), ("web page", True), ("doi.org 404", True), ("doi.org 503", False),
+])
+def test_no_record_marks_refusals_that_say_there_is_nothing_to_import(
+    zotero: FakeZotero, case: str, no_record: bool
+) -> None:
+    def fetch_error(code: int | None, content_type: str = "text/plain"):
+        def fetch(doi: str) -> DoiRecord:
+            with patch("urllib.request.urlopen") as urlopen:
+                if code is None:
+                    urlopen.side_effect = urllib.error.URLError("offline")
+                elif code:
+                    urlopen.side_effect = urllib.error.HTTPError("u", code, "x", {}, None)  # type: ignore[arg-type]
+                else:
+                    response = urlopen.return_value.__enter__.return_value
+                    response.read.return_value = b"<html></html>"
+                    response.headers.get_content_type.return_value = content_type
+                    response.headers.get_content_charset.return_value = "utf-8"
+                return fetch_doi_record(doi)
+        return fetch
+
+    doi, record = CROSSREF_DOI, _record("crossref_10.3233_SW-140134.xml")
+    fetch = lambda _doi: DoiRecord(text=record, content_type="text/plain")  # noqa: E731
+    if case == "not a doi":
+        doi = "nope"
+    elif case == "no translator":
+        zotero.import_status, zotero.import_body = 400, {}
+    elif case == "other translator":
+        data = json.loads(_record("datacite_10.48550_arXiv.1706.03762.json"))
+        data["type"] = "article"
+        fetch = lambda _doi: DoiRecord(text=json.dumps(data), content_type="text/plain")  # noqa: E731
+    elif case == "forbidden":
+        zotero.import_status, zotero.import_body = 403, {}
+    elif case == "unreachable doi.org":
+        fetch = fetch_error(None)
+    elif case == "web page":
+        fetch = fetch_error(0, "text/html")
+    elif case == "doi.org 404":
+        fetch = fetch_error(404)
+    elif case == "doi.org 503":
+        fetch = fetch_error(503)
+    result = import_doi(doi, connector_endpoint=zotero.endpoint, local_api_endpoint=zotero.endpoint + "/api",
+                        fetch=fetch)
+    assert (result.outcome, result.no_record) == ("refused", no_record), result
 
 
 def test_a_record_zotero_would_read_with_another_translator_is_refused(zotero: FakeZotero) -> None:
