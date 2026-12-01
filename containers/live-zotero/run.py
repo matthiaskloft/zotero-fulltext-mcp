@@ -118,6 +118,7 @@ def main() -> int:
             "test": [
                 "tests/test_live_zotero_container.py", "tests/test_live_zotero_local_api.py",
                 "tests/test_live_zotero_local_api_reads.py",
+                "tests/test_live_zotero_local_api_writes.py",
             ],
             "network": ["tests/test_live_zotero.py", "-m", "live_zotero"],
             "corpus": ["tests/test_live_zotero_corpus.py", "-m", "live_zotero_corpus"],

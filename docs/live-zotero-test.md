@@ -33,7 +33,9 @@ live-tested release.
 skip on older releases.
 `tests/test_live_zotero_local_api_reads.py` checks that every local-API read gives the same
 answer as the debug-bridge path it replaces, on every live-tested release. Both modules turn the
-local API on for themselves only; `run.py` keeps it off for the other tests, so they exercise
+local API on for themselves only (as does
+`tests/test_live_zotero_local_api_writes.py`, which also stubs only the answer of Zotero's
+authorization dialog and restores it); `run.py` keeps it off for the other tests, so they exercise
 debug-bridge.
 
 The default tests seed two synthetic papers through the **real Zotero API**, import real PDFs,

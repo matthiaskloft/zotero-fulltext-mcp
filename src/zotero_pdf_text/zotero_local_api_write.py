@@ -1,0 +1,461 @@
+"""Writes through Zotero's local API (Zotero 10 and later): key store, authorization, primitives.
+
+Writes need a local API key. Zotero hands one out only when the user approves a dialog that
+`POST /api/local/authorize` opens, so authorization is an explicit user step (`authorize`, behind
+the `zotero-local-api authorize` command), never a side effect of a write.
+
+Unlike the reads in `zotero_local_api`, a failed write must not simply fall through to another
+path. Every failure says whether the write certainly did not apply (``not_applied``) or might
+have (``unknown``). Only ``not_applied`` may be retried or handed to debug-bridge; ``unknown``
+means: check Zotero before doing anything else. Items get client-generated keys sent with
+``version: 0``, so a retry of the same items is refused (412) instead of creating duplicates, and
+the keys of an ``unknown`` batch can be looked up afterwards.
+
+Behaviour cited below is from Zotero's `server_localAPI.js` at tags 10.0.0 and 10.0.8.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import secrets
+import socket
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from email.message import Message
+from pathlib import Path
+from typing import Any
+
+from . import zotero_local_api
+from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
+
+APP_NAME = "zotero-fulltext-mcp"
+KEY_FILE_ENV = "ZOTERO_LOCAL_API_KEY_FILE"
+AUTHORIZE_COMMAND = "zotero-pdf-text zotero-local-api authorize"
+# Zotero answers /api/local/authorize only after the user clicks, through a modal dialog.
+AUTHORIZE_TIMEOUT_SECONDS = 300
+WRITE_TIMEOUT_SECONDS = 60
+MAX_WRITE_OBJECTS = 50  # Zotero refuses larger batches with 413
+# Zotero.Utilities.isValidObjectKey: eight characters from this alphabet.
+_KEY_ALPHABET = "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ"
+
+NOT_APPLIED = "not_applied"
+UNKNOWN = "unknown"
+
+
+class LocalApiWriteError(RuntimeError):
+    """A write that did not complete. ``outcome`` is ``not_applied`` or ``unknown``.
+
+    ``keys`` lists the item keys the failing request carried, so an ``unknown`` outcome can be
+    checked. For `LocalApiWriter.create_items`, ``completed`` holds the results of earlier batches
+    (applied) and ``unsent_keys`` the keys of later batches (never sent). The message never
+    contains the API key.
+    """
+
+    def __init__(self, message: str, *, outcome: str, status: int | None = None, keys: list[str] | None = None):
+        super().__init__(message)
+        self.outcome = outcome
+        self.status = status
+        self.keys = list(keys or [])
+        self.completed: list[ItemWriteResult] = []
+        self.unsent_keys: list[str] = []
+
+
+def new_item_key() -> str:
+    return "".join(secrets.choice(_KEY_ALPHABET) for _ in range(8))
+
+
+def assign_item_keys(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies of ``items``, each with a ``key`` (kept if present, else new).
+
+    Record these before calling `LocalApiWriter.create_items`, and retry with the same copies:
+    the keys make a retry of an already created item fail with 412 instead of duplicating it.
+    """
+    return [{**item, "key": item.get("key") or new_item_key()} for item in items]
+
+
+# ---------------------------------------------------------------------------
+# Key store
+# ---------------------------------------------------------------------------
+
+
+def key_file_path() -> Path:
+    """Where granted keys are kept: per user, outside the repository and Zotero's data directory."""
+    override = os.environ.get(KEY_FILE_ENV)
+    if override:
+        return Path(override)
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / APP_NAME / "local-api-keys.json"
+
+
+def _load_keys(path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise LocalApiWriteError(f"cannot read the local API key file {path}: {exc}", outcome=NOT_APPLIED) from exc
+    keys = data.get("keys") if isinstance(data, dict) else None
+    return {k: v for k, v in keys.items() if isinstance(v, dict)} if isinstance(keys, dict) else {}
+
+
+def _save_keys(path: Path, keys: dict[str, dict[str, Any]]) -> None:
+    """Write atomically, readable by the owner only on POSIX (Windows keeps APPDATA per user)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".local-api-keys-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"keys": keys}, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def stored_key(server_id: str, path: Path | None = None) -> str | None:
+    entry = _load_keys(path or key_file_path()).get(server_id)
+    key = entry.get("key") if entry else None
+    return key if isinstance(key, str) and key else None
+
+
+def store_key(server_id: str, key: str, zotero_version: str | None, path: Path | None = None) -> None:
+    path = path or key_file_path()
+    keys = _load_keys(path)
+    keys[server_id] = {
+        "key": key,
+        "zotero_version": zotero_version or "",
+        "granted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    _save_keys(path, keys)
+
+
+def forget_key(server_id: str, path: Path | None = None) -> bool:
+    path = path or key_file_path()
+    keys = _load_keys(path)
+    if keys.pop(server_id, None) is None:
+        return False
+    _save_keys(path, keys)
+    return True
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------
+
+
+def _send(
+    method: str, url: str, body: Any, headers: dict[str, str], timeout: float, keys: list[str]
+) -> tuple[int, Message, bytes]:
+    """Send one request and classify transport failures by whether it may have applied.
+
+    Only a refused connection proves nothing reached Zotero. A timeout, a reset or any other
+    error after connecting leaves the outcome unknown.
+    """
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    request = urllib.request.Request(url, data=data, method=method)
+    request.add_header("Zotero-API-Version", "3")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    for name, value in headers.items():
+        request.add_header(name, value)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers, exc.read() if exc.fp else b""
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, ConnectionRefusedError):
+            raise LocalApiWriteError(
+                f"Zotero is not reachable ({exc.reason})", outcome=NOT_APPLIED, keys=keys
+            ) from exc
+        outcome_error = exc.reason
+    except (TimeoutError, socket.timeout, OSError, http.client.HTTPException) as exc:
+        outcome_error = exc
+    raise LocalApiWriteError(
+        f"Zotero did not answer the {method} ({type(outcome_error).__name__}: {outcome_error}); it may "
+        "have applied it. Check Zotero before retrying.",
+        outcome=UNKNOWN, keys=keys,
+    )
+
+
+def _text(body: bytes) -> str:
+    return " ".join(body.decode("utf-8", errors="replace").split())[:300]
+
+
+# ---------------------------------------------------------------------------
+# Authorization
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AuthorizeResult:
+    """``outcome``: authorized, single_use, denied, rate_limited, timed_out or unavailable."""
+
+    outcome: str
+    message: str
+    zotero_version: str | None = None
+    server_id: str | None = None
+    key_file: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.outcome == "authorized"
+
+    def to_dict(self) -> dict[str, object]:
+        return {**asdict(self), "ok": self.ok}
+
+
+def authorize(
+    endpoint: str = DEFAULT_LOCAL_API_ENDPOINT,
+    *,
+    app_name: str = APP_NAME,
+    key_file: Path | None = None,
+    timeout: float = AUTHORIZE_TIMEOUT_SECONDS,
+) -> AuthorizeResult:
+    """Ask the running Zotero for a persistent write key and store it under its server ID.
+
+    Opens a dialog in Zotero and waits until the user answers it. Only an "Always Allow" key is
+    stored. An "Allow" key works for a single write, so it is discarded (it remains unused in
+    Zotero's own key list).
+    """
+    path = key_file or key_file_path()
+    caps = zotero_local_api.probe(endpoint)
+    if not caps.enabled:
+        return AuthorizeResult("unavailable", caps.error or "Zotero's local API is not enabled",
+                               caps.zotero_version, key_file=str(path))
+    if not caps.writes_supported or not caps.server_id:
+        return AuthorizeResult(
+            "unavailable", f"Zotero {caps.zotero_version or '(unknown version)'} has no local API writes; "
+            "they need Zotero 10 or later", caps.zotero_version, key_file=str(path),
+        )
+    url = endpoint.rstrip("/") + "/local/authorize"
+    try:
+        # Like every local API POST, the authorize request must name the instance (428 without).
+        status, headers, body = _send(
+            "POST", url, {"appName": app_name}, {"Zotero-Server-ID": caps.server_id}, timeout, []
+        )
+    except LocalApiWriteError as exc:
+        if exc.outcome == UNKNOWN:
+            return AuthorizeResult(
+                "timed_out",
+                f"No answer from Zotero within {timeout:g} s. If its dialog is still open, choose Deny "
+                f"and run `{AUTHORIZE_COMMAND}` again: a key granted now would never reach this program.",
+                caps.zotero_version, caps.server_id, str(path),
+            )
+        return AuthorizeResult("unavailable", str(exc), caps.zotero_version, caps.server_id, str(path))
+    if status == 429:
+        return AuthorizeResult(
+            "rate_limited",
+            f"Zotero allows few authorization requests per minute; retry in {headers.get('Retry-After', '60')} s",
+            caps.zotero_version, caps.server_id, str(path),
+        )
+    if status == 403:
+        return AuthorizeResult("denied", "Authorization was denied in Zotero", caps.zotero_version,
+                               caps.server_id, str(path))
+    if status != 200:
+        return AuthorizeResult("unavailable", f"Zotero answered HTTP {status}: {_text(body)}",
+                               caps.zotero_version, caps.server_id, str(path))
+    try:
+        granted = json.loads(body.decode("utf-8"))
+        key, remember = granted["key"], granted.get("remember")
+    except (ValueError, KeyError, TypeError) as exc:
+        return AuthorizeResult("unavailable", f"Zotero sent an unexpected authorization answer ({exc})",
+                               caps.zotero_version, caps.server_id, str(path))
+    if not isinstance(key, str) or not key:
+        return AuthorizeResult("unavailable", "Zotero sent no key", caps.zotero_version, caps.server_id, str(path))
+    if remember is not True:
+        return AuthorizeResult(
+            "single_use",
+            "The key granted with 'Allow' works for one write only and was not kept. Run the command "
+            "again and choose 'Always Allow'.",
+            caps.zotero_version, caps.server_id, str(path),
+        )
+    store_key(caps.server_id, key, caps.zotero_version, path)
+    return AuthorizeResult(
+        "authorized", f"Write access granted by Zotero {caps.zotero_version}; key stored in {path}",
+        caps.zotero_version, caps.server_id, str(path),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Writer
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ItemWriteResult:
+    """``status``: created, updated, unchanged or failed (then ``code`` and ``message``)."""
+
+    index: int
+    key: str
+    status: str
+    version: int | None = None
+    code: int | None = None
+    message: str = ""
+
+
+@dataclass
+class CreateItemsResult:
+    items: list[ItemWriteResult] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return all(item.status != "failed" for item in self.items)
+
+    def to_dict(self) -> dict[str, object]:
+        return {"ok": self.ok, "items": [asdict(item) for item in self.items]}
+
+
+class LocalApiWriter:
+    """Writes to the user library of one Zotero instance, pinned by its `Zotero-Server-ID`."""
+
+    def __init__(self, endpoint: str, server_id: str, api_key: str, zotero_version: str | None = None,
+                 *, timeout: float = WRITE_TIMEOUT_SECONDS):
+        self.endpoint = endpoint.rstrip("/")
+        self.server_id = server_id
+        self.zotero_version = zotero_version
+        self._api_key = api_key
+        self.timeout = timeout
+
+    def __repr__(self) -> str:  # never show the key
+        return f"LocalApiWriter({self.endpoint!r}, server_id={self.server_id!r})"
+
+    @classmethod
+    def connect(cls, endpoint: str = DEFAULT_LOCAL_API_ENDPOINT, *, key_file: Path | None = None) -> LocalApiWriter:
+        """A writer for the running Zotero, or `LocalApiWriteError` (``not_applied``) saying why not."""
+        caps = zotero_local_api.probe(endpoint)
+        if not caps.enabled:
+            raise LocalApiWriteError(caps.error or "Zotero's local API is not enabled", outcome=NOT_APPLIED)
+        if not caps.writes_supported or not caps.server_id:
+            raise LocalApiWriteError(
+                f"Zotero {caps.zotero_version or '(unknown version)'} has no local API writes (Zotero 10+)",
+                outcome=NOT_APPLIED,
+            )
+        key = stored_key(caps.server_id, key_file)
+        if not key:
+            raise LocalApiWriteError(
+                f"this Zotero (server ID {caps.server_id}) has not granted write access; run `{AUTHORIZE_COMMAND}`",
+                outcome=NOT_APPLIED,
+            )
+        return cls(endpoint, caps.server_id, key, caps.zotero_version)
+
+    def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        return {"Zotero-API-Key": self._api_key, "Zotero-Server-ID": self.server_id, **(extra or {})}
+
+    def _refusal(self, status: int, body: bytes, keys: list[str]) -> LocalApiWriteError:
+        """A whole request Zotero refused before writing anything."""
+        reasons = {
+            401: f"Zotero rejected the stored write key; run `{AUTHORIZE_COMMAND}` again",
+            403: "Zotero's local API is disabled",
+            412: "Zotero refused the write: a precondition failed (another Zotero instance, or the item changed)",
+            428: "Zotero refused the write: a required precondition header was missing",
+        }
+        message = reasons.get(status, f"Zotero refused the write (HTTP {status})")
+        return LocalApiWriteError(f"{message}: {_text(body)}", outcome=NOT_APPLIED, status=status, keys=keys)
+
+    def create_items(self, items: list[dict[str, Any]]) -> CreateItemsResult:
+        """POST new items (Zotero item JSON) in batches of up to 50, each with a client key.
+
+        Items without a ``key`` get one (`assign_item_keys`); callers that may retry should assign
+        and record keys first. Every item is sent with ``version: 0``, so an item whose key already
+        exists fails with 412 instead of being overwritten. Per-item failures are reported in the
+        result. A refused or unanswered batch raises `LocalApiWriteError` carrying that batch's
+        ``keys``, the earlier batches' results in ``completed`` and the later batches' keys in
+        ``unsent_keys``.
+        """
+        prepared = [{**item, "version": 0} for item in assign_item_keys(items)]
+        result = CreateItemsResult()
+        batches = [prepared[i:i + MAX_WRITE_OBJECTS] for i in range(0, len(prepared), MAX_WRITE_OBJECTS)]
+        for number, batch in enumerate(batches):
+            try:
+                result.items.extend(self._create_batch(batch, number * MAX_WRITE_OBJECTS))
+            except LocalApiWriteError as exc:
+                exc.completed = list(result.items)
+                exc.unsent_keys = [entry["key"] for later in batches[number + 1:] for entry in later]
+                raise
+        return result
+
+    def _create_batch(self, batch: list[dict[str, Any]], offset: int) -> list[ItemWriteResult]:
+        keys = [entry["key"] for entry in batch]
+        status, _, body = _send(
+            "POST", f"{self.endpoint}/users/0/items", batch,
+            self._headers({"Zotero-Write-Token": secrets.token_hex(16)}), self.timeout, keys,
+        )
+        if status >= 500:
+            raise LocalApiWriteError(
+                f"Zotero failed while writing (HTTP {status}); some items may exist. Check Zotero.",
+                outcome=UNKNOWN, status=status, keys=keys,
+            )
+        if status != 200:
+            raise self._refusal(status, body, keys)
+        try:
+            answer = json.loads(body.decode("utf-8"))
+        except ValueError as exc:
+            raise LocalApiWriteError(
+                "Zotero answered the write with invalid JSON; check Zotero.", outcome=UNKNOWN, keys=keys
+            ) from exc
+        return _item_results(answer, batch, offset)
+
+    def patch_item(self, key: str, changes: dict[str, Any], version: int) -> int:
+        """PATCH one user-library item if it is still at ``version``. Returns the new version."""
+        status, headers, body = _send(
+            "PATCH", f"{self.endpoint}/users/0/items/{key}", changes,
+            self._headers({"If-Unmodified-Since-Version": str(version)}), self.timeout, [key],
+        )
+        if status >= 500:
+            raise LocalApiWriteError(f"Zotero failed while patching {key} (HTTP {status}); check Zotero.",
+                                     outcome=UNKNOWN, status=status, keys=[key])
+        if status != 204:
+            raise self._refusal(status, body, [key])
+        new_version = headers.get("Last-Modified-Version")
+        return int(new_version) if new_version and new_version.isdigit() else version
+
+    def trash_item(self, key: str, version: int) -> int:
+        """Move an item to Zotero's trash (``deleted: true``); recoverable, unlike DELETE."""
+        return self.patch_item(key, {"deleted": True}, version)
+
+
+def _item_results(answer: object, batch: list[dict[str, Any]], offset: int) -> list[ItemWriteResult]:
+    """Per-item outcome from a multi-object write answer (`successful`, `unchanged`, `failed`)."""
+    if not isinstance(answer, dict):
+        raise LocalApiWriteError("Zotero answered the write with an unexpected shape; check Zotero.",
+                                 outcome=UNKNOWN, keys=[e["key"] for e in batch])
+    successful = answer.get("successful") or {}
+    unchanged = answer.get("unchanged") or {}
+    failed = answer.get("failed") or {}
+    results: list[ItemWriteResult] = []
+    for index, entry in enumerate(batch):
+        position = str(index)
+        if position in successful:
+            data = successful[position] if isinstance(successful[position], dict) else {}
+            version = data.get("version")
+            results.append(ItemWriteResult(offset + index, entry["key"], "created",
+                                           version if isinstance(version, int) else None))
+        elif position in unchanged:
+            results.append(ItemWriteResult(offset + index, entry["key"], "unchanged"))
+        elif position in failed:
+            failure = failed[position] if isinstance(failed[position], dict) else {}
+            code = failure.get("code")
+            results.append(ItemWriteResult(
+                offset + index, entry["key"], "failed", code=code if isinstance(code, int) else None,
+                message=str(failure.get("message") or ""),
+            ))
+        else:
+            raise LocalApiWriteError(
+                f"Zotero's answer does not mention item {entry['key']}; check Zotero.",
+                outcome=UNKNOWN, keys=[e["key"] for e in batch],
+            )
+    return results

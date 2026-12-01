@@ -24,6 +24,8 @@ def isolated_host_environment(tmp_path, monkeypatch):
         if name.startswith(("ZOTERO_", "ZOTERO_PDF_")):
             monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ZOTERO_PDF_TEXT_CONFIG", str(tmp_path / "config.json"))
+    # Never read or write the developer's real local API key file.
+    monkeypatch.setenv("ZOTERO_LOCAL_API_KEY_FILE", str(tmp_path / "local-api-keys.json"))
     original_connect = socket.socket.connect
     original_connect_ex = socket.socket.connect_ex
 
