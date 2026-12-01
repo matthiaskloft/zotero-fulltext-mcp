@@ -33,7 +33,11 @@ raise it to the same maximum. Every release from 7.0.32 to 10.0.9 writes the `se
 `client`/`lastVersion` read below. Zotero 9 added
 `itemAttachments.lastRead`. Zotero 10 added normalized-text columns (`itemDataValues`, `creators`,
 `tags`) and `clientVersion` columns, and dropped the `fulltextWords`/`fulltextItemWords` tables.
-This package reads none of the changed columns or the dropped tables.
+It also added `textNormalized` and `commentNormalized` to `itemAnnotations`, whose other columns are
+unchanged from 7.0.32 to 10.0.9, as are `users` and `groupItems`. This package reads none of the
+changed columns or the dropped tables. Annotation type codes and the colour palette come from
+`chrome/content/zotero/xpcom/annotations.js`, and the 0-based `pageIndex` and `nextPageRects` of an
+annotation's position from Zotero's PDF reader.
 
 The live tests run in CI for every live-tested release (`.github/workflows/live-zotero.yml`). The
 first 10.0.8 run (2026-11-30) passed all five container tests, and `check-setup` against the

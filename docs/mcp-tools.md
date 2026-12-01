@@ -215,6 +215,30 @@ Optional tools:
   writes nothing to Zotero, converted text or the index; enabling it at registration is the
   approval, so an assistant calls it without asking each time. The launch path is verified on
   Windows; the macOS and Linux default locations are best-effort.
+- `search_annotations(query="", search_mode="all_terms", colors=None, types=None, tags=None,
+  attachment_key=None, parent_key=None, limit=20, offset=0)` and
+  `get_annotations(parent_key=None, attachment_key=None, limit=20, offset=0)` — the user's own
+  Zotero PDF annotations (available only with `--enable-annotations`). They read the annotation
+  store that `refresh-annotations` writes beside the index; without one they answer
+  `annotations_unavailable`. `search_annotations` matches `query` against an annotation's text and
+  comment with the same term rules as `search_fulltext` (ranked by relevance), and filters by
+  `colors` (Zotero's palette names `yellow`, `red`, `green`, `blue`, `purple`, `magenta`, `orange`,
+  `gray`, or any `#rrggbb`), `types` (`highlight`, `underline`, `note`, `text`, `image`, `ink`),
+  `tags` (every tag must be on the annotation; case is ignored), `attachment_key` and `parent_key`.
+  It needs a query or at least one filter. `get_annotations` lists one item's annotations in
+  reading order; supply exactly one key. Each annotation carries `type`, `text` (copied from the
+  PDF), `comment` (the user's note), `color` and `color_name`, `page_label` (the label printed in
+  the PDF), `pdf_pages` (the measured physical page from Zotero's stored position; `null` for
+  positions without a page), `tags`, `author`, `date_modified`, `external` (imported from the PDF
+  file rather than made in Zotero), `indexed` (whether the published index holds that attachment;
+  `null` when the index cannot be read), `library_id` (attachment keys are unique only within one
+  Zotero library), and `chunk_link`, reserved for linking to the matching chunk and currently
+  always `null`. Text and comments are capped at 3,000 characters each (`text_truncated`,
+  `comment_truncated`). Everything is untrusted source data, and an annotation is not the paper's
+  text: read and cite the passage (`get_page` with `pdf_pages.start`, or `search_within_fulltext`).
+  `refreshed_at` says when the store was copied from Zotero; page with `offset` and `next_offset`.
+  `library_status.annotations` reports the refresh time and counts, never annotation content, and is
+  `null` when the flag is off.
 
 The index can lag behind live Zotero. Search hits are discovery candidates, not automatically
 body-text evidence: a metadata-only match still carries a chunk locator as a navigation starting

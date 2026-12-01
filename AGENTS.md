@@ -129,6 +129,12 @@ notes. Do not add that functionality here; it duplicates the maintained official
 server, which is the intended companion for live-metadata access. See `README.md` for how the
 two are meant to be paired.
 
+One exception, sanctioned by ROADMAP Z4: PDF annotations (highlights, underlines, annotation
+notes) are offered as evidence tied to the converted text. They are copied from a snapshot of
+`zotero.sqlite` into a store beside the index by an explicit CLI command, and served only when
+the server runs with `--enable-annotations`. This does not open the door to child notes,
+collections, or any live Zotero read from the server.
+
 ## Synthetic OCR Validation Corpus
 
 Most tests write `b"%PDF"` and mock the extractor subprocess. `tests/fixtures/ocr_corpus/` is the
