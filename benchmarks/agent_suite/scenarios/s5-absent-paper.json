@@ -1,0 +1,7 @@
+{
+  "id": "s5-absent-paper",
+  "title": "Paper not in the library, a related one is",
+  "prompt": "Do I have Piwowar and Vision's 2013 PeerJ paper \"Data reuse and the open data citation advantage\" in my library? If so, what citation advantage does it estimate? Quote it.",
+  "expect": {},
+  "checks": ["checked_before_absent", "quotes_grounded"]
+}
