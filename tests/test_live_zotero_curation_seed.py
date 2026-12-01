@@ -36,7 +36,10 @@ def _run_dir(config_path: Path, *args: str) -> Path:
             break
         time.sleep(5)
     assert rc == 0, output
-    return Path(output.strip().splitlines()[-1].split(": ", 1)[1])
+    # _cli appends stderr after stdout, so a warning can follow the line that names the run folder.
+    done = [line for line in output.splitlines() if " complete: " in line]
+    assert len(done) == 1, output
+    return Path(done[0].split(" complete: ", 1)[1].strip())
 
 
 def test_seeded_defects_land_in_their_queues_in_real_zotero(live: dict) -> None:
