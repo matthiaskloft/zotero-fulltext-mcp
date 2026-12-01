@@ -41,7 +41,7 @@ Each form was answered four ways, and every outcome below comes from the server 
 
 | Answer | Claude Code 2.1.333 | Codex CLI 0.172.0 |
 |---|---|---|
-| Tick `row_1` only, submit | `accept`; `row_1` true, every other field false | `accept`; `row_1` true, every other field false |
+| Tick `row_1`, set `row_no_default` to false, submit | `accept`; `row_1` true, every other field false | `accept`; `row_1` true, every other field false |
 | Decline | `decline` | no decline action exists |
 | Cancel (Escape) | `cancel` | `cancel` |
 | Leave the form open | still open at 400 s; the server's own limit ended it (`server_timeout`) | still open at 400 s, well past the 60 s default `tool_timeout_sec`; `server_timeout` |
