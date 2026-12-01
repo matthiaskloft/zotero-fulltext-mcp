@@ -176,3 +176,39 @@ def test_a_30_mb_pdf_goes_through_debug_bridge(access: dict) -> None:
         assert "larger" in result.local_api_error
     finally:
         _remove_attachments(access["parent"])
+
+
+def test_link_pdf_url_ends_like_debug_bridge(access: dict, tmp_path: Path) -> None:
+    """`link-pdf --url` with the download mocked (the container has no network): both routes end alike."""
+    if not access["caps"].writes_supported:
+        pytest.skip("local API writes need Zotero 10")
+    import hashlib
+    from unittest.mock import patch
+
+    from zotero_pdf_text.bibtex import attach_pdf_from_url
+    from zotero_pdf_text.pdf_fetch import FetchedPdf
+
+    source = tmp_path / "download.pdf"
+    _write_pdf(source, "downloaded parity")
+    content = source.read_bytes()
+
+    def fake_fetch(url: str, staging: Path, max_bytes: int, file_name: str) -> FetchedPdf:
+        path = staging / file_name
+        path.write_bytes(content)
+        return FetchedPdf(path=path, size=len(content), sha256=hashlib.sha256(content).hexdigest(),
+                          final_url=url, content_type="application/pdf")
+
+    parent, finals = access["parent"], {}
+    for via in ("debug_bridge", "local_api"):
+        with patch("zotero_pdf_text.bibtex.check_url"), patch("zotero_pdf_text.bibtex.fetch_pdf", side_effect=fake_fetch):
+            result = attach_pdf_from_url(parent, "https://example.org/paper.pdf", local_api=via == "local_api")
+        try:
+            assert (result.via, result.outcome, result.ok, result.verified_hash) == (via, "attached", True, True), result
+            [final] = _attachments(parent)
+            assert final["key"] == result.key
+            finals[via] = {"linkMode": final["linkMode"], "folder": str(Path(final["path"]).parent),
+                           "name": Path(final["path"]).name, "title": final["title"],
+                           "contentType": final["contentType"]}
+        finally:
+            _remove_attachments(parent)
+    assert finals["local_api"] == finals["debug_bridge"], finals

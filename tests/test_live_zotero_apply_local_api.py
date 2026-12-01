@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -220,3 +221,103 @@ return item.key;
         assert _item(key).get("deleted") is True
     finally:
         _erase([key])
+
+
+# ---------------------------------------------------------------------------
+# link_pdf and create_item_with_linked_pdf: a POSTed linked_file vs. linkFromFile
+# ---------------------------------------------------------------------------
+
+LINK_SETTLE_SECONDS = 4  # past the container's 1 s ZotMoov delay: did ZotMoov touch the link?
+
+
+def _parent(title: str) -> str:
+    return str(_js(f"""
+const item = new Zotero.Item('journalArticle');
+item.setField('title', {json.dumps(title)});
+await item.saveTx();
+return item.key;
+"""))
+
+
+def _links(parent_key: str) -> list[dict[str, Any]]:
+    return list(_js(f"""
+var p = Zotero.Items.getByLibraryAndKey(Zotero.Libraries.userLibraryID, {json.dumps(parent_key)});
+var out = [];
+for (var id of p.getAttachments()) {{
+    var a = Zotero.Items.get(id);
+    out.push({{linkMode: a.attachmentLinkMode, stored: a.attachmentPath, path: a.getFilePath(),
+               title: a.getField('title'), contentType: a.attachmentContentType}});
+}}
+return out;
+"""))
+
+
+@pytest.mark.parametrize("where", ["base_dir", "outside"])
+def test_link_pdf_matches_link_from_file(access: Any, tmp_path: Path, where: str) -> None:
+    """Inside the linked base directory Zotero stores `attachments:…`; outside, the absolute path."""
+    import time
+
+    _require_writes(access)
+    folder = Path("/work/linked") if where == "base_dir" else tmp_path
+    pdf = folder / f"apply-link-{where}.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n% apply link parity\n%%EOF\n")
+    states, keys = {}, []
+    try:
+        for via in ("script", "local_api"):
+            parent = _parent(f"Apply link parity {where} {via}")
+            keys.append(parent)
+            record = _record("link_pdf", replace(CANDIDATE, pdf_path=str(pdf)),
+                             target={"zotero_parent_key": parent})
+            record = replace(record, pdf_strategy="link_local_pdf")
+            if via == "script":
+                lines = str(_js(generate_zotero_javascript([record]))).splitlines()
+            else:
+                result = _apply(tmp_path, [record])
+                assert result.via == "local_api", result
+                lines = result.results
+            assert lines == [f"LINKED {parent} -> {pdf.name}"], lines
+            time.sleep(LINK_SETTLE_SECONDS)
+            states[via] = _links(parent)
+            assert pdf.exists(), "the linked file must stay where it is"
+            again = _apply(tmp_path, [record])  # same title and file: skipped on either route
+            assert again.results == [f"SKIP existing attachment {parent} -> {pdf.name}"], again
+        assert states["local_api"] == states["script"], states
+        [link] = states["script"]
+        assert link["linkMode"] == 2 and link["path"] == str(pdf)
+        assert link["stored"] == (f"attachments:{pdf.name}" if where == "base_dir" else str(pdf))
+    finally:
+        _erase(keys)
+        pdf.unlink(missing_ok=True)
+
+
+def test_create_item_with_linked_pdf(access: Any, tmp_path: Path) -> None:
+    _require_writes(access)
+    pdf = Path("/work/linked/apply-create-link.pdf")
+    pdf.write_bytes(b"%PDF-1.4\n% apply create link\n%%EOF\n")
+    record = replace(_record("create_item_with_linked_pdf", replace(CANDIDATE, pdf_path=str(pdf))),
+                     pdf_strategy="link_local_pdf")
+    result = _apply(tmp_path, [record])
+    key = _created_key(result.results[0])
+    try:
+        assert result.via == "local_api" and result.results == [
+            f"create_item_with_linked_pdf: CREATED item {key}", f"LINKED {key} -> {pdf.name}"], result
+        [link] = _links(key)
+        assert (link["linkMode"], link["path"], link["title"]) == (2, str(pdf), pdf.name)
+    finally:
+        _erase([key])
+        pdf.unlink(missing_ok=True)
+
+
+def test_pre_10_link_pdf_goes_to_debug_bridge(access: Any, tmp_path: Path) -> None:
+    if access.writes_supported:
+        pytest.skip("Zotero 10+ links through the local API; covered above")
+    pdf = tmp_path / "pre10.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    parent = _parent("Apply link pre-10")
+    try:
+        record = replace(_record("link_pdf", replace(CANDIDATE, pdf_path=str(pdf)),
+                                 target={"zotero_parent_key": parent}), pdf_strategy="link_local_pdf")
+        result = _apply(tmp_path, [record])
+        assert result.via == "debug_bridge" and f"LINKED {parent}" in str(result.instructions), result
+    finally:
+        _erase([parent])
