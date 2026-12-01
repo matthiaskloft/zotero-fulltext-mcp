@@ -68,6 +68,14 @@ All notable changes to this project are documented here. Format loosely follows
 
   `summary.md` counts them under "Link Problems". `mapping_report` is unchanged, so no command
   that reads it sees new rows. Format in `docs/data-dictionary.md#link-report`.
+- Curation seeding script (#134 WP1, part 2): `tools/seed_curation_library.py` builds a test
+  library with known defects and a manifest of where each one must land. The defects are
+  unverified and mismatched links, orphan PDFs, 0-byte files, a non-PDF saved as `.pdf`, an
+  EPUB, a byte-identical duplicate pair, and missing and foreign links. It writes either a plain
+  folder with a minimal Zotero database, or the same items through real Zotero in the live-test
+  container, from synthetic PDFs or the fetched public corpus. Tests run the real `dry-run` and
+  `find-duplicate-attachments` on both and require every defect in its queue and no other.
+  Development tool only; no runtime change.
 
 ### Fixed
 

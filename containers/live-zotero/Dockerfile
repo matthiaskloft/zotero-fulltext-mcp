@@ -33,6 +33,7 @@ RUN uv sync --extra mcp --extra test --locked
 COPY tests ./tests
 COPY benchmarks ./benchmarks
 COPY containers ./containers
+COPY tools/seed_curation_library.py ./tools/
 
 RUN useradd --create-home --uid 1000 user \
     && mkdir /work && chown user:user /work \
