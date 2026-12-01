@@ -76,7 +76,7 @@ through it first, without a plugin. On Zotero 10 it can also take writes, which 
 debug-bridge step by step. `zotero-local-api status` shows what the running Zotero supports;
 `zotero-local-api authorize` asks Zotero for write access through its own dialog (choose
 "Always Allow"); `zotero-local-api forget` deletes the stored key. With access granted, `zotero-write apply`
-creates, updates and trashes items through it. See [local API write access](docs/operations.md#local-api-write-access-zotero-10).
+creates, updates, trashes and links PDFs through it, and `link-pdf` attaches through it. See [local API write access](docs/operations.md#local-api-write-access-zotero-10).
 
 For multiple computers, use this split:
 
@@ -295,6 +295,7 @@ Normal PDF conversion, timeout retries and experimental local-service image OCR 
 - [MCP tool reference](docs/mcp-tools.md) — tool contracts and agent guidance.
 - [Architecture](docs/architecture.md) and [data dictionary](docs/data-dictionary.md) — pipeline design and schemas.
 - [Zotero compatibility](docs/zotero-compatibility.md) — supported Zotero releases and how they are verified.
+- [Elicitation support](docs/elicitation-support.md) — how MCP clients answer approval forms (curation groundwork).
 - [Contribution policy](CONTRIBUTING.md) — issues welcome; pull requests by invitation only.
 - [Developer guide](docs/contributing.md) — development, test workflows, privacy checks, and repository history.
 - [Releasing](docs/releasing.md) — maintainer release procedure.
