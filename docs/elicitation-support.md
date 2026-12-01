@@ -134,6 +134,8 @@ scratch log path.
    finding 3.
 2. Ask the agent: "Call probe_capabilities, then probe_approval_form with rows=3 and minimal=true."
    - In the form, tick `row_1` only.
+   - Set `row_no_default` to `false`. It is required and has no default, so the client refuses to
+     submit until it has a value.
    - Leave the other fields as they are.
    - Submit.
 3. Repeat step 2 three more times:
