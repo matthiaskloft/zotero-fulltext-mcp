@@ -69,6 +69,8 @@ from .fts import (
     SEARCH_MODES,
     SearchMode,
     SearchResult,
+    SECTION_ROLES,
+    SectionsUnavailableError,
     StaleLocatorError,
     StemmingUnavailableError,
     get_fulltext,
@@ -82,6 +84,7 @@ from .fts import (
     parse_query_terms,
     search_fts,
     validate_near_distance,
+    validate_sections,
 )
 from .orphan_candidates import list_candidates as list_orphan_candidate_records
 from .timeout_candidates import (
@@ -101,6 +104,7 @@ if TYPE_CHECKING:
     SearchModeInput = object
     NearDistanceInput = object
     StemmingInput = object
+    SectionsInput = object
     AttachmentKeyInput = object
     MaxCharsInput = object
     ChunkIndexInput = object
@@ -260,6 +264,7 @@ class SearchRecord(TypedDict):
     matched_fields: list[str]
     pdf_pages: PdfPageRange | None
     heading_path: str
+    section_role: str
     has_math: bool
     warnings: list[str]
     source_locator: SourceLocator
@@ -292,6 +297,7 @@ class PassageResponse(TypedDict):
     image_links: list[str]
     pdf_pages: PdfPageRange | None
     heading_path: str
+    section_role: str
     has_page_map: bool
     has_math: bool
     warnings: list[str]
@@ -509,6 +515,10 @@ class IndexSnapshotStats(TypedDict):
     schema_current: bool
     zotero_metadata_populated: int
     stemmed_search: bool
+    section_roles: bool
+    chunks_by_section_role: dict[str, int]
+    records_with_references: int
+    records_with_low_confidence_sections: int
 
 
 class LibraryHealth(TypedDict):
@@ -761,6 +771,22 @@ def create_server(
                     WithJsonSchema({"anyOf": [{"type": "integer", "minimum": 0, "maximum": MAX_NEAR_DISTANCE}, {"type": "null"}]}),
                 ],
                 StemmingInput=Annotated[object, WithJsonSchema({"type": "boolean"})],
+                SectionsInput=Annotated[
+                    object,
+                    WithJsonSchema(
+                        {
+                            "anyOf": [
+                                {
+                                    "type": "array",
+                                    "items": {"enum": list(SECTION_ROLES)},
+                                    "minItems": 1,
+                                    "maxItems": len(SECTION_ROLES),
+                                },
+                                {"type": "null"},
+                            ]
+                        }
+                    ),
+                ],
                 AttachmentKeyInput=Annotated[object, WithJsonSchema({"type": "string", "maxLength": MAX_CITATION_KEY_CHARS})],
                 MaxCharsInput=Annotated[object, WithJsonSchema({"type": "integer", "minimum": 1, "maximum": MAX_RETRIEVED_CHARS})],
                 ChunkIndexInput=Annotated[
@@ -835,6 +861,7 @@ def create_server(
         year_to: YearInput = None,
         near_distance: NearDistanceInput = None,
         stemming: StemmingInput = False,
+        sections: SectionsInput = None,
     ) -> SearchResponse:
         """Search title, creators, citation key, and converted body text.
 
@@ -857,6 +884,10 @@ def create_server(
         with one of them, query matches body text only and may be omitted. year_from/year_to are
         inclusive; records without a four-digit year are excluded. A year filter needs a query
         or a field filter.
+
+        sections (front_matter, body, references, appendix) keeps hits in those section roles and
+        needs a query; with references, the query matches body text only. A references hit shows
+        the paper cites a work, not what the work says. guide('search') has examples.
         """
 
         def operation() -> SearchResponse:
@@ -874,6 +905,9 @@ def create_server(
                 "title": _validate_search_filter(title, "title"),
                 "citation_key": _validate_search_filter(citation_key, "citation_key"),
             }
+            validated_sections = _validate_sections(sections)
+            if validated_sections is not None and validated_query is None:
+                raise PublicMcpError("invalid_sections", "sections needs a query.")
             validated_from = _validate_year(year_from, "year_from")
             validated_to = _validate_year(year_to, "year_to")
             if validated_from is not None and validated_to is not None and validated_from > validated_to:
@@ -892,6 +926,7 @@ def create_server(
                 year_to=validated_to,
                 near_distance=validated_distance,
                 stemming=validated_stemming,
+                sections=validated_sections,
             )
             return {
                 "search_mode": validated_mode,
@@ -909,14 +944,15 @@ def create_server(
         limit: LimitInput = 10,
         near_distance: NearDistanceInput = None,
         stemming: StemmingInput = False,
+        sections: SectionsInput = None,
     ) -> SearchResponse:
         """Search the converted body text of one indexed attachment only.
 
         Title, creator and citation-key terms are not matched here, so every hit is a body-text
         passage. Returns up to limit distinct matching chunks of that attachment, ordered by
         relevance and then chunk_index; other attachments, including siblings under the same
-        parent, are never searched. search_mode, near_distance, stemming and "*" prefixes behave as
-        in search_fulltext. An attachment with no match returns
+        parent, are never searched. search_mode, near_distance, stemming, sections and "*" prefixes
+        behave as in search_fulltext. An attachment with no match returns
         no_results; an attachment key absent from the index answers attachment_not_found. Retrieve
         a hit with get_fulltext_chunk using its source_locator.chunk_index and chunk_sha256.
         """
@@ -935,6 +971,7 @@ def create_server(
                 attachment_key=validated_key,
                 near_distance=_validate_near_distance(near_distance, validated_mode),
                 stemming=validated_stemming,
+                sections=_validate_sections(sections),
             )
             return {
                 "search_mode": validated_mode,
@@ -1490,7 +1527,11 @@ def guide_response(
             "Passages are about 1,500 characters, so an answer often sits in the next or previous "
             "chunk of a hit: read the neighbours (next_chunk_index) before concluding a paper does "
             "not say it, and in a paper that is clearly right use search_within_fulltext to find "
-            "the passage. heading_path names a hit's section. To restrict by field, pass author, "
+            "the passage. heading_path names a hit's section and section_role its kind "
+            "(front_matter, body, references, appendix); a references hit shows only that the "
+            "paper cites a work. sections=[\"references\"] finds papers citing an author or "
+            "title; sections=[\"front_matter\",\"body\",\"appendix\"] skips reference lists. "
+            "To restrict by field, pass author, "
             "title or citation_key (all their words must match that field) and year_from/year_to; "
             "papers by X about Y is author=\"X\", query=\"Y\", and a filter alone lists a "
             "field's papers. A hit is discovery, not evidence: "
@@ -1534,7 +1575,10 @@ def guide_response(
             "passage. schema_current false means the index predates newer fields and needs a rebuild; "
             "zotero_metadata_populated counts records that hold Zotero fields, and is 0 until a "
             "metadata refresh has run. stemmed_search false means stemming=true searches answer "
-            "stemming_unavailable until a plain rebuild-index."
+            "stemming_unavailable until a plain rebuild-index; section_roles false means the same "
+            "for sections filters (sections_unavailable). records_with_low_confidence_sections "
+            "counts papers where a possible reference list or appendix was kept as body text "
+            "because detection was unsure."
         )
     elif topic == "writes":
         text = (
@@ -1771,6 +1815,10 @@ def _index_snapshot_stats(db_path: Path) -> IndexSnapshotStats:
         schema_current=stats["schema_current"],
         zotero_metadata_populated=stats["zotero_metadata_populated"],
         stemmed_search=stats["stemmed_search"],
+        section_roles=stats["section_roles"],
+        chunks_by_section_role=stats["chunks_by_section_role"],
+        records_with_references=stats["records_with_references"],
+        records_with_low_confidence_sections=stats["records_with_low_confidence_sections"],
     )
 
 
@@ -2104,6 +2152,7 @@ def serialize_search_result(result: SearchResult) -> SearchRecord:
         "matched_fields": result.matched_fields,
         "pdf_pages": _pdf_pages(result.page_start, result.page_end),
         "heading_path": result.heading_path,
+        "section_role": result.section_role,
         "has_math": result.has_math,
         "warnings": _reliability_warnings(
             result.identity_status,
@@ -2147,6 +2196,7 @@ def serialize_fulltext_result(result: FullTextResult) -> PassageResponse:
         "image_links": image_link_targets(result.text),
         "pdf_pages": _pdf_pages(result.page_start, result.page_end),
         "heading_path": result.heading_path,
+        "section_role": result.section_role,
         "has_page_map": result.has_page_map,
         "has_math": result.has_math,
         "warnings": _reliability_warnings(
@@ -2603,6 +2653,12 @@ def _public_call(operation: Callable[[], Any], *, integration: bool = False) -> 
             "This index was built before stemmed search existed. Search without stemming, or ask "
             "the user to rebuild it with the CLI's rebuild-index command.",
         ) from None
+    except SectionsUnavailableError:
+        raise PublicMcpError(
+            "sections_unavailable",
+            "This index was built before chunks carried section roles. Search without sections, or "
+            "ask the user to rebuild it with the CLI's rebuild-index command.",
+        ) from None
     except StaleLocatorError as exc:
         raise PublicMcpError(
             "stale_locator",
@@ -2688,6 +2744,13 @@ def _validate_near_distance(near_distance: object, search_mode: SearchMode) -> i
         return validate_near_distance(near_distance, search_mode)
     except ValueError as exc:
         raise PublicMcpError("invalid_near_distance", f"{str(exc)[:1].upper()}{str(exc)[1:]}.") from None
+
+
+def _validate_sections(sections: object) -> tuple[str, ...] | None:
+    try:
+        return validate_sections(sections)
+    except ValueError as exc:
+        raise PublicMcpError("invalid_sections", f"{str(exc)[:1].upper()}{str(exc)[1:]}.") from None
 
 
 def _validate_stemming(stemming: object) -> bool:

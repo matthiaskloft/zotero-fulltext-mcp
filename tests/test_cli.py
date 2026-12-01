@@ -1376,6 +1376,7 @@ class SearchCliTests(unittest.TestCase):
             Path("unused.sqlite"), "topic", limit=10, search_mode="any_terms",
             author=None, title=None, citation_key=None, year_from=None, year_to=None, near_distance=None,
             stemming=False,
+            sections=None,
         )
         self.assertEqual(json.loads(output.getvalue()), {"search_mode": "any_terms", "no_results": True, "results": []})
 

@@ -219,6 +219,18 @@ class FixtureRunTests(unittest.TestCase):
         self.assertEqual([c["label"] for c in report["configurations"]], ["old", "new"])
         self.assertEqual(report["changes"][0]["improved"] + report["changes"][0]["regressed"], [])
 
+    def test_section_specs_compare_with_and_without_reference_lists(self):
+        out = _run(
+            ["--questions", str(QUESTIONS), "--db", str(self.db), "--mode", "all_terms",
+             "--sections", "all", "--sections", "body,front_matter,appendix", "--json"]
+        )
+        report = json.loads(out)
+        self.assertEqual(
+            [c["label"] for c in report["configurations"]], ["A", "A[appendix,body,front_matter]"]
+        )
+        with self.assertRaises(SystemExit):
+            _run(["--questions", str(QUESTIONS), "--db", str(self.db), "--sections", "bibliography"])
+
     def test_the_run_never_touches_the_index_directory(self):
         before = _snapshot(self.index_dir)
         _run(["--questions", str(QUESTIONS), "--db", str(self.db), "--mode", "all_terms", "--mode", "any_terms"])
