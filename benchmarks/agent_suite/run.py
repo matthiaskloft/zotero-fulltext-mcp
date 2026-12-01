@@ -87,10 +87,17 @@ def index_reader(library: fixture.FixtureLibrary):
     return read
 
 
-def clean_env() -> dict[str, str]:
-    """The operator's environment minus Zotero settings and model/config overrides that would change the run."""
+API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+
+def clean_env(keep_api_key: bool = False) -> dict[str, str]:
+    """The operator's environment minus Zotero settings and model/config overrides that would change the run.
+
+    API keys are dropped too unless asked for, so runs use the signed-in subscription and are never
+    billed to an API account by accident.
+    """
     drop = ("ZOTERO_", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SIMPLE",
-            "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SUBAGENT_MODEL")
+            "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SUBAGENT_MODEL") + (() if keep_api_key else API_KEY_VARS)
     return {k: v for k, v in os.environ.items() if not k.startswith(drop)}
 
 
@@ -114,12 +121,13 @@ def client_version(claude: str) -> str:
     return result.stdout.strip()
 
 
-def run_once(command: list[str], prompt: str, workdir: Path, transcript: Path, timeout: int) -> dict:
+def run_once(command: list[str], prompt: str, workdir: Path, transcript: Path, timeout: int,
+             env: dict[str, str] | None = None) -> dict:
     """One isolated session; returns the parsed trace or an error status. Never raises for agent behaviour."""
     started = time.monotonic()
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, encoding="utf-8", cwd=workdir, env=clean_env(),
+                               text=True, encoding="utf-8", cwd=workdir, env=env if env is not None else clean_env(),
                                creationflags=flags, start_new_session=os.name != "nt")
     try:
         stdout, _ = process.communicate(prompt, timeout=timeout)
@@ -163,6 +171,7 @@ def grade_run(outcome: dict, scenario: dict, keys: frozenset[str], index_text) -
         record.update(cost_usd=trace.cost_usd, turns=trace.turns, tool_calls=len(trace.calls),
                       tool_errors=sum(c.is_error for c in trace.calls),
                       tools=[c.name for c in trace.calls],
+                      auth=trace.init.get("apiKeySource"),
                       guide_overview_first=bool(trace.calls) and trace.calls[0].name == "guide"
                       and trace.calls[0].arguments.get("topic", "overview") == "overview")
         guard = checks.isolation(trace, keys)
@@ -257,6 +266,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-budget-usd", type=float, default=1.0, help="per run")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per run")
     parser.add_argument("--cache", type=Path, default=fixture.PUBLIC_CACHE)
+    parser.add_argument("--use-api-key", action="store_true",
+                        help="pass ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN to claude (billed to that API account); "
+                             "by default they are removed and runs must use the subscription login")
     parser.add_argument("--regrade", type=Path, metavar="RUN_DIR",
                         help="grade the transcripts of an earlier run again (after a grader change); no model calls")
     args = parser.parse_args(argv)
@@ -306,8 +318,13 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     workdir = temp_root / f"cwd-{scenario['id']}-{n}"
                     workdir.mkdir()
-                    outcome = run_once(command, scenario["prompt"], workdir, out / f"{scenario['id']}-{n}.jsonl", args.timeout)
+                    outcome = run_once(command, scenario["prompt"], workdir, out / f"{scenario['id']}-{n}.jsonl",
+                                       args.timeout, env=clean_env(keep_api_key=args.use_api_key))
                 record = grade_run(outcome, scenario, library.attachment_keys, index_text)
+                if not args.use_api_key and not args.regrade and record.get("auth") not in (None, "none"):
+                    # Fail closed: an API key from somewhere other than the environment (settings, helper).
+                    record.update(status="client_error", passed=False,
+                                  detail=f"authenticated with {record['auth']}, not the subscription login")
                 runs.append(record)
                 print(f"{scenario['id']} run {n + 1}/{args.repeat}: {record['status']}"
                       + (f" ({record.get('detail')})" if record.get("detail") else ""), flush=True)
