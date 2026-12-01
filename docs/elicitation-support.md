@@ -28,7 +28,7 @@ every result to a JSONL log, so no result depends on what the model reports.
 | Claude Code 2.1.333, `claude -p` with an `Elicitation` hook | `form`, `url` | `accept` from the hook after 0.2 s; all rows set to `true` | No human involved. See below. |
 | Codex CLI 0.172.0, `codex exec`, default policy | `form`, `url` | `decline` after 0.0 s | MCP tool calls need `default_tools_approval_mode = "approve"` per server, or they fail before the form opens. |
 | Codex CLI 0.172.0, `codex exec`, `approval_policy.granular.mcp_elicitations = true` | `form`, `url` | `cancel` after 0.0 s | Rejects the SDK's pydantic schema (``unknown field `title` ``); the minimal schema parses. |
-| Claude desktop app, Code tab (claude-code 2.1.330) | `form`, `url` | `decline` after 0.0–0.1 s, three times, no form shown | Same result in auto mode and in default (Ask permissions) mode. The probe was registered with `--scope user`. The desktop app runs Claude Code through the Agent SDK, whose TypeScript API declines elicitations when the host provides no `onElicitation` callback; that this is the cause is unverified. The pydantic schema (`minimal=false`) was not tried. |
+| Claude desktop app, Code tab (claude-code 2.1.330) | `form`, `url` | `decline` after 0.0–0.1 s, three times, no form shown | Same result in auto mode and in default (Ask permissions) mode. The probe was registered with `--scope user`. The desktop app runs Claude Code through the Agent SDK, whose TypeScript API declines elicitations when the host provides no `onElicitation` callback; that this is the cause is unverified. The pydantic schema (`minimal=false`) was not tried. This contradicts Claude Code's documentation, which says the desktop app shows a form as a card with Submit and Decline. Re-test on newer desktop builds. WP4 must decide on the fallback from the observed answer at runtime, not from the client name. |
 | Claude Desktop chat | pending | pending | Needs a GUI run. |
 
 In both clients, the headless modes never approve. They cancel or decline at once, so a headless
@@ -103,9 +103,13 @@ involved, which is another instance of finding 1.
    advertises `form`, the fallback cannot be triggered by the capability check. It must also take
    effect after an instant decline: report `approval_unavailable` and leave the rows pending.
 8. **Capability checks are not enough.** Every client tested advertises `form`, including the
-   ones that cancel at once. `apply_plan` therefore treats `decline`, `cancel` and an
-   immediate answer the same way: rows stay pending. It must not infer support from the
-   capability alone.
+   ones that cancel or decline at once. `apply_plan` must not infer support from the capability
+   alone:
+   - `decline` and `cancel` leave rows pending.
+   - An instant `decline` also reports `approval_unavailable`, which points to the CLI fallback.
+   - An `accept` is never judged by its timing. A hook can wait before it answers, so timing
+     cannot tell a hook from a human. A fast accept is not rejected, and a slow one does not prove
+     a person answered (finding 1).
 
 ## Manual protocol
 
