@@ -13,7 +13,11 @@ The safe default server exposes:
   indexed title/creator/citation-key metadata, with bounded snippets and `matched_fields` showing
   which indexed fields actually matched. `any_terms` is the broader fallback and `phrase`
   requires normalized words in order (use it for an exact hyphenated term such as
-  `meta-analysis`). `near` requires at least two different terms (different as indexed: case,
+  `meta-analysis`). Query, filters and indexed text are normalized alike: `h2o` matches `H₂O`,
+  `x2` matches `x²`, `finding` matches the ligature `ﬁnding`, full-width letters and digits match
+  ASCII, and Chinese, Japanese or Korean text matches any substring of two or more characters
+  (one character matches too). Snippets quote the source characters. An index built before this
+  needs `rebuild-index` (`library_status` reports `search_normalization: false`). `near` requires at least two different terms (different as indexed: case,
   accents, stems with `stemming=true`, and a prefix covering the other term all make two terms
   the same) within `near_distance` tokens of each other (default 10, 0-100) in any order: narrower than `all_terms`, which accepts the terms
   anywhere in a ~1,500-character chunk, and looser than `phrase`. `near_distance` is rejected with
@@ -31,7 +35,7 @@ The safe default server exposes:
   limits: `author` (matches every creator role, editors included), `title` and `citation_key`
   each require all their words in that field (whole words in any order, case- and
   diacritic-insensitive: `muller` matches `Müller`, `Mueller` does not; no substring or prefix
-  matching). The `citation_key` filter is a whole-word, case-insensitive match, unlike the
+  matching, except that CJK words match as substrings). The `citation_key` filter is a whole-word, case-insensitive match, unlike the
   case-sensitive `lookup_citation_key`. When a field filter is given, `query` matches body text
   only and may be omitted ("all papers by X"; such hits are metadata-only navigation starting
   points at chunk 0). `search_mode` applies to `query` only. `year_from`/`year_to` (1-9999)

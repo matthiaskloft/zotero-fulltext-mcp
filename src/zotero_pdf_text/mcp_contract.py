@@ -515,6 +515,7 @@ class IndexSnapshotStats(TypedDict):
     schema_current: bool
     zotero_metadata_populated: int
     stemmed_search: bool
+    search_normalization: bool
     section_roles: bool
     chunks_by_section_role: dict[str, int]
     records_with_references: int
@@ -1578,7 +1579,9 @@ def guide_response(
             "stemming_unavailable until a plain rebuild-index; section_roles false means the same "
             "for sections filters (sections_unavailable). records_with_low_confidence_sections "
             "counts papers where a possible reference list or appendix was kept as body text "
-            "because detection was unsure."
+            "because detection was unsure. search_normalization false means the index predates "
+            "normalized matching: H2O does not find H₂O, ligatures, full-width forms and CJK "
+            "substrings do not match, until a plain rebuild-index."
         )
     elif topic == "writes":
         text = (
@@ -1818,6 +1821,7 @@ def _index_snapshot_stats(db_path: Path) -> IndexSnapshotStats:
         schema_current=stats["schema_current"],
         zotero_metadata_populated=stats["zotero_metadata_populated"],
         stemmed_search=stats["stemmed_search"],
+        search_normalization=stats["search_normalization"],
         section_roles=stats["section_roles"],
         chunks_by_section_role=stats["chunks_by_section_role"],
         records_with_references=stats["records_with_references"],

@@ -2618,10 +2618,12 @@ def _print_index_statistics(report: IndexStatistics) -> None:
             "Records with a low-confidence section candidate kept as body: "
             f"{report.get('records_with_low_confidence_sections', 0)}"
         )
-    # schema_current also covers the stemmed search table and chunk section roles, which a plain
-    # rebuild adds without touching Zotero; only missing fields or scores need the metadata refresh.
+    # schema_current also covers the stemmed search table, chunk section roles and search
+    # normalization, which a plain rebuild adds without touching Zotero; only missing fields or
+    # scores need the metadata refresh.
     stemmed_search = bool(report.get("stemmed_search", True))
-    plain_rebuild = not stemmed_search or not section_roles
+    search_normalization = bool(report.get("search_normalization", True))
+    plain_rebuild = not stemmed_search or not section_roles or not search_normalization
     fields_stale = report["zotero_metadata_populated"] < report["records"] or (
         not report["schema_current"] and not plain_rebuild
     )
@@ -2630,11 +2632,15 @@ def _print_index_statistics(report: IndexStatistics) -> None:
             "Some records lack stored Zotero fields or extraction-quality scores; run "
             "'zotero-pdf-text rebuild-index --refresh-zotero-metadata' to add them."
         )
-    elif plain_rebuild:
-        missing = [name for name, ok in (("--stemming", stemmed_search), ("--sections", section_roles)) if not ok]
+    elif missing := [name for name, ok in (("--stemming", stemmed_search), ("--sections", section_roles)) if not ok]:
         print(
             "This index predates stemmed search or section roles; run 'zotero-pdf-text "
             f"rebuild-index' to enable {' and '.join(missing)} (no Zotero metadata refresh needed)."
+        )
+    if not fields_stale and not search_normalization:
+        print(
+            "This index predates normalized search matching (subscripts, ligatures, CJK substrings); run "
+            "'zotero-pdf-text rebuild-index' to add it (no Zotero metadata refresh needed)."
         )
 
 
