@@ -12,7 +12,8 @@ All notable changes to this project are documented here. Format loosely follows
   `docs/elicitation-support.md`. Headless Claude Code and Codex never approve. A Claude Code
   `Elicitation` hook can approve without a human. Interactive Claude Code and Codex CLIs render
   the form and return the chosen values; Codex shows one field per screen in alphabetical order
-  and has no decline action. Each client rejects a different part of the SDK's default schema. Development tool only; no runtime change.
+  and has no decline action. The desktop Code tab declines every form at once while still
+  advertising form support. Each client rejects a different part of the SDK's default schema. Development tool only; no runtime change.
 - Zotero version detection (Z1, #137): `library_status` (CLI and MCP) and `check-setup` report
   which Zotero last opened the database, its userdata schema and compatibility level, and warn
   when the schema is newer than verified or older than Zotero 7. Every database read is now

@@ -28,7 +28,7 @@ every result to a JSONL log, so no result depends on what the model reports.
 | Claude Code 2.1.333, `claude -p` with an `Elicitation` hook | `form`, `url` | `accept` from the hook after 0.2 s; all rows set to `true` | No human involved. See below. |
 | Codex CLI 0.172.0, `codex exec`, default policy | `form`, `url` | `decline` after 0.0 s | MCP tool calls need `default_tools_approval_mode = "approve"` per server, or they fail before the form opens. |
 | Codex CLI 0.172.0, `codex exec`, `approval_policy.granular.mcp_elicitations = true` | `form`, `url` | `cancel` after 0.0 s | Rejects the SDK's pydantic schema (``unknown field `title` ``); the minimal schema parses. |
-| Claude desktop app, Code tab | pending | pending | Needs a GUI run. |
+| Claude desktop app, Code tab (claude-code 2.1.330) | `form`, `url` | `decline` after 0.0–0.1 s, three times, no form shown | Same result in auto mode and in default (Ask permissions) mode. The probe was registered with `--scope user`. The desktop app runs Claude Code through the Agent SDK, whose TypeScript API declines elicitations when the host provides no `onElicitation` callback; that this is the cause is unverified. The pydantic schema (`minimal=false`) was not tried. |
 | Claude Desktop chat | pending | pending | Needs a GUI run. |
 
 In both clients, the headless modes never approve. They cancel or decline at once, so a headless
@@ -98,7 +98,11 @@ involved, which is another instance of finding 1.
 6. **A required field forces an answer.** Both clients refuse to submit until a required field
    without a default has a value. That suits an explicit per-page "approve all shown" field. Rows
    keep a `false` default, so not touching a row means not approving it.
-7. **Capability checks are not enough.** Every client tested advertises `form`, including the
+7. **The desktop Code tab cannot approve in the conversation.** It declined every form at once,
+   so on that client `apply_plan` has to take the CLI fallback. Because the client still
+   advertises `form`, the fallback cannot be triggered by the capability check. It must also take
+   effect after an instant decline: report `approval_unavailable` and leave the rows pending.
+8. **Capability checks are not enough.** Every client tested advertises `form`, including the
    ones that cancel at once. `apply_plan` therefore treats `decline`, `cancel` and an
    immediate answer the same way: rows stay pending. It must not infer support from the
    capability alone.
@@ -106,7 +110,10 @@ involved, which is another instance of finding 1.
 ## Manual protocol
 
 These are the steps used for the CLI rows. For the desktop Code tab or Desktop chat, register the
-same command and args in that app's MCP configuration, and remove the entry afterwards. Run this
+same command and args in that app's MCP configuration, and remove the entry afterwards. For the
+Code tab that means `claude mcp add probe --scope user -- <command> <args>`. In Windows
+PowerShell 5.1, call `claude.cmd`: the `claude.ps1` wrapper loses the `--`, and Claude Code then
+refuses `--log` as an unknown option. Run this
 from a terminal that no agent controls. Replace the placeholders with your clone and a
 scratch log path.
 
