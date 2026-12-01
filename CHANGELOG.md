@@ -71,6 +71,18 @@ All notable changes to this project are documented here. Format loosely follows
   `create_item_and_find_pdf` or `zotero_identifier` still run through debug-bridge.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
+- `import-doi` through Zotero's connector import (Z5, #135): the DOI record is fetched from
+  doi.org the way Zotero's "Add by Identifier" does and posted to `/connector/import`, so Zotero's
+  own import translators build the item, on Zotero 7 to 10 and without any plugin. The output
+  adds `translator` and `save_target`; the key always comes from Zotero's answer
+  (`key_source: created_item`). New `--collection Parent/Child` puts the item into a collection of
+  My Library. Behaviour changes: the item goes into the collection selected in Zotero's window
+  (a selection outside My Library is refused, unwritten), no open-access PDF is attached
+  automatically (use `--with-pdf`), and the debug-bridge path, the `saveItems` fallback with its
+  own Crossref/DataCite converter and `key_source: connector_lookup` are gone. A record Zotero
+  would read with a different translator than its DOI lookup is refused; an import without an
+  answer is `unknown`, looked up once, never retried.
+- Roadmap rows for #147 (E5), #155 (M6) and #163 (M7).
 - Dead PDF links in `dry-run` (#134 WP1, part 1). `link_report.csv` and `link_report.jsonl` list
   Zotero PDF links that point at no file:
   - `missing_link`: the file is gone from the linked-attachment folder;

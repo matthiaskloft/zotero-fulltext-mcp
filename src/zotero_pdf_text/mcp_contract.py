@@ -1646,12 +1646,15 @@ def _write_operations(*, enable_retry_timeout: bool) -> list[WriteOperation]:
             enabled=True,
             writes="zotero",
             purpose=(
-                "Add a paper to Zotero by DOI through the Zotero connector; --with-pdf then attaches "
-                "a PDF (find-pdf, then the --pdf-url link if nothing is found) and reports "
-                "pdf_outcome, stopping at unsettled or unknown."
+                "Add a paper to Zotero by DOI: Zotero's own translators read the doi.org record "
+                "through the Zotero connector, saving into the collection selected in Zotero (My "
+                "Library only) or --collection; --with-pdf then attaches a PDF (find-pdf, then the "
+                "--pdf-url link if nothing is found) and reports pdf_outcome, stopping at unsettled "
+                "or unknown."
             ),
             how_to_enable_or_run=(
-                f"{_CLI} import-doi --doi <DOI> [--with-pdf [--pdf-url <direct-pdf-url>]] "
+                f"{_CLI} import-doi --doi <DOI> [--collection <Parent/Child>] "
+                "[--with-pdf [--pdf-url <direct-pdf-url>]] "
                 "(Zotero must be running; --with-pdf also needs the write-side plugins described in the README)."
             ),
         ),

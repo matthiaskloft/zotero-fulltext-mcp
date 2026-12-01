@@ -26,12 +26,11 @@ from .bibtex import (
     check_better_bibtex,
     export_bibtex_entries,
     find_available_pdf_for_item,
-    find_item_key_via_connector,
-    import_doi_via_connector,
     link_local_pdf,
     list_file_attachments,
 )
 from .pre_write_checks import PreWriteCheckUnavailable, check_doi_duplicate, check_existing_pdf
+from .doi_import import import_doi
 from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
 from .artifacts import (
     ArtifactError,
@@ -748,9 +747,11 @@ def build_parser() -> argparse.ArgumentParser:
     import_doi = subparsers.add_parser(
         "import-doi",
         help=(
-            "Add a reference to Zotero by DOI via the Zotero connector (no plugins required). "
-            "Checks for an existing item first, live through debug-bridge when available, else "
-            "a verified copy of zotero.sqlite; refuses to import if neither can be read."
+            "Add a reference to Zotero by DOI: fetches the record from doi.org and has Zotero's own "
+            "import translators save it through the connector (no plugins required). The item goes "
+            "into the collection selected in Zotero's window (My Library only), or into --collection. "
+            "Checks for an existing item first, live when possible, else a verified copy of "
+            "zotero.sqlite; refuses to import if none can be read."
         ),
     )
     import_doi.add_argument("--doi", required=True, help="DOI to import (e.g. 10.1037/xge0001375).")
@@ -769,6 +770,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--debug-bridge-token",
         default="",
         help="debug-bridge Bearer token (overrides ZOTERO_DEBUG_BRIDGE_TOKEN env var).",
+    )
+    import_doi.add_argument(
+        "--collection",
+        default=None,
+        help=(
+            "Put the new item into this collection of My Library: its path as Parent/Child, or its "
+            "name if unique. Checked before anything is written. Zotero's window then shows it."
+        ),
     )
     import_doi.add_argument(
         "--with-pdf",
@@ -1107,7 +1116,7 @@ def _print_provenance_apply(payload: dict[str, object]) -> None:
 
 # Keys certain enough to attach a PDF to: the created item itself, the item the duplicate check
 # found by DOI, or a connector lookup filtered by the same DOI. Not "ambiguous", never null.
-_PDF_CHAIN_KEY_SOURCES = {"created_item", "already_in_library", "connector_lookup"}
+_PDF_CHAIN_KEY_SOURCES = {"created_item", "already_in_library"}
 
 
 def _import_doi_attach_pdf(args: argparse.Namespace, report: dict[str, object]) -> int:
@@ -1777,7 +1786,6 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(write_plan_status(args.plan), ensure_ascii=False, indent=2))
             return 0
     if args.command == "import-doi":
-        import time
         if args.pdf_url and not args.with_pdf:
             parser.error("--pdf-url requires --with-pdf")
         config = load_config(args.config)
@@ -1824,50 +1832,63 @@ def main(argv: list[str] | None = None) -> int:
                 "key": existing_key,
                 "duplicate_check": duplicate_check,
             }
+            if args.collection:
+                existing_report["collection_note"] = (
+                    "--collection was not applied: the item was already in the library, so nothing was imported."
+                )
             if not args.with_pdf:
                 print(json.dumps(existing_report, ensure_ascii=False, indent=2))
                 return 0
             existing_report.update({"key_source": "already_in_library", "item_type": None, "title": None})
             return _import_doi_attach_pdf(args, existing_report)
 
-        import_result = import_doi_via_connector(
+        import_result = import_doi(
             doi,
             connector_endpoint=args.connector_endpoint,
-            debug_bridge_endpoint=args.debug_bridge_endpoint,
-            debug_bridge_token=args.debug_bridge_token,
+            collection=args.collection,
+            local_api_endpoint=args.connector_endpoint.rstrip("/") + "/api",
         )
-        if not import_result.ok:
+        if import_result.outcome == "unknown":
+            # A read, never a second import: did Zotero save the item after all?
+            failed_report = import_result.to_dict()
+            try:
+                found = check_doi_duplicate(
+                    doi, config.zotero_sqlite,
+                    debug_bridge_endpoint=args.debug_bridge_endpoint,
+                    debug_bridge_token=args.debug_bridge_token,
+                )
+            except PreWriteCheckUnavailable as exc:
+                failed_report["lookup_error"] = str(exc)
+            else:
+                failed_report["found_key"] = found["key"]
+                failed_report["found_live"] = found["live"]
+            print(json.dumps(failed_report, ensure_ascii=False, indent=2), file=sys.stderr)
+            return 1
+        if import_result.outcome not in {"imported", "ambiguous"}:
             print(json.dumps(import_result.to_dict(), ensure_ascii=False, indent=2), file=sys.stderr)
             return 1
 
-        # The debug-bridge path reports the created item's key. The connector fallback returns 201
-        # with no body, so poll the connector REST API (live in-process data, no SQLite WAL lag) for
-        # an item whose DOI matches -- weaker evidence than the created item itself, hence key_source.
-        # A translator that created several items leaves the key ambiguous: report them all instead.
         new_key: str | None = import_result.item_key or None
-        key_source: str | None = "created_item" if new_key else None
-        if len(import_result.item_keys) > 1:
-            key_source = "ambiguous"
-        elif not new_key:
-            for _ in range(5):
-                time.sleep(1)
-                new_key = find_item_key_via_connector(
-                    doi, title_hint=import_result.title, connector_endpoint=args.connector_endpoint
-                )
-                if new_key:
-                    key_source = "connector_lookup"
-                    break
-
+        key_source: str | None = "created_item" if new_key else "ambiguous"
         imported_report: dict[str, object] = {
             "status": "imported",
-            "doi": doi,
+            "doi": import_result.doi,
             "title": import_result.title,
             "item_type": import_result.item_type,
             "key": new_key,
             "key_source": key_source,
             "keys": import_result.item_keys,
+            "translator": import_result.translator,
+            "save_target": import_result.save_target,
             "duplicate_check": duplicate_check,
         }
+        if import_result.warnings:
+            imported_report["warnings"] = import_result.warnings
+        if not import_result.ok:
+            imported_report["error"] = import_result.error
+            imported_report["message"] = import_result.message
+            print(json.dumps(imported_report, ensure_ascii=False, indent=2))
+            return 1
         if args.with_pdf:
             return _import_doi_attach_pdf(args, imported_report)
         print(json.dumps(imported_report, ensure_ascii=False, indent=2))
