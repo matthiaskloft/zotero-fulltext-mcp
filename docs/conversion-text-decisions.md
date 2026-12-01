@@ -35,7 +35,37 @@ adds noise to search but does not hide anything; deleting a sentence hides it pe
 nothing tells the reader it is gone. To revisit, compare a larger sample and check whether the
 lost content follows a pattern that a narrower rule could keep.
 
-## Normalization for indexing: not added
+## Normalization for indexing: hyphenation not added; compatibility characters normalized for search
+
+Search normalization (#138, see "Search normalization" in `data-dictionary.md`) now folds
+compatibility characters (ligatures, sub- and superscripts, full-width forms) and splits CJK text,
+but only in the FTS columns: stored text, offsets and snippets keep the source characters. The
+ligature finding below stands as a count; what changed is that the transform no longer touches
+stored text, so rarity is no longer a reason to skip it. The hyphenation decision is unchanged.
+
+Measured for #138 on the same library's current index (2,166 records, 384,006 chunks), building
+the index from the same JSONL with and without normalization:
+
+| Characters | Records | Occurrences |
+| --- | ---: | ---: |
+| Any text NFKC changes (also no-break spaces and similar) | 1,526 | |
+| Sub- and superscript digits and letters | 52 | 1,086 |
+| Ligatures (U+FB00 to U+FB06) | 3 | 5,324 |
+| Full-width ASCII forms | 7 | 91 |
+| CJK (Han, kana, Hangul) | 45 | 19,053 |
+
+- Index file: +0.01% (2,184,269,824 to 2,184,478,720 bytes); build time 267 s to 284 s.
+- Search latency (`benchmarks/latency.py`, two rounds): median 191 to 219 ms and 213 to 219 ms,
+  p95 equal within noise (dominated by the stopword query `the`, about 15 s on both). The
+  snippet mapping takes under 0.3% of search time in a profile.
+- Top-10 results for the 15 latency and control queries are identical, snippets included. Only
+  a query containing a ligature (2 to 10 hits) and `R²` (now also matching `R2`) change.
+- The library holds little CJK text, so the CJK cost was measured on synthetic text (100
+  records of random Han sentences, 800,586 characters): the index grows from 11.1 to 27.3 MB
+  and its build from 0.6 to 3.3 s, because each CJK character becomes about one token instead
+  of a whole run being one. Latin-only synthetic text is unchanged in size and build time.
+
+### Earlier measurement (#79): not added
 
 Measured on the full text of the same library's current index (2,033 records):
 

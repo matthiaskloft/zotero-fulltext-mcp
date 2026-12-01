@@ -16,6 +16,24 @@ All notable changes to this project are documented here. Format loosely follows
   instructions not followed. Results are compared with a committed per-release baseline (the
   first, from `claude-sonnet-5-5`, passed 15/15 for about $0.70); the release checklist now
   includes the run. Development tool only; no runtime change.
+- Search normalization (Z3, #138): indexed text, queries and filters go through one shared
+  `normalize_for_search()`. NFKC makes `h2o` find `H₂O`, `x2` find `x²`, `finding` find the
+  ligature `ﬁnding` and ASCII find full-width forms; `remove_diacritics 2` folds stacked
+  diacritics; Chinese, Japanese and Korean text is indexed as bigrams, so CJK substrings match.
+  Stored text, offsets, hashes and snippets keep the source characters. Needs a plain
+  `rebuild-index`; until then the old matching stays and `library_status`/`index-stats` report
+  `search_normalization: false`. On every index, a query word keeps its combining marks, so a
+  decomposed `étude` or `ガ` is one term instead of being split at the mark.
+- Section roles (#81) and a `sections` search filter (#77 H): every chunk is labelled
+  `front_matter`, `body`, `references` or `appendix`, with a detection confidence. Reference lists
+  are found by their heading (English and German) checked against entry density, or without a
+  heading by a run of entries late in the document; candidates that fail the check stay `body`
+  with confidence `low` and are counted in `index-stats`/`library_status`
+  (`records_with_low_confidence_sections`). `search_fulltext`, `search_within_fulltext` and
+  `search-fts --sections` restrict hits to the given roles; with `references` the query matches
+  body text only, so `sections=["references"]` finds papers citing an author rather than the
+  author's own papers. Hits and passages report `section_role`. The default still searches every
+  role. Entry-level reference chunks remain open (#81, needs #83/E4).
 - Elicitation probe for curation (#134 WP0): `tools/elicitation_probe.py`, a stand-alone MCP
   server that logs how a client answers an approval form, and the measured support matrix in
   `docs/elicitation-support.md`. Headless Claude Code and Codex never approve. A Claude Code
@@ -70,6 +88,18 @@ All notable changes to this project are documented here. Format loosely follows
   `create_item_and_find_pdf` or `zotero_identifier` still run through debug-bridge.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
+- `import-doi` through Zotero's connector import (Z5, #135): the DOI record is fetched from
+  doi.org the way Zotero's "Add by Identifier" does and posted to `/connector/import`, so Zotero's
+  own import translators build the item, on Zotero 7 to 10 and without any plugin. The output
+  adds `translator` and `save_target`; the key always comes from Zotero's answer
+  (`key_source: created_item`). New `--collection Parent/Child` puts the item into a collection of
+  My Library. Behaviour changes: the item goes into the collection selected in Zotero's window
+  (a selection outside My Library is refused, unwritten), no open-access PDF is attached
+  automatically (use `--with-pdf`), and the debug-bridge path, the `saveItems` fallback with its
+  own Crossref/DataCite converter and `key_source: connector_lookup` are gone. A record Zotero
+  would read with a different translator than its DOI lookup is refused; an import without an
+  answer is `unknown`, looked up once, never retried.
+- Roadmap rows for #147 (E5), #155 (M6) and #163 (M7).
 - Dead PDF links in `dry-run` (#134 WP1, part 1). `link_report.csv` and `link_report.jsonl` list
   Zotero PDF links that point at no file:
   - `missing_link`: the file is gone from the linked-attachment folder;
@@ -77,6 +107,15 @@ All notable changes to this project are documented here. Format loosely follows
 
   `summary.md` counts them under "Link Problems". `mapping_report` is unchanged, so no command
   that reads it sees new rows. Format in `docs/data-dictionary.md#link-report`.
+
+### Changed
+
+- Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short
+  section (acknowledgements, a funding note) is no longer merged into the first chunk of a
+  reference list. A plain `rebuild-index` re-chunks (about 0.35% more chunks on a real library);
+  locators issued before it answer `stale_locator` where a chunk changed. Custom chunk sizes set
+  under `structure-v1` carry over. The extraction observer shares the index's reference-heading
+  rule, which now also knows German and "further reading" variants (observer version 4).
 
 ### Fixed
 

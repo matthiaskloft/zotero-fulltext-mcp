@@ -73,7 +73,7 @@ in `defaults/preferences/zotero.js`; confirmed on a fresh 9.0.6 profile). Users 
 | `query_pdf_attachment_rows_live` → `check_existing_pdf` | `GET items/<key>/children` | Move. |
 | `zotero_write.apply_write_plan` (item creation) | `POST items`, batches of at most 50 | Move. Send `version: 0` with client keys, or let Zotero assign keys. |
 | `link_local_pdf` | `POST` a `linked_file` attachment | Move the link; **open:** it also calls ZotMoov's move so the PDF lands in ZotMoov's folder. Whether ZotMoov's auto-move fires for API-created attachments was not tested (the spike's PDF was already in the base directory). |
-| `import_doi_via_connector` | no identifier-import route exists in the 10.0.8 local API | Resolve the DOI ourselves, then `POST` the item. `_fetch_doi_metadata` and `_doi_meta_to_zotero` already build Zotero item data from DOI metadata. Alternative: `/connector/import`, which runs Zotero's import translators on posted text (RIS, BibTeX) but saves into whatever library and collection is selected in Zotero's window, so it cannot target a library reliably. |
+| `import_doi_via_connector` | no identifier-import route exists in the 10.0.8 local API | Superseded: `import-doi` now posts the doi.org record to the connector's `/connector/import`, which runs Zotero's own import translators on Zotero 7 to 10 (see [DOI import through the connector](#doi-import-through-the-connector-2026-12-01)). |
 | `attach_pdf_from_url` | no route downloads a URL into Zotero | Download and hash-check it ourselves (as today), then link it. Stored-file upload exists (`items/<key>/file`) but was not tested. |
 | `find_available_pdf_for_item` | no local API route | Stays on debug-bridge, or becomes an optional feature. The connector's `/connector/hasAttachmentResolvers` and `saveAttachmentFromResolver` work on items being saved in a connector session, not on existing items, and were not tested. |
 
@@ -180,6 +180,42 @@ What this means for `link-pdf --file` on the local API path:
   as such (like `link-pdf --url`'s `unsettled`), never retried through debug-bridge.
 - Unlike the current command, the source file stays where it is: the upload copies it.
 
+## DOI import through the connector (2026-12-01)
+
+The local API has no route that looks up an identifier, and porting Zotero's DOI translators to
+Python would give thinner metadata to maintain by hand. `import-doi` therefore does what Zotero's
+"DOI Content Negotiation" search translator does, split in two (`doi_import.py`):
+
+1. Python requests `https://doi.org/<DOI>` with the translator's `Accept` header
+   (DataCite JSON, Crossref Unixref XML, CSL JSON).
+2. The answer goes to the connector's `/connector/import` as `text/plain` with
+   `X-Zotero-Connector-API-Version: 3`. Zotero runs its own import translator on it, saves the
+   item and answers `201` with the items' JSON, keys included.
+
+Checked against the Zotero sources of 7.0.0, 7.0.32, 8.0.5, 9.0.6 and 10.0.8, and live on 9.0.6
+and 10.0.8 (`tests/test_live_zotero_doi_import.py`, with recorded doi.org answers because the
+container has no internet):
+
+- The endpoint takes `translators[0]` from detection (priority, then label), where the DOI
+  translator names one. For doi.org answers both agree (Crossref Unixref XML needs `<crossref>`
+  within the first nine lines; CSL JSON rejects DataCite records, which have no top-level
+  `type`). `import-doi` repeats both rules and refuses, unwritten, a record on which they differ.
+  The live test compares each import with the item the named translator saves from the same
+  record.
+- The item goes where Zotero's window points (`getSaveTarget`). A read-only selection makes
+  Zotero switch the window to My Library and import there; `import-doi` therefore checks
+  `/connector/getSelectedCollection` (POST, body `{}`) first and refuses anything outside an
+  editable My Library. `--collection` resolves a path among its `targets` and, after the import,
+  sends `/connector/updateSession` with `C<id>`, which moves the session's items into that
+  collection (same library, so the key stays).
+- Content-Type matters: `application/json` is parsed, form data is decoded, and no Content-Type
+  gives the translators nothing to detect. Without the API-version header Zotero 9+ drops a
+  request that looks like a browser's.
+- Not written: connection refused, `400` (no translator), `403`, `409`, `500 {libraryEditable:
+  false}`. Unknown: any other `500`, a timeout or a dropped connection after sending.
+- Compared with "Add by Identifier": no `libraryCatalog`, no CSL JSON control-character fix, and
+  no automatic open-access PDF (the import saves without downloading files).
+
 ## Debug-bridge deprecation plan
 
 Debug-bridge goes only when nothing needs it (ROADMAP Z5). Two facts set the pace: local API
@@ -194,11 +230,11 @@ through debug-bridge or the generated script run by hand.
 | `check_existing_pdf` | local API | debug-bridge, then a copy | moved (#195) |
 | `zotero-write apply`: `create_item` (supplied metadata), `update_metadata`, `trash_item` | `LocalApiWriter` | debug-bridge, or the script run by hand | moved; a plan with any other row goes to debug-bridge whole |
 | `zotero-write apply`: `link_pdf`, `create_item_with_linked_pdf` | `POST` a `linked_file` attachment | debug-bridge, or the script run by hand | moved |
-| `zotero-write apply`: `metadata_strategy: zotero_identifier` | no translator route | debug-bridge | stays until DOI import moves (resolve here, then `POST`) |
+| `zotero-write apply`: `metadata_strategy: zotero_identifier` | connector import, as `import-doi` | debug-bridge | next |
 | `zotero-write apply`: `find_pdf_for_item`, `create_item_and_find_pdf` | no local API route | debug-bridge | stays with find-pdf |
 | `link_local_pdf` (`link-pdf --file`) | upload a stored copy, then ZotMoov's auto-move | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
 | `attach_pdf_from_url` (`link-pdf --url`) | download and hash-check here, then the `link-pdf --file` upload | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
-| `import_doi_via_connector` | resolve the DOI here, then `POST` the item | connector `saveItems` (no plugin) | after item creation |
+| `import-doi` | connector import (`doi_import.py`), on Zotero 7 to 10 | none needed | moved |
 | `find_available_pdf_for_item` | no local API route | debug-bridge | stays; candidate for an optional feature |
 | live test harness (`run.py`, `agent_workflow.py`, live tests) | n/a | debug-bridge in the container only | stays as a test tool |
 
@@ -213,8 +249,8 @@ Rules while both paths exist:
 Stages:
 
 1. **Now:** reads local-API first; write foundation in place.
-2. **Migrate** the remaining rows (next: DOI import, `import_doi_via_connector` and
-   `zotero_identifier`) one PR at a time, each with a live parity test on 9.0.6
+2. **Migrate** the remaining rows (next: `zotero-write apply`'s `zotero_identifier`, on the
+   connector import that `import-doi` uses) one PR at a time, each with a live parity test on 9.0.6
    (bridge path) and 10.0.8 (local API path).
 3. **Make debug-bridge optional** once every row but `find_available_pdf_for_item` has a local
    API path: setup docs recommend enabling the local API and running `zotero-local-api

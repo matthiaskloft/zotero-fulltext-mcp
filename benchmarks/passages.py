@@ -159,14 +159,19 @@ class GenerationRetriever:
 
     channel = LEXICAL
 
-    def __init__(self, db: Path, tokenizer: Tokenizer, name: str) -> None:
-        self.db, self.tokenizer, self.name = db, tokenizer, name
+    def __init__(
+        self, db: Path, tokenizer: Tokenizer, name: str, sections: tuple[str, ...] | None = None
+    ) -> None:
+        self.db, self.tokenizer, self.name, self.sections = db, tokenizer, name, sections
 
     def unavailable_reason(self) -> str | None:
         return None
 
     def retrieve(self, query: str, search_mode: str, limit: int) -> list[PassageHit]:
-        hits = search_fts(self.db, query, limit=min(limit, MAX_SEARCH_RESULTS), search_mode=search_mode)  # type: ignore[arg-type]
+        hits = search_fts(
+            self.db, query, limit=min(limit, MAX_SEARCH_RESULTS), search_mode=search_mode,  # type: ignore[arg-type]
+            sections=self.sections,
+        )
         con = connect_readonly(self.db)
         try:
             out = []
