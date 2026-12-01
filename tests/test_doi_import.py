@@ -40,6 +40,8 @@ TARGETS = [
     {"id": "C12", "name": "Reading", "level": 1},
     {"id": "C13", "name": "Methods", "level": 2},
     {"id": "C14", "name": "Unique", "level": 2},
+    {"id": "C15", "name": "Archive", "level": 1},
+    {"id": "C16", "name": "Reading", "level": 2},
     {"id": "L5", "name": "Group", "level": 0},
     {"id": "C20", "name": "Shared", "level": 1},
 ]
@@ -61,6 +63,8 @@ class FakeZotero:
                                   "title": "DBpedia", "DOI": CROSSREF_DOI}]
         self.import_delay = 0.0
         self.update_status = 200
+        self.update_delay = 0.0
+        self.selected_delay = 0.0
         self.local_items: dict[str, int] = {"NEWITEM1": 200}
         fake = self
 
@@ -88,11 +92,13 @@ class FakeZotero:
                 fake.requests.append({"method": "POST", "path": path.path, "query": path.query, "body": body,
                                       "headers": {k.lower(): v for k, v in self.headers.items()}})
                 if path.path == "/connector/getSelectedCollection":
+                    time.sleep(fake.selected_delay)
                     self._send(200, fake.selected)
                 elif path.path == "/connector/import":
                     time.sleep(fake.import_delay)
                     self._send(fake.import_status, fake.import_body)
                 elif path.path == "/connector/updateSession":
+                    time.sleep(fake.update_delay)
                     self._send(fake.update_status, {})
                 else:
                     self._send(404, {})
@@ -199,6 +205,7 @@ def test_a_selection_outside_my_library_or_read_only_is_refused_unwritten(zotero
     ("/Reading/Methods/", "C13", "Reading/Methods"),
     ("Unique", "C14", "Reading/Unique"),
     ("Projects", "C10", "Projects"),
+    ("Reading/Unique", "C14", "Reading/Unique"),
 ])
 def test_collection_moves_the_item_through_the_same_session(zotero: FakeZotero, wanted, tree_id, path) -> None:
     result = zotero.run(collection=wanted)
@@ -211,7 +218,9 @@ def test_collection_moves_the_item_through_the_same_session(zotero: FakeZotero, 
     assert json.loads(update["body"]) == {"sessionID": session, "target": tree_id}
 
 
-@pytest.mark.parametrize("wanted,error", [("Methods", "ambiguous"), ("Shared", "no collection"), ("Nope", "no collection")])
+@pytest.mark.parametrize("wanted,error", [
+    ("Methods", "ambiguous"), ("Reading", "ambiguous"), ("Shared", "no collection"), ("Nope", "no collection"),
+])
 def test_an_unknown_or_ambiguous_collection_is_refused_before_any_write(zotero: FakeZotero, wanted, error) -> None:
     result = zotero.run(collection=wanted)
 
@@ -231,6 +240,7 @@ def test_a_failed_collection_move_keeps_the_item_and_says_so(zotero: FakeZotero)
 
 @pytest.mark.parametrize("status,body", [
     (400, b""),
+    (404, b"No endpoint found"),
     (403, b"forbidden"),
     (409, {"error": "SESSION_EXISTS"}),
     (500, {"libraryEditable": False}),
@@ -391,3 +401,48 @@ def test_fetch_failures_are_refusals(response, error) -> None:
         pytest.raises(doi_import._Refused, match=error),
     ):
         fetch_doi_record("10.1000/x")
+
+
+def test_an_odd_record_type_is_no_translator_not_a_crash() -> None:
+    assert detected_translator('{"type": ["article"]}') == ""
+
+
+def test_a_collection_move_without_an_answer_may_have_happened(zotero: FakeZotero) -> None:
+    zotero.update_delay = 1.0
+    with patch.object(doi_import, "CONNECTOR_TIMEOUT_SECONDS", 0.2):
+        result = zotero.run(collection="Unique")
+
+    assert (result.ok, result.outcome, result.item_key) == (False, "imported", "NEWITEM1")
+    assert result.save_target["collection_applied"] is None
+    assert "may or may not" in result.message
+
+
+def test_an_item_outside_my_library_is_not_moved(zotero: FakeZotero) -> None:
+    zotero.local_items = {}
+    result = zotero.run(collection="Unique")
+
+    assert result.outcome == "error" and "not in My Library" in result.error
+    assert not zotero.posts("/connector/updateSession")
+
+
+def test_no_answer_to_the_selection_check_is_refused_unwritten(zotero: FakeZotero) -> None:
+    zotero.selected_delay = 1.0
+    with patch.object(doi_import, "CONNECTOR_TIMEOUT_SECONDS", 0.2):
+        result = zotero.run()
+    assert result.outcome == "refused"
+    assert not zotero.posts("/connector/import")
+
+
+def test_a_dropped_connection_after_sending_is_unknown(zotero: FakeZotero) -> None:
+    import http.client
+
+    real = doi_import._connector_post
+
+    def drop(endpoint, path, *args, **kwargs):
+        if path.startswith("/connector/import"):
+            raise http.client.RemoteDisconnected("Remote end closed connection without response")
+        return real(endpoint, path, *args, **kwargs)
+
+    with patch.object(doi_import, "_connector_post", side_effect=drop):
+        result = zotero.run()
+    assert result.outcome == "unknown"

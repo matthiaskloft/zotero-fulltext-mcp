@@ -864,8 +864,10 @@ The Zotero-writing CLI commands report results the assistant must not over-read:
   stderr with `outcome`: `refused` (nothing written: no DOI, a selection outside My Library, an
   unknown or ambiguous `--collection`, doi.org without a record, a record Zotero would read with
   another translator than its DOI lookup, or Zotero refusing the import), `error` (Zotero saved
-  items, but none with the DOI) or `unknown` (no answer: check Zotero, never rerun; `found_key` is
-  what a read afterwards found). A failed `--collection` move prints the imported item and exits 1.
+  items, but none with the DOI, or the local API found the new item outside My Library) or `unknown` (no answer: check Zotero, never rerun; `found_key` is
+  what a read afterwards found). A failed `--collection` move prints the imported item and exits 1 (`collection_applied`
+  false, or null when Zotero did not answer and the move may have happened). For an item already
+  in the library `--collection` is not applied (`collection_note`).
   With `--with-pdf`, `pdf_outcome` and `steps` report the PDF steps; the PDF steps run only for
   `created_item` or an item already in the library (`key_source:
   "already_in_library"`), and stop at `unsettled` or `unknown`. Both `imported` and

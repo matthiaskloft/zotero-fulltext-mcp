@@ -457,6 +457,23 @@ class ImportDoiAndFindPdfCliTests(unittest.TestCase):
         self.assertEqual(json.loads(err)["outcome"], "refused")
         check.assert_called_once()
 
+    def test_import_doi_says_collection_was_not_applied_to_an_existing_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = self._config(Path(tmp))
+            out = io.StringIO()
+            with (
+                patch("zotero_pdf_text.cli.check_doi_duplicate",
+                      return_value={"key": "OLDITEM1", "source": "local_api", "live": True}),
+                patch("zotero_pdf_text.cli.import_doi") as importer,
+                redirect_stdout(out),
+            ):
+                rc = main(["import-doi", "--doi", "10.1000/example", "--config", str(config_path),
+                           "--collection", "A/B"])
+        report = json.loads(out.getvalue())
+        self.assertEqual((rc, report["status"]), (0, "already_in_library"))
+        self.assertIn("not applied", report["collection_note"])
+        importer.assert_not_called()
+
     def test_import_doi_unknown_reads_once_and_never_imports_again(self):
         rc, out, err, importer, check = self._import(
             self._result(ok=False, outcome="unknown", item_key="", item_keys=[], error="no answer"),

@@ -16,7 +16,9 @@ Differences from "Add by Identifier", by design of the endpoint:
 - ``/connector/import`` picks the first import translator whose detection accepts the text,
   where the DOI translator names one explicitly. ``translator_choice`` and ``detected_translator``
   repeat both rules, and a record on which they disagree is refused unwritten.
-- No ``libraryCatalog`` and no automatic open-access PDF (the import saves without downloading).
+- No ``libraryCatalog``, no repair of control characters in CSL JSON records (the DOI translator's
+  ``itemDone`` handler does both), and no automatic open-access PDF (the import saves without
+  downloading).
 
 Outcomes: ``imported`` (one item with the DOI; ``ok`` is False when a requested collection move
 or the library check failed afterwards), ``ambiguous`` (several), ``refused`` (nothing written),
@@ -102,7 +104,11 @@ class _Refused(Exception):
 
 
 def clean_doi(value: str) -> str:
-    """The DOI in ``value`` as Zotero's ``cleanDOI`` finds it, or "" when there is none."""
+    """The DOI in ``value``, found as Zotero's ``cleanDOI`` does, or "" when there is none.
+
+    Stricter than ``cleanDOI``: a registrant of at least four digits is required, so short DOIs
+    such as ``10/abc`` are refused rather than imported.
+    """
     match = _DOI_RE.search(value or "")
     return match.group(0) if match else ""
 
@@ -137,7 +143,7 @@ def detected_translator(text: str) -> str:
     except ValueError:
         return ""
     items = data if isinstance(data, list) else [data]
-    if items and all(isinstance(i, dict) and i.get("type") in _CSL_TYPES for i in items):
+    if items and all(isinstance(i, dict) and isinstance(i.get("type"), str) and i["type"] in _CSL_TYPES for i in items):
         return CSL
     if isinstance(data, dict) and (
         str(data.get("schemaVersion") or "").startswith("http://datacite.org/schema/")
@@ -223,8 +229,9 @@ def _target_paths(targets: list[dict[str, Any]]) -> tuple[int | None, list[tuple
 def _resolve_collection(wanted: str, paths: list[tuple[str, str]]) -> tuple[str, str]:
     wanted = wanted.strip().strip("/")
     exact = [p for p in paths if p[1] == wanted]
-    if not exact and "/" not in wanted:
-        exact = [p for p in paths if p[1].rsplit("/", 1)[-1] == wanted]
+    if "/" not in wanted:
+        # A bare name: a top-level collection and a nested one of that name are ambiguous.
+        exact += [p for p in paths if p[1] != wanted and p[1].rsplit("/", 1)[-1] == wanted]
     if len(exact) == 1:
         return exact[0]
     if not exact:
@@ -353,10 +360,11 @@ def import_doi(
     else:
         result.ok, result.outcome, result.item_key = True, "imported", result.item_keys[0]
 
-    if collection_tree_id:
-        _move_to_collection(result, connector_endpoint, session, collection_tree_id)
     if result.item_key:
-        _confirm_library(result, local_api_endpoint or zotero_local_api.DEFAULT_LOCAL_API_ENDPOINT)
+        # Before any move: moving an item between libraries would give it a new key.
+        _confirm_library(result, local_api_endpoint or connector_endpoint.rstrip("/") + "/api")
+    if collection_tree_id and result.outcome != "error":
+        _move_to_collection(result, connector_endpoint, session, collection_tree_id)
     return result
 
 
@@ -368,23 +376,35 @@ def _unknown(result: DoiImportResult, error: str) -> DoiImportResult:
 
 
 def _move_to_collection(result: DoiImportResult, endpoint: str, session: str, tree_id: str) -> None:
+    where = result.save_target.get("collection")
+    result.ok = False
     try:
         status, answer = _post_json(endpoint, "/connector/updateSession", {"sessionID": session, "target": tree_id})
-    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
-        status, answer = 0, str(getattr(exc, "reason", exc))
+    except urllib.error.URLError as exc:
+        if not isinstance(exc.reason, ConnectionRefusedError):
+            return _move_unknown(result, where, str(exc.reason))
+        status, answer = 0, str(exc.reason)
+    except (TimeoutError, ConnectionError, http.client.HTTPException, OSError) as exc:
+        return _move_unknown(result, where, str(exc))
     if status == 200:
+        result.ok = True
         result.save_target["collection_applied"] = True
         return
-    result.ok = False
     result.save_target["collection_applied"] = False
-    where = result.save_target.get("collection")
     result.error = f"the item was imported, but moving it into {where!r} failed (HTTP {status}: {answer})"
     result.message = ("The item is where Zotero's selection put it. Move it in Zotero; do not rerun "
                       "import-doi, which would find the item and stop.")
 
 
+def _move_unknown(result: DoiImportResult, where: object, reason: str) -> None:
+    result.save_target["collection_applied"] = None
+    result.error = f"the item was imported, but moving it into {where!r} got no answer ({reason})"
+    result.message = ("Zotero may or may not have moved it: check the item's collections in Zotero; do "
+                      "not rerun import-doi, which would find the item and stop.")
+
+
 def _confirm_library(result: DoiImportResult, endpoint: str) -> None:
-    """On Zotero 10 with the local API on, check the item is in My Library."""
+    """Check through the local API (readable from Zotero 7 once enabled) that the item is in My Library."""
     try:
         zotero_local_api._get_json(endpoint, f"users/0/items/{result.item_key}", None,
                                    zotero_local_api.LOCAL_API_TIMEOUT_SECONDS)

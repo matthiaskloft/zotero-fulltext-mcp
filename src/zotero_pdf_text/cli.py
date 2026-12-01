@@ -31,7 +31,7 @@ from .bibtex import (
 )
 from .pre_write_checks import PreWriteCheckUnavailable, check_doi_duplicate, check_existing_pdf
 from .doi_import import import_doi
-from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT, endpoint_beside
+from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
 from .artifacts import (
     ArtifactError,
     ManagedIndexMissingError,
@@ -1815,6 +1815,10 @@ def main(argv: list[str] | None = None) -> int:
                 "key": existing_key,
                 "duplicate_check": duplicate_check,
             }
+            if args.collection:
+                existing_report["collection_note"] = (
+                    "--collection was not applied: the item was already in the library, so nothing was imported."
+                )
             if not args.with_pdf:
                 print(json.dumps(existing_report, ensure_ascii=False, indent=2))
                 return 0
@@ -1825,7 +1829,7 @@ def main(argv: list[str] | None = None) -> int:
             doi,
             connector_endpoint=args.connector_endpoint,
             collection=args.collection,
-            local_api_endpoint=endpoint_beside(args.debug_bridge_endpoint),
+            local_api_endpoint=args.connector_endpoint.rstrip("/") + "/api",
         )
         if import_result.outcome == "unknown":
             # A read, never a second import: did Zotero save the item after all?
