@@ -426,7 +426,8 @@ in `docs/operations.md`.
 | `creators_structured` | JSON list of `{role, first, last, order}` for every creator role (author, editor, translator, ...); returned capped at 100. The flat `creators` string is unchanged |
 | `detected_language` | computed from the Markdown by a small stopword heuristic (`en`, `de`, `fr`, `es`, else empty); separate from Zotero's `language` and never written back |
 
-Not stored: collections, `extra` beyond the citation-key parse, notes and annotations. The fields
+Not stored here: collections, `extra` beyond the citation-key parse, notes and annotations.
+Annotations live in a store of their own (see [Zotero Annotations](#zotero-annotations)). The fields
 are not part of the `metadata_changed` audit comparison, which still watches only `title`, `doi`
 and `citation_key`. They are carried in the JSONL sidecar only; the conversion manifest and the
 Markdown front matter do not carry them, so writing them never requires reconversion. Replacing
@@ -528,6 +529,59 @@ and the result limit:
   ranking and limits. Only a plain four-digit year qualifies: records with an empty or malformed
   year (such as `2020-05` or `n.d.`) are excluded whenever a year filter is set. A year filter alone
   is rejected; combine it with a query or a field filter.
+
+## Zotero Annotations
+
+`refresh-annotations` (or `rebuild-index`/`update-index --refresh-annotations`) writes
+`<index root>/zotero_annotations.sqlite`, beside the index pointer and outside the generations
+folder, so publishing and pruning generations never touch it. The MCP server reads the store in
+the folder of the `--db` it was given (`db_path.parent`), which is the same folder the CLI writes
+for a config's `output_root`. A refresh builds a new file and replaces the store in one step; a
+failed refresh leaves the previous store in place. Readers open it read-only per request.
+
+Source: Zotero's `itemAnnotations` table, read from a verified copy of `zotero.sqlite`
+(`snapshot_for_reading`, as for the library audit), never from the live database or an API. Only
+the columns every supported release has are read; Zotero 10's `textNormalized` and
+`commentNormalized` are ignored. Included: annotations on PDF attachments (content type
+`application/pdf` or a `.pdf` path) in every library, personal and group. Left out: trashed
+annotations, annotations on a trashed attachment or under a trashed parent, and annotations on
+EPUB and web-snapshot attachments, whose positions name no PDF page.
+
+Annotations inside a PDF file that Zotero has imported (it does so when the PDF is opened in its
+reader) are rows like any other, with `external = 1`. Annotations in a PDF Zotero never imported
+are not in its database and so not in the store.
+
+`annotations` table, one row per annotation:
+
+| Column | Source |
+|---|---|
+| `annotation_key` | the annotation item's key |
+| `library_id` | `items.libraryID`; keys are unique only within one library |
+| `attachment_key`, `parent_key` | the PDF attachment and its parent item (`''` for a standalone PDF) |
+| `title` | the parent item's `title` field (`''` without a parent) |
+| `type` | `highlight` (1), `note` (2), `image` (3), `ink` (4), `underline` (5), `text` (6), else `unknown` (Zotero's `ANNOTATION_TYPE_*`) |
+| `text`, `comment` | the annotated text and the user's comment, each capped at 3,000 characters, with `text_truncated` / `comment_truncated` |
+| `color` | lowercase `#rrggbb` |
+| `page_label` | the label Zotero shows, taken from the PDF; not a physical page |
+| `pdf_page_start`, `pdf_page_end` | `position.pageIndex + 1`, the physical 1-based PDF page; `pdf_page_end` is one more when `position.nextPageRects` shows the annotation continues on the next page; `NULL` when the position has no page index. The rest of `position` (rectangles, ink paths) is not stored |
+| `sort_index` | Zotero's `sortIndex`, which orders annotations as they appear in the document |
+| `author` | `authorName` (set on imported annotations), else the group member who created it (`groupItems.createdByUserID` to `users.name`), else `''` |
+| `date_modified` | `items.dateModified` (UTC, as Zotero stores it) |
+| `external` | `isExternal`: imported from the PDF file rather than made in Zotero |
+| `attachment_key_shared` | another library also has a PDF attachment with this key. The full-text index records no library, so the MCP tools then report `indexed: null` instead of matching the key to an index record that may be a different PDF |
+
+`annotation_tags` holds each annotation's tags (`display` as in Zotero, `tag` casefolded for
+matching). `annotations_fts` is an FTS5 table over `normalize_for_search()` of `text` and `comment`, with
+the same tokenizer as `chunks_fts`; queries go through the same term parsing, normalization and
+quoting as `search_fts`. `store_info`
+holds `schema_version` (1), `refreshed_at` (UTC), the `annotations` and `attachments` counts and
+the `zotero_version` stamps of the database copy. A store with another schema version is refused
+(`annotations_store_unsupported`) until it is refreshed.
+
+Annotation text and comments are the user's own notes, and in a group library other people's.
+They are returned only by `search_annotations` and `get_annotations` on a server started with
+`--enable-annotations`; `library_status` reports only the refresh time and counts, and errors
+never repeat annotation content.
 
 ## Library Audit
 
@@ -1033,6 +1087,11 @@ documentation, plus `generation_id`, `published_at`, `records`, `chunks`, `total
 breakdowns. These are row counts: an attachment Zotero holds but that was never converted
 appears in none of them, so no ratio built from them is a share of the library. This half is
 measured on every call.
+
+`annotations` is `null` unless the server was started with `--enable-annotations`. Then it is
+`{available, refreshed_at, annotations, attachments, unavailable_reason}` for the annotation store
+beside the index: counts and a time, never annotation content. Without a readable store,
+`available` is false and `unavailable_reason` names `refresh-annotations`.
 
 `library` is the audit's comparison against Zotero and the files on disk. **It has three
 states, and a consumer that collapses them will misreport.**

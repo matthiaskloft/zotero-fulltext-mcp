@@ -17,6 +17,7 @@ from zotero_pdf_text.bibtex import BibtexExport
 from zotero_pdf_text.config import ProjectConfig
 from zotero_pdf_text.fts import build_fts_index
 from zotero_pdf_text.mcp_contract import (
+    ANNOTATION_MCP_TOOL_NAMES,
     BIBTEX_MCP_TOOL_NAME,
     DEFAULT_MCP_TOOL_NAMES,
     GUIDE_TOPICS,
@@ -254,6 +255,7 @@ class McpServerTests(unittest.TestCase):
                 enable_retry_timeout=True,
                 enable_bibtex=True,
                 enable_zotero_launch=True,
+                enable_annotations=True,
             )
 
             tools = asyncio.run(server.list_tools())
@@ -1324,13 +1326,19 @@ class StartZoteroToolTests(unittest.TestCase):
 
 
 _FLAG_COMBINATIONS = [
-    {"enable_retry_timeout": retry, "enable_bibtex": bibtex, "enable_zotero_launch": launch}
-    for retry, bibtex, launch in itertools.product((False, True), repeat=3)
+    {
+        "enable_retry_timeout": retry,
+        "enable_bibtex": bibtex,
+        "enable_zotero_launch": launch,
+        "enable_annotations": annotations,
+    }
+    for retry, bibtex, launch, annotations in itertools.product((False, True), repeat=4)
 ]
 _OPTIONAL_TOOL_NAMES = (
     BIBTEX_MCP_TOOL_NAME,
     *RETRY_TIMEOUT_MCP_TOOL_NAMES,
     ZOTERO_LAUNCH_MCP_TOOL_NAME,
+    *ANNOTATION_MCP_TOOL_NAMES,
 )
 # A drive-letter or POSIX home/temp path; "https://" is excluded by the lookarounds.
 _ABSOLUTE_PATH = re.compile(r"(?<![A-Za-z])[A-Za-z]:(?:\\|/(?!/))|(?<![\w.<])/(?:Users|home|mnt|var|tmp)/")
