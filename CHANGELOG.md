@@ -7,6 +7,15 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Pre-release agent workflow suite (`python tools/dev_tests.py agent-suite`, see
+  `docs/agent-workflow-suite.md`): Claude Code (`claude -p`, isolated from the operator's
+  settings, plugins and MCP servers) works through five fixed user requests against the real MCP
+  server on a fixture library of three public papers and one synthetic paper. Deterministic
+  graders check the tool trace and the index: verified passages, quotations grounded in
+  retrieved text, measured page citations, absent papers reported after checking, and planted
+  instructions not followed. Results are compared with a committed per-release baseline (the
+  first, from `claude-sonnet-5-5`, passed 15/15 for about $0.70); the release checklist now
+  includes the run. Development tool only; no runtime change.
 - Search normalization (Z3, #138): indexed text, queries and filters go through one shared
   `normalize_for_search()`. NFKC makes `h2o` find `H₂O`, `x2` find `x²`, `finding` find the
   ligature `ﬁnding` and ASCII find full-width forms; `remove_diacritics 2` folds stacked
