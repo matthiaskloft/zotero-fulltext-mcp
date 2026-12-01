@@ -74,7 +74,9 @@ Install each XPI in Zotero through Tools → Plugins → gear menu → Install P
 **Optional: the debug-bridge plugin.** A development plugin from the Better BibTeX project,
 separate from the regular Better BibTeX installation. You need it only for:
 
-- `find-pdf` (Zotero's "Find Available PDF") and `import-doi --with-pdf` without `--pdf-url`;
+- `find-pdf` (Zotero's "Find Available PDF"), `import-doi --with-pdf` (which runs it first, also
+  with `--pdf-url`), and any `zotero-write` plan with a find-PDF row: such a plan goes through the
+  plugin as a whole;
 - writes on Zotero 7 to 9, which have no local API writes;
 - `link-pdf` with files over 15 MB, which it prefers over the local API.
 

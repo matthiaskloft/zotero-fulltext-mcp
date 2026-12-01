@@ -308,7 +308,10 @@ class TestWritePathCheck:
                 raise key
             return key  # type: ignore[return-value]
 
-        with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=ping) as run,                 patch.object(writes, "stored_key", side_effect=stored):
+        with (
+            patch("zotero_pdf_text.bibtex.execute_javascript", return_value=ping) as run,
+            patch.object(writes, "stored_key", side_effect=stored),
+        ):
             result = _check_write_path(TestSetupCheck._caps(**caps))
         assert (result.name, result.required) == ("write_path", False)
         assert run.call_count == (0 if bridge is None or not caps.get("reachable", True) else 1)
@@ -325,6 +328,8 @@ class TestWritePathCheck:
         ({}, None, True, True, ["debug-bridge answers, writes go through it", "zotero-local-api authorize"]),
         ({}, None, None, False, ["no write access stored", "zotero-local-api authorize", "not configured"]),
         ({}, None, False, False, ["not answering", "find-pdf needs debug-bridge"]),
+        ({}, "k", False, True, ["local API with write access", "find-pdf needs debug-bridge (debug-bridge configured but not answering"]),
+        ({"server_id": None}, None, None, False, ["no server ID"]),
         (ZOTERO_9, None, True, True, ["writes go through it", "9.0.6 has no local API writes"]),
         (ZOTERO_9, None, None, False, ["none:", "script to run in Zotero by hand"]),
         (OFF, None, None, False, ["none:", "local API is off", "zotero-local-api authorize"]),

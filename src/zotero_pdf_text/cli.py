@@ -3046,12 +3046,17 @@ def _check_write_path(caps: LocalApiCapabilities) -> SetupCheckResult:
 
     if has_key:
         detail = f"Zotero's local API with write access; {find_pdf}"
+        if not bridge_ok and os.environ.get(_DEBUG_BRIDGE_TOKEN_ENV):
+            detail += f" ({bridge})"
         if bridge_ok:
             detail += ", and link-pdf uses it for files over 15 MB"
         return SetupCheckResult("write_path", True, detail, required=False)
     if caps.enabled and caps.writes_supported:
-        missing = key_problem or "no write access stored"
-        hint = f"{missing}; run `{writes.AUTHORIZE_COMMAND}` to write without a plugin"
+        if caps.server_id:
+            missing = key_problem or "no write access stored"
+            hint = f"{missing}; run `{writes.AUTHORIZE_COMMAND}` to write without a plugin"
+        else:
+            hint = "Zotero sent no server ID, so local API writes cannot be used"
         if bridge_ok:
             return SetupCheckResult("write_path", True, f"{bridge}, writes go through it; {hint}", required=False)
         return SetupCheckResult("write_path", False, f"{hint}; {bridge}; {find_pdf}", required=False)

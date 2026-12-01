@@ -920,7 +920,8 @@ for newly linked verified PDFs in one step.)
 
 ### Local API write access (Zotero 10)
 
-Zotero 10's local API takes every write except `find-pdf`, so debug-bridge is optional there
+Zotero 10's local API takes every write except `find-pdf`, so debug-bridge is optional there (a
+`zotero-write` plan with a find-PDF row still goes through debug-bridge as a whole)
 (plan: [zotero-local-api-spike.md](zotero-local-api-spike.md#debug-bridge-deprecation-plan)).
 `zotero-write apply` and `link-pdf` use it once you grant write access (see below); `import-doi`
 needs no key. Writes need a key that
