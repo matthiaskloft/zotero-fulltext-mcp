@@ -238,3 +238,7 @@ A typical evidence workflow is: search, inspect `matched_fields`, retrieve the r
 one the hit contained, then cite the human-readable title/creator/year/DOI (or citation key) while
 retaining the locator for traceability. The attachment key is a retrieval handle, not a
 bibliographic citation.
+
+Planned curation tools (#134) will ask for approval through MCP elicitation. How clients answer
+those forms, and what an answer does and does not prove, is measured in
+[elicitation-support.md](elicitation-support.md).
