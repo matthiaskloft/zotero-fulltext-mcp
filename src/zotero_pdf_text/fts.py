@@ -17,6 +17,12 @@ from ._atomic import replace_with_retry
 from .identity import extract_isbns, normalize_doi_identifier, normalize_isbn
 from .pages import PageMap, page_range, validate_page_map
 from .quality import detect_language, quality_signals_json, score_extraction
+from .search_text import (
+    SEARCH_NORMALIZATION_VERSION,
+    normalize_for_search,
+    normalize_with_offsets,
+    query_term_tokens,
+)
 from .zotero_db import read_only_uri
 
 
@@ -239,6 +245,15 @@ STEMMED_FTS_TABLE = "chunks_fts_stemmed"
 
 class StemmingUnavailableError(RuntimeError):
     """The index was built before the stemmed FTS table existed; a rebuild adds it."""
+
+
+# Present (one row, the normalization version) when the FTS columns hold normalize_for_search()
+# text (#138). An index built before has the source text in them; it stays searchable with the
+# query terms as typed, and a rebuild adds normalized matching.
+SEARCH_NORMALIZATION_TABLE = "search_normalization"
+FTS_TOKENIZER = "unicode61 remove_diacritics 2"
+
+
 # Added with structure-based chunking. Like the metadata columns that are not required, an index
 # built before them stays readable: it reports no pages (see _page_schema) and a rebuild adds them.
 PAGE_CHUNK_COLUMNS = ("page_start", "page_end", "heading_path")
@@ -419,7 +434,6 @@ def search_fts(
     near_distance = validate_near_distance(near_distance, search_mode)
     if attachment_key is not None and (field_terms or year_from is not None or year_to is not None):
         raise ValueError("attachment_key cannot be combined with author, title, citation_key or year filters")
-    match_query = _compose_match_query(terms, search_mode, field_terms, near_distance=near_distance)
     # A metadata-only match (field filter, no query) scores every chunk of a record on the same
     # metadata, so bm25 length normalization would pick an arbitrary chunk; take chunk 0, the
     # natural navigation start.
@@ -439,7 +453,6 @@ def search_fts(
             year_filter += " AND CAST(trim(m.year) AS INTEGER) <= ?"
             year_params += (year_to,)
     candidate_limit = min(MAX_SEARCH_CANDIDATES, max(limit * SEARCH_CANDIDATE_MULTIPLIER, MIN_SEARCH_CANDIDATES))
-    params: tuple[object, ...] = (match_query, *year_params, candidate_limit)
     attachment_filter = ""
     rank_filter = "WHERE record_rank = 1"
     con = connect_readonly(db_path)
@@ -450,6 +463,11 @@ def search_fts(
                 f"{db_path} was built before stemmed search existed. Rebuild it with "
                 "'zotero-pdf-text rebuild-index' to search with stemming."
             )
+        normalized = has_search_normalization(con)
+        if normalized:
+            terms, field_terms = _normalized_terms(terms, search_mode, field_terms)
+        match_query = _compose_match_query(terms, search_mode, field_terms, near_distance=near_distance)
+        params: tuple[object, ...] = (match_query, *year_params, candidate_limit)
         if attachment_key is not None:
             # Same lookup as get_fulltext, so hits resolve to the record retrieval will verify.
             record = con.execute(
@@ -530,7 +548,13 @@ def search_fts(
         ).fetchall()
         selected_rows = rows[:limit]
         chunk_facts_by_chunk_id = _chunk_facts_for_chunks(
-            con, match_query, [row["chunk_id"] for row in selected_rows], fts=fts
+            con,
+            match_query,
+            [row["chunk_id"] for row in selected_rows],
+            fts=fts,
+            snippet_windows=(
+                {row["chunk_id"]: row["body_match_marker"] for row in selected_rows} if normalized else None
+            ),
         )
     finally:
         con.close()
@@ -543,6 +567,8 @@ def search_fts(
         facts = chunk_facts_by_chunk_id[row_dict.pop("chunk_id")]
         row_dict["matched_fields"] = facts.matched_fields
         row_dict["chunk_sha256"] = facts.text_sha256
+        if facts.snippet is not None:
+            row_dict["snippet"] = facts.snippet
         row_dict["has_math"] = bool(row_dict["has_math"])
         results.append(SearchResult(**row_dict))
     return results
@@ -552,10 +578,17 @@ def search_fts(
 class _ChunkFacts:
     matched_fields: list[str]
     text_sha256: str
+    # Set when the indexed text was normalized: the FTS snippet re-cut from the source characters.
+    snippet: str | None = None
 
 
 def _chunk_facts_for_chunks(
-    con: sqlite3.Connection, match_query: str, chunk_ids: list[int], *, fts: str = "chunks_fts"
+    con: sqlite3.Connection,
+    match_query: str,
+    chunk_ids: list[int],
+    *,
+    fts: str = "chunks_fts",
+    snippet_windows: dict[int, str] | None = None,
 ) -> dict[int, _ChunkFacts]:
     """Compute precise matched_fields and a chunk content hash for already-selected chunks.
 
@@ -567,6 +600,9 @@ def _chunk_facts_for_chunks(
     The chunk hash is computed here rather than in a query of its own precisely because this one
     already reads `c.text` for exactly these rows: hashing rides along for free, and the ranking
     pass upstream keeps avoiding stored text entirely.
+
+    snippet_windows (normalized indexes only) maps a chunk to the snippet window FTS5 chose, marked
+    with char(2)/char(3) and without ellipses; the snippet is then rebuilt from the stored text.
     """
     if not chunk_ids:
         return {}
@@ -579,11 +615,11 @@ def _chunk_facts_for_chunks(
             highlight({fts}, 1, char(2), char(3)) AS creators_highlighted,
             highlight({fts}, 2, char(2), char(3)) AS text_highlighted,
             highlight({fts}, 3, char(2), char(3)) AS citation_key_highlighted,
-            m.title,
-            m.creators,
+            f.title,
+            f.creators,
             c.text AS stored_text,
             f.text AS indexed_text,
-            m.citation_key
+            f.citation_key
         FROM {fts} f
         JOIN chunks c ON c.chunk_id = f.chunk_id
         JOIN metadata m ON m.record_id = f.record_id
@@ -608,8 +644,89 @@ def _chunk_facts_for_chunks(
                 if row_dict[f"{field}_highlighted"] != row_dict[original_field]
             ],
             text_sha256=chunk_sha256(row_dict["stored_text"]),
+            snippet=(
+                _source_snippet(
+                    row_dict["stored_text"],
+                    row_dict["indexed_text"],
+                    row_dict["text_highlighted"],
+                    snippet_windows.get(row_dict["chunk_id"], ""),
+                )
+                if snippet_windows is not None
+                else None
+            ),
         )
     return result
+
+
+_HIGHLIGHT_OPEN, _HIGHLIGHT_CLOSE = "", ""
+
+
+def _strip_highlight(marked: str) -> tuple[str, list[tuple[int, int]]]:
+    """Remove char(2)/char(3) highlight markers; return the text and the marked spans in it."""
+    plain: list[str] = []
+    spans: list[tuple[int, int]] = []
+    length = 0
+    open_at: int | None = None
+    for char in marked:
+        if char == _HIGHLIGHT_OPEN:
+            open_at = length
+        elif char == _HIGHLIGHT_CLOSE:
+            if open_at is not None:
+                spans.append((open_at, length))
+            open_at = None
+        else:
+            plain.append(char)
+            length += 1
+    return "".join(plain), spans
+
+
+def _source_snippet(stored_text: str, indexed_text: str, highlighted: str, window: str) -> str | None:
+    """Rebuild a snippet from the source characters of a chunk whose FTS text was normalized.
+
+    FTS5 cuts snippets from the column it indexed, which holds normalize_for_search() text: H2O
+    for H₂O, bigrams for CJK. The window FTS5 chose is mapped back through the normalization's
+    offsets, so the snippet quotes the source. None keeps FTS5's own snippet: when normalization
+    changed nothing (it is then already the source text), or when the mapping cannot be
+    reproduced exactly (marker characters in the text, or image markup that only the whole record
+    could identify).
+    """
+    if _HIGHLIGHT_OPEN in indexed_text or _HIGHLIGHT_CLOSE in indexed_text:
+        return None
+    source = fts_body_text(stored_text, 0, image_markup_spans(stored_text))
+    if source == indexed_text:
+        return None
+    normalized, starts, ends = normalize_with_offsets(source)
+    plain, spans = _strip_highlight(highlighted)
+    window_plain, _ = _strip_highlight(window)
+    if normalized != indexed_text or plain != normalized or not window_plain.strip():
+        return None
+    lo = plain.find(window_plain)
+    if lo < 0:
+        return None
+    hi = lo + len(window_plain)
+    source_lo = min(starts[lo:hi])
+    source_hi = max(ends[lo:hi])
+    marks: list[tuple[int, int]] = []
+    for span_lo, span_hi in spans:
+        span_lo, span_hi = max(span_lo, lo), min(span_hi, hi)
+        if span_lo >= span_hi:
+            continue
+        mark = (min(starts[span_lo:span_hi]), max(ends[span_lo:span_hi]))
+        if mark[0] >= mark[1]:
+            continue
+        # Overlapping CJK bigrams map to overlapping source spans; mark their union once.
+        if marks and mark[0] <= marks[-1][1]:
+            marks[-1] = (marks[-1][0], max(marks[-1][1], mark[1]))
+        else:
+            marks.append(mark)
+    pieces = [" ... " if source[:source_lo].strip() else ""]
+    cursor = source_lo
+    for mark_lo, mark_hi in marks:
+        pieces += [source[cursor:mark_lo], "[", source[mark_lo:mark_hi], "]"]
+        cursor = mark_hi
+    pieces.append(source[cursor:source_hi])
+    pieces.append(" ... " if source[source_hi:].strip() else "")
+    return "".join(pieces)
 
 
 def check_locator_freshness(
@@ -1234,6 +1351,9 @@ class IndexStatistics(TypedDict):
     # Whether the stemmed FTS table exists. It is part of schema_current, reported on its own so
     # a caller can name the right fix: a plain rebuild adds it, no Zotero metadata refresh needed.
     stemmed_search: bool
+    # Whether the FTS text went through normalize_for_search() (NFKC, CJK bigrams). Like
+    # stemmed_search, part of schema_current and added by a plain rebuild.
+    search_normalization: bool
 
 
 _GROUPED_STATISTIC_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -1292,10 +1412,12 @@ def index_statistics(
         # as "unscored" and say the schema is not current, rather than failing the whole summary.
         columns = {row[1] for row in con.execute("PRAGMA table_info(metadata)").fetchall()}
         stemmed_search = has_stemmed_index(con)
+        search_normalization = has_search_normalization(con)
         schema_current = (
             set(DERIVED_COLUMNS + ZOTERO_TEXT_COLUMNS + ZOTERO_JSON_COLUMNS) <= columns
             and _page_schema(con)
             and stemmed_search
+            and search_normalization
         )
         populated = (
             int(con.execute("SELECT COUNT(*) FROM metadata WHERE item_type != ''").fetchone()[0])
@@ -1329,6 +1451,7 @@ def index_statistics(
         "schema_current": schema_current,
         "zotero_metadata_populated": populated,
         "stemmed_search": stemmed_search,
+        "search_normalization": search_normalization,
     }
 
 
@@ -1481,7 +1604,7 @@ def _create_schema(con: sqlite3.Connection) -> None:
             citation_key,
             record_id UNINDEXED,
             chunk_id UNINDEXED,
-            tokenize='unicode61'
+            tokenize='unicode61 remove_diacritics 2'
         );
         CREATE VIRTUAL TABLE chunks_fts_stemmed USING fts5(
             title,
@@ -1491,10 +1614,12 @@ def _create_schema(con: sqlite3.Connection) -> None:
             record_id UNINDEXED,
             chunk_id UNINDEXED,
             content='chunks_fts',
-            tokenize='porter unicode61'
+            tokenize='porter unicode61 remove_diacritics 2'
         );
         """
     )
+    con.execute(f"CREATE TABLE {SEARCH_NORMALIZATION_TABLE} (version TEXT NOT NULL)")
+    con.execute(f"INSERT INTO {SEARCH_NORMALIZATION_TABLE} (version) VALUES (?)", (SEARCH_NORMALIZATION_VERSION,))
 
 
 def _insert_metadata(con: sqlite3.Connection, record: dict[str, object]) -> int:
@@ -1760,10 +1885,10 @@ def _insert_chunk(
     chunk_id = int(cast(int, cursor.lastrowid))
     fts_row = (
         chunk_id,
-        _string(record.get("title")),
-        _string(record.get("creators")),
-        fts_body_text(text, start_char, image_spans),
-        _string(record.get("citation_key")),
+        normalize_for_search(_string(record.get("title"))),
+        normalize_for_search(_string(record.get("creators"))),
+        normalize_for_search(fts_body_text(text, start_char, image_spans)),
+        normalize_for_search(_string(record.get("citation_key"))),
         record_id,
         chunk_id,
     )
@@ -1785,6 +1910,16 @@ def _insert_pages(con: sqlite3.Connection, record_id: int, text: str, page_map: 
             "INSERT INTO pages (record_id, page, start_char, end_char, text) VALUES (?, ?, ?, ?, ?)",
             (record_id, page, start_char, end_char, text[start_char:end_char]),
         )
+
+
+def has_search_normalization(con: sqlite3.Connection) -> bool:
+    """Whether this index's FTS columns hold normalize_for_search() text (built after #138)."""
+    return (
+        con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (SEARCH_NORMALIZATION_TABLE,)
+        ).fetchone()
+        is not None
+    )
 
 
 def has_stemmed_index(con: sqlite3.Connection) -> bool:
@@ -2032,14 +2167,41 @@ def _terms_for_mode(terms: list[str], search_mode: str, *, stemming: bool = Fals
     return terms
 
 
+def _normalized_term(term: str) -> str:
+    """A validated query or filter term rewritten for an index built with normalize_for_search().
+
+    The result is still one FTS5 phrase (see _quote_term): its tokens separated by spaces, with a
+    trailing PREFIX_MARKER when the user asked for a prefix or the term ends in a single CJK
+    character. A term that normalizes to no word at all is kept as typed.
+    """
+    prefix = term.endswith(PREFIX_MARKER)
+    tokens, single_cjk_last = query_term_tokens(term.removesuffix(PREFIX_MARKER))
+    if not tokens:
+        return term
+    return " ".join(tokens) + (PREFIX_MARKER if prefix or single_cjk_last else "")
+
+
+def _normalized_terms(
+    terms: list[str], search_mode: str, field_terms: dict[str, list[str]]
+) -> tuple[list[str], dict[str, list[str]]]:
+    terms = [_normalized_term(term) for term in terms]
+    if search_mode == "phrase" and terms:
+        # As in _terms_for_mode: FTS5 takes a prefix only at the end of the phrase.
+        terms = [term.removesuffix(PREFIX_MARKER) for term in terms[:-1]] + terms[-1:]
+    return terms, {name: [_normalized_term(word) for word in words] for name, words in field_terms.items()}
+
+
 @functools.lru_cache(maxsize=1024)
 def _fts_tokens(term: str, stemming: bool) -> str:
-    """The token(s) FTS5 indexes for term, from SQLite's own tokenizer (case, diacritics, stem)."""
-    tokenizer = "porter unicode61" if stemming else "unicode61"
+    """The token(s) FTS5 indexes for term, from SQLite's own tokenizer (case, diacritics, stem).
+
+    Assumes the current index format: the term goes through normalize_for_search() first.
+    """
+    tokenizer = f"porter {FTS_TOKENIZER}" if stemming else FTS_TOKENIZER
     with contextlib.closing(sqlite3.connect(":memory:")) as con:
         con.execute(f"CREATE VIRTUAL TABLE t USING fts5(x, tokenize='{tokenizer}')")
         con.execute("CREATE VIRTUAL TABLE v USING fts5vocab(t, 'instance')")
-        con.execute("INSERT INTO t(x) VALUES (?)", (term,))
+        con.execute("INSERT INTO t(x) VALUES (?)", (normalize_for_search(term),))
         return " ".join(str(row[0]) for row in con.execute("SELECT term FROM v ORDER BY offset"))
 
 
@@ -2124,7 +2286,7 @@ def _validate_search_request(
 
 
 def _quote_term(term: str) -> str:
-    r"""One FTS5 phrase for a term: quoted (terms are \w+, so no quote can occur), "*" kept outside."""
+    r"""One FTS5 phrase for a term: quoted (terms are \w+ words, so no quote can occur), "*" kept outside."""
     if term.endswith(PREFIX_MARKER):
         return '"' + term.removesuffix(PREFIX_MARKER) + '"' + PREFIX_MARKER
     return '"' + term + '"'
@@ -2160,7 +2322,7 @@ def _compose_match_query(
     if terms:
         parts.append(f"text : ({_match_query(terms, search_mode, near_distance=near_distance)})")
     for name, words in field_terms.items():
-        quoted = " AND ".join('"' + word + '"' for word in words)
+        quoted = " AND ".join(_quote_term(word) for word in words)
         parts.append(f"{_FILTER_COLUMNS[name]} : ({quoted})")
     return " AND ".join(f"({part})" for part in parts)
 

@@ -1841,6 +1841,7 @@ class IndexStatsCliTests(unittest.TestCase):
 
         refresh = "--refresh-zotero-metadata"
         plain = "predates stemmed search"
+        normalization = "predates normalized search matching"
         cases = [
             (dict(schema_current=True, stemmed_search=True), None),
             # Only the stemmed table is missing: a plain rebuild, no Zotero metadata refresh.
@@ -1849,6 +1850,9 @@ class IndexStatsCliTests(unittest.TestCase):
             (dict(schema_current=False, stemmed_search=False, zotero_metadata_populated=1), refresh),
             # A payload from before stemmed_search existed keeps the old behaviour.
             (dict(schema_current=False), refresh),
+            # Only search normalization is missing: a plain rebuild as well.
+            (dict(schema_current=False, stemmed_search=True, search_normalization=False), normalization),
+            (dict(schema_current=False, stemmed_search=False, search_normalization=False), plain),
         ]
         for overrides, expected in cases:
             with self.subTest(overrides=overrides):
@@ -1859,6 +1863,7 @@ class IndexStatsCliTests(unittest.TestCase):
                 printed = out.getvalue()
                 self.assertEqual(refresh in printed, expected == refresh)
                 self.assertEqual(plain in printed, expected == plain)
+                self.assertEqual(normalization in printed, expected == normalization)
 
     def test_index_stats_reports_the_generation_it_read(self):
         code, stdout, stderr, _ = self._run(["index-stats"])

@@ -2568,11 +2568,12 @@ def _print_index_statistics(report: IndexStatistics) -> None:
     print("")
     print(str(report["scope_note"]))
     print(f"Records with Zotero fields: {report['zotero_metadata_populated']} of {report['records']}")
-    # schema_current also covers the stemmed search table, which a plain rebuild adds without
-    # touching Zotero; only missing fields or scores need the metadata refresh.
+    # schema_current also covers the stemmed search table and search normalization, which a plain
+    # rebuild adds without touching Zotero; only missing fields or scores need the metadata refresh.
     stemmed_search = bool(report.get("stemmed_search", True))
+    search_normalization = bool(report.get("search_normalization", True))
     fields_stale = report["zotero_metadata_populated"] < report["records"] or (
-        not report["schema_current"] and stemmed_search
+        not report["schema_current"] and stemmed_search and search_normalization
     )
     if fields_stale:
         print(
@@ -2583,6 +2584,11 @@ def _print_index_statistics(report: IndexStatistics) -> None:
         print(
             "This index predates stemmed search; run 'zotero-pdf-text rebuild-index' to enable "
             "--stemming (no Zotero metadata refresh needed)."
+        )
+    elif not search_normalization:
+        print(
+            "This index predates normalized search matching (subscripts, ligatures, CJK substrings); run "
+            "'zotero-pdf-text rebuild-index' to add it (no Zotero metadata refresh needed)."
         )
 
 

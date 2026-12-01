@@ -509,6 +509,7 @@ class IndexSnapshotStats(TypedDict):
     schema_current: bool
     zotero_metadata_populated: int
     stemmed_search: bool
+    search_normalization: bool
 
 
 class LibraryHealth(TypedDict):
@@ -1534,7 +1535,9 @@ def guide_response(
             "passage. schema_current false means the index predates newer fields and needs a rebuild; "
             "zotero_metadata_populated counts records that hold Zotero fields, and is 0 until a "
             "metadata refresh has run. stemmed_search false means stemming=true searches answer "
-            "stemming_unavailable until a plain rebuild-index."
+            "stemming_unavailable until a plain rebuild-index. search_normalization false means the "
+            "index predates normalized matching: H2O does not find H₂O, ligatures, full-width forms "
+            "and CJK substrings do not match, until a plain rebuild-index."
         )
     elif topic == "writes":
         text = (
@@ -1771,6 +1774,7 @@ def _index_snapshot_stats(db_path: Path) -> IndexSnapshotStats:
         schema_current=stats["schema_current"],
         zotero_metadata_populated=stats["zotero_metadata_populated"],
         stemmed_search=stats["stemmed_search"],
+        search_normalization=stats["search_normalization"],
     )
 
 

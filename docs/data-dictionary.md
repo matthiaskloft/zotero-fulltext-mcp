@@ -351,7 +351,10 @@ contains:
 - `metadata`: one record per indexed attachment
 - `chunks`: bounded text chunks with character ranges
 - `chunks_fts`: FTS5 search table over title, creators, citation key, and chunk text
-  (`unicode61` tokenizer: case- and diacritic-insensitive, no stemming)
+  (`unicode61 remove_diacritics 2` tokenizer: case- and diacritic-insensitive, no stemming). Its
+  columns hold search-normalized text, see "Search normalization" below.
+- `search_normalization`: one row naming the normalization the FTS columns went through
+  (`nfkc-cjk-bigram-1`). Absent from indexes built before it.
 - `chunks_fts_stemmed`: the same columns and rowids tokenized with `porter unicode61` (English
   Porter stemmer), used only by `stemming=true` searches. It is an external-content table
   (`content='chunks_fts'`), so it stores an index but no second copy of the text, and snippets
@@ -360,6 +363,42 @@ contains:
   until a rebuild. `index-stats --json` and MCP `library_status` report `stemmed_search: false`,
   and plain `index-stats` says a plain `rebuild-index` is enough. Prefix terms (`*`) are refused with stemming, because FTS5 would
   stem the partial word. On synthetic text it added about 18% to the index file.
+
+### Search normalization
+
+Indexed FTS text and every query term and filter go through one function,
+`normalize_for_search()` in `search_text.py`, so both sides of a match are normalized the same way
+(#138, for parity with Zotero 10's search):
+
+- **NFKC.** Compatibility characters become their plain forms: `H₂O` → `H2O`, `x²` → `x2`, the
+  ligature `ﬁ` → `fi`, full-width `ＡＢＣ１２３` → `ABC123`. It is applied per character cluster,
+  so each normalized character maps back to the source characters it came from.
+- **CJK bigrams.** `unicode61` has no word segmentation for Chinese, Japanese or Korean and would
+  index a whole run of Han, kana or Hangul as one token. Each run is indexed as its overlapping
+  bigrams followed by its last character (`東京都` → `東京 京都 都`), as Zotero's own
+  `fulltextContentCJK` table uses CJK 2-grams. A query run of two or more characters becomes the
+  ordered phrase of its bigrams, so `京都` and `東京都` match inside `東京都庁` but `京東` does
+  not. A one-character query run is a prefix query, which matches every bigram that starts with
+  it; the trailing single character makes that cover the last character of a run too. A `phrase`
+  search across query words separated by a space (`東京 都庁`) does not match text where they
+  are adjacent without one; write the run without the space.
+- **Diacritics.** `remove_diacritics 2` also folds letters with stacked diacritics
+  (Vietnamese `ộ` → `o`), which level 1 leaves alone.
+- Typographic quotes, dashes and apostrophes need no mapping: `unicode61` already treats them as
+  separators, so `it's` and `it’s` both index as `it`, `s`.
+
+`chunks.text`, `pages.text`, character offsets, `chunk_sha256` and `markdown_sha256` keep the
+source characters, so locators issued before a rebuild stay valid. Snippets are cut from the
+source text too: FTS5 picks the window on the normalized column, and search maps that window
+and its highlights back through the normalization's offsets. A snippet that cannot be mapped
+exactly (image markup that only the whole record identifies, or control characters FTS5 uses
+as markers) falls back to the normalized text. A one-character CJK query highlights the bigram
+it matched.
+
+An index built before normalization has no `search_normalization` table. Its queries keep the
+old, unnormalized matching, `schema_current` is false, `index-stats --json` and MCP
+`library_status` report `search_normalization: false`, and plain `index-stats` says a plain
+`rebuild-index` adds it (no Zotero metadata refresh needed).
 
 `metadata` also stores Zotero fields the first schema dropped. All are optional: a record or index
 without them holds empty values, never a guess, and a reader opens an older index with these
@@ -442,7 +481,8 @@ and the result limit:
   characters) and requires all of its words in that one column, in any order, and the
   column is flat, so `John Smith` matches a paper by `Jane Smith; John Doe`. Matching is whole-word only (`Kah` does not match
   `Kahneman`), case-insensitive and diacritic-insensitive under `unicode61` (`muller` matches
-  `Müller`; `Mueller` does not). The `citation_key` filter therefore differs from the
+  `Müller`; `Mueller` does not), and normalized like the indexed text (`h2o` matches `H₂O`; a
+  CJK filter word matches as a substring, see "Search normalization"). The `citation_key` filter therefore differs from the
   case-sensitive exact `lookup_citation_key`.
 - When any field filter is present, the query is restricted to the body `text` column and may be
   omitted. `search_mode` applies to the query only. `matched_fields` includes the filtered

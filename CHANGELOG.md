@@ -7,6 +7,13 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Search normalization (Z3, #138): indexed text, queries and filters go through one shared
+  `normalize_for_search()`. NFKC makes `h2o` find `H₂O`, `x2` find `x²`, `finding` find the
+  ligature `ﬁnding` and ASCII find full-width forms; `remove_diacritics 2` folds stacked
+  diacritics; Chinese, Japanese and Korean text is indexed as bigrams, so CJK substrings match.
+  Stored text, offsets, hashes and snippets keep the source characters. Needs a plain
+  `rebuild-index`; until then the old matching stays and `library_status`/`index-stats` report
+  `search_normalization: false`.
 - Elicitation probe for curation (#134 WP0): `tools/elicitation_probe.py`, a stand-alone MCP
   server that logs how a client answers an approval form, and the measured support matrix in
   `docs/elicitation-support.md`. Headless Claude Code and Codex never approve. A Claude Code
