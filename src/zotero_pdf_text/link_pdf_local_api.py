@@ -168,6 +168,9 @@ def _local_path(endpoint: str, key: str) -> str | None:
     url = urllib.parse.urlsplit(body.decode("utf-8", errors="replace").strip())
     if status != 200 or url.scheme != "file":
         return None
+    # A file on a network share (\\server\share) keeps its host in netloc, as in install_health.
+    if url.netloc and url.netloc != "localhost":
+        return urllib.request.url2pathname(f"//{url.netloc}{url.path}")
     return urllib.request.url2pathname(url.path)
 
 

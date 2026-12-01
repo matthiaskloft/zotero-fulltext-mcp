@@ -309,3 +309,17 @@ def test_a_large_file_stops_when_debug_bridge_timed_out(zotero: tuple[FakeZotero
     with patch("zotero_pdf_text.link_pdf_local_api.LARGE_FILE_BYTES", 10),             patch("zotero_pdf_text.bibtex.execute_javascript", return_value=timed_out):
         result = link_local_pdf(PARENT, str(pdf), debug_bridge_endpoint=bridge)
     assert (result.via, result.outcome) == ("debug_bridge", "unknown") and fake.uploads == {}
+
+
+@pytest.mark.parametrize("url, expected", [
+    ("file://fileserver/papers/My%20paper.pdf", "//fileserver/papers/My paper.pdf"),
+    ("file:///tmp/papers/paper.pdf", "/tmp/papers/paper.pdf"),
+    ("file://localhost/tmp/paper.pdf", "/tmp/paper.pdf"),
+])
+def test_file_urls_keep_a_network_share_host(url: str, expected: str) -> None:
+    from urllib.request import url2pathname
+
+    from zotero_pdf_text import link_pdf_local_api
+
+    with patch("zotero_pdf_text.zotero_local_api._request", return_value=(200, {}, url.encode())):
+        assert link_pdf_local_api._local_path("http://127.0.0.1:9/api", "LINKED01") == url2pathname(expected)
