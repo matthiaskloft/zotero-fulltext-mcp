@@ -10,8 +10,8 @@ MD5 computed beforehand, so the upload's final "modify" lands inside ZotMoov's d
 a large file can outlast the delay; `bibtex.link_local_pdf` sends files above
 `LARGE_FILE_BYTES` to debug-bridge first.
 
-Outcomes, in `link-pdf --url`'s words: ``attached`` (a new linked file replaced the stored copy;
-its key is final), ``unsettled`` (the stored copy was still there when the wait ended; ZotMoov
+Outcomes, in `link-pdf --url`'s words: ``attached`` (a new linked file whose content has the
+uploaded file's MD5 replaced the stored copy; its key is final, its path absolute), ``unsettled`` (the stored copy was still there when the wait ended; ZotMoov
 may move it later, so the key can change), ``unknown`` (a write got no answer: check Zotero,
 never rerun) and ``error`` (nothing attached). The source file is copied, never removed.
 """
@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -110,23 +111,27 @@ def link_via_local_api(
     upload_seconds = time.monotonic() - started
 
     deadline = time.monotonic() + settle
-    children: list[dict[str, str]] = []
+    rejected: set[str] = set()  # new linked files that are not this upload (another attachment's move)
     while True:
         try:
             children = zotero_local_api.list_file_attachments(parent_key, endpoint)
         except zotero_local_api.LocalApiUnavailable:
             children = []  # a read can fail while ZotMoov swaps the attachment; try again
-        if children:
-            new_linked = [c["key"] for c in children if c["key"] not in before and c["link_mode"] == "linked_file"]
-            stored_left = any(c["key"] == attachment_key for c in children)
-            if new_linked:
-                warning = ""
-                if stored_left:
-                    warning = (f"ZotMoov copied the file and kept the stored copy too ({attachment_key}); "
-                               "its file behaviour is probably set to copy.")
-                path = _linked_path(endpoint, new_linked[0])
-                return result("attached", ok=True, key=new_linked[0], path=path, moved=True, warning=warning,
-                              message=f"Uploaded in {upload_seconds:.1f} s; ZotMoov moved it into its folder.")
+        stored_left = any(c["key"] == attachment_key for c in children)
+        for candidate in [c["key"] for c in children
+                          if c["key"] not in before | rejected and c["link_mode"] == "linked_file"]:
+            path = _local_path(endpoint, candidate)
+            if path is None:
+                continue  # not readable yet; look again on the next round
+            if _md5_of(path) != md5:
+                rejected.add(candidate)
+                continue
+            warning = ""
+            if stored_left:
+                warning = (f"ZotMoov copied the file and kept the stored copy too ({attachment_key}); "
+                           "its file behaviour is probably set to copy.")
+            return result("attached", ok=True, key=candidate, path=path, moved=True, warning=warning,
+                          message=f"Uploaded in {upload_seconds:.1f} s; ZotMoov moved it into its folder.")
         if time.monotonic() >= deadline:
             break
         time.sleep(poll)
@@ -151,12 +156,30 @@ def _get(endpoint: str, path: str) -> dict[str, Any]:
     return {**data, "version": entry.get("version", data.get("version"))}
 
 
-def _linked_path(endpoint: str, key: str) -> str:
-    """The linked file's stored path (`attachments:<name>` when inside the base directory)."""
+def _local_path(endpoint: str, key: str) -> str | None:
+    """The attachment's file on this machine, from `items/<key>/file/view/url` (a file:// URL)."""
     try:
-        return str(_get(endpoint, f"users/0/items/{key}").get("path") or "")
+        status, _, body = zotero_local_api._request(
+            zotero_local_api._url(endpoint, f"users/0/items/{key}/file/view/url"),
+            zotero_local_api.LOCAL_API_TIMEOUT_SECONDS,
+        )
     except zotero_local_api.LocalApiUnavailable:
-        return ""
+        return None
+    url = urllib.parse.urlsplit(body.decode("utf-8", errors="replace").strip())
+    if status != 200 or url.scheme != "file":
+        return None
+    return urllib.request.url2pathname(url.path)
+
+
+def _md5_of(path: str) -> str | None:
+    digest = hashlib.md5()  # noqa: S324 -- compared with the MD5 Zotero checked on upload
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def _check_zotero(parent_key: str) -> str:

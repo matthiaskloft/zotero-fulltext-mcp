@@ -119,7 +119,8 @@ Implement the `zotero_local_api.py` client from #135's plan, with three changes 
   401), Always Allow, creation, retry, trash and a stale-version PATCH.
 - **`link-pdf --file` (done, upload path).** `link_pdf_local_api.py` creates a stored
   attachment and uploads the file at once (MD5 computed first), then watches for ZotMoov's
-  linked replacement (`attached`) for up to 15 s (`unsettled` otherwise); a refused upload
+  linked replacement (`attached`: a new linked file whose content has the uploaded MD5, read
+  through `items/<key>/file/view/url`) for up to 15 s (`unsettled` otherwise); a refused upload
   erases the empty attachment, an unanswered one is `unknown`. Live parity on 10.0.8: the final
   attachment (link mode, folder, file name, title, content type) matches the debug-bridge path.
   A 10 MB file uploads in 1.7 s and is moved at ZotMoov's default delay; a 30 MB file goes to

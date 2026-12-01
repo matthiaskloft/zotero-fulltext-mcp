@@ -24,7 +24,10 @@ PARENT = "PARENTKY"
 class FakeZotero:
     """Items in memory; ``zotmoov`` is "move", "copy" or "off" and acts when a file is registered."""
 
-    def __init__(self) -> None:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.files: dict[str, Path] = {}  # attachment key -> its file on disk
+        self.stranger = False  # another attachment's move lands under the parent during the wait
         self.items: dict[str, dict[str, Any]] = {PARENT: {"key": PARENT, "itemType": "journalArticle", "version": 1}}
         self.zotmoov = "move"
         self.uploads: dict[str, dict[str, Any]] = {}
@@ -37,22 +40,33 @@ class FakeZotero:
         return [{"key": k, "version": d["version"], "data": d} for k, d in self.items.items()
                 if d.get("parentItem") == PARENT]
 
-    def registered(self, key: str, filename: str) -> None:
-        self.items[key]["filename"] = filename
-        if self.zotmoov == "off":
-            return
+    def _linked(self, content: bytes) -> str:
         self.counter += 1
         linked = f"LINKED{self.counter:02d}"
+        path = self.folder / f"Moved-{self.counter}.pdf"
+        path.write_bytes(content)
+        self.files[linked] = path
         self.items[linked] = {"key": linked, "itemType": "attachment", "parentItem": PARENT, "version": 9,
                               "linkMode": "linked_file", "contentType": "application/pdf",
-                              "path": "attachments:Moved.pdf"}
+                              "path": f"attachments:{path.name}"}
+        return linked
+
+    def registered(self, key: str, filename: str, content: bytes) -> None:
+        self.items[key]["filename"] = filename
+        if self.stranger:
+            self._linked(b"%PDF-1.4 someone else's paper")
+        if self.zotmoov == "off":
+            return
+        self._linked(content)
         if self.zotmoov == "move":
             del self.items[key]
 
 
 @pytest.fixture
 def zotero(tmp_path: Path) -> Iterator[tuple[FakeZotero, str]]:
-    fake = FakeZotero()
+    folder = tmp_path / "linked"
+    folder.mkdir()
+    fake = FakeZotero(folder)
 
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, status: int, payload: Any = "") -> None:
@@ -75,6 +89,11 @@ def zotero(tmp_path: Path) -> Iterator[tuple[FakeZotero, str]]:
                 return self._reply(200, "ok")
             if path == f"/api/users/0/items/{PARENT}/children":
                 return self._reply(200, fake.children())
+            if path.endswith("/file/view/url"):
+                key = path.split("/")[-4]
+                if key in fake.files:
+                    return self._reply(200, fake.files[key].resolve().as_uri())
+                return self._reply(404, "Not found")
             key = path.rsplit("/", 1)[-1]
             if path.startswith("/api/users/0/items/") and key in fake.items:
                 data = fake.items[key]
@@ -92,7 +111,7 @@ def zotero(tmp_path: Path) -> Iterator[tuple[FakeZotero, str]]:
                 upload = fake.uploads[path.rsplit("/", 1)[-1]]
                 if fake.refuse_bytes or hashlib.md5(body).hexdigest() != upload["md5"]:  # noqa: S324
                     return self._reply(400, "File MD5 does not match expected")
-                upload["uploaded"] = True
+                upload["uploaded"], upload["content"] = True, body
                 return self._reply(201)
             if path.endswith("/file"):
                 key = path.split("/")[-2]
@@ -102,7 +121,7 @@ def zotero(tmp_path: Path) -> Iterator[tuple[FakeZotero, str]]:
                         return self._reply(fake.register_status, "boom")
                     upload = fake.uploads[form["upload"]]
                     assert upload["uploaded"] and self.headers["If-None-Match"] == "*"
-                    fake.registered(key, upload["filename"])
+                    fake.registered(key, upload["filename"], upload["content"])
                     return self._reply(204)
                 upload_key = f"U{len(fake.uploads):031d}"
                 fake.uploads[upload_key] = {**form, "uploaded": False}
@@ -149,7 +168,8 @@ def test_upload_then_zotmoov_move_is_attached(zotero: tuple[FakeZotero, str], pd
     result, script = _link(bridge, pdf)
     script.assert_not_called()
     assert (result.ok, result.outcome, result.via, result.moved) == (True, "attached", "local_api", True)
-    assert (result.key, result.attachment_key, result.path) == ("LINKED01", "LINKED01", "attachments:Moved.pdf")
+    assert (result.key, result.attachment_key) == ("LINKED01", "LINKED01")
+    assert Path(result.path) == (fake.folder / "Moved-1.pdf").resolve()  # absolute, like debug-bridge
     [upload] = fake.uploads.values()
     assert upload["md5"] == hashlib.md5(pdf.read_bytes()).hexdigest()  # noqa: S324
     assert upload["filename"] == "paper.pdf" and int(upload["mtime"]) > 10_000_000_000  # milliseconds
@@ -254,3 +274,38 @@ def test_a_large_file_with_neither_path_asks_debug_bridge_once(zotero: tuple[Fak
     script.assert_called_once()
     assert (result.ok, result.via, result.outcome) == (False, "debug_bridge", "error")
     assert writes.AUTHORIZE_COMMAND in result.local_api_error
+
+
+def test_an_unrelated_linked_file_is_not_taken_for_this_upload(zotero: tuple[FakeZotero, str], pdf: Path) -> None:
+    fake, bridge = zotero
+    fake.stranger, fake.zotmoov = True, "off"
+    result, _ = _link(bridge, pdf)
+    assert (result.outcome, result.moved) == ("unsettled", False)  # the stranger's key is not reported
+    assert result.key != "LINKED01"
+
+
+def test_the_matching_file_wins_over_an_unrelated_one(zotero: tuple[FakeZotero, str], pdf: Path) -> None:
+    fake, bridge = zotero
+    fake.stranger = True
+    result, _ = _link(bridge, pdf)
+    assert (result.outcome, result.key) == ("attached", "LINKED02")
+
+
+@pytest.mark.parametrize("error", ["HTTP 401: Unauthorized", "HTTP 404: Not Found", "HTTP 403: Forbidden"])
+def test_a_large_file_uploads_when_debug_bridge_refuses_before_running(
+    zotero: tuple[FakeZotero, str], pdf: Path, error: str
+) -> None:
+    fake, bridge = zotero
+    refused = JavaScriptResult(ok=False, result=None, error=error, endpoint=bridge)
+    with patch("zotero_pdf_text.link_pdf_local_api.LARGE_FILE_BYTES", 10),             patch("zotero_pdf_text.link_pdf_local_api.SETTLE_SECONDS", 1.0),             patch("zotero_pdf_text.link_pdf_local_api.POLL_SECONDS", 0.05),             patch("zotero_pdf_text.bibtex.execute_javascript", return_value=refused):
+        result = link_local_pdf(PARENT, str(pdf), debug_bridge_endpoint=bridge)
+    assert (result.via, result.outcome) == ("local_api", "attached")
+
+
+def test_a_large_file_stops_when_debug_bridge_timed_out(zotero: tuple[FakeZotero, str], pdf: Path) -> None:
+    fake, bridge = zotero
+    timed_out = JavaScriptResult(ok=False, result=None, error="debug-bridge did not answer", endpoint=bridge,
+                                 timed_out=True)
+    with patch("zotero_pdf_text.link_pdf_local_api.LARGE_FILE_BYTES", 10),             patch("zotero_pdf_text.bibtex.execute_javascript", return_value=timed_out):
+        result = link_local_pdf(PARENT, str(pdf), debug_bridge_endpoint=bridge)
+    assert (result.via, result.outcome) == ("debug_bridge", "unknown") and fake.uploads == {}

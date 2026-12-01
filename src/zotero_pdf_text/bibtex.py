@@ -633,6 +633,15 @@ class LinkPdfResult:
         return asdict(self)
 
 
+def _bridge_never_ran(error: str) -> bool:
+    """True when a debug-bridge error proves the script did not run inside Zotero.
+
+    Unreachable (nothing reached Zotero), or refused before execution: 401/403 (missing or wrong
+    token) and 404 (plugin not installed). A timeout or any answer from the script is not.
+    """
+    return error.startswith("debug-bridge unreachable") or re.match(r"HTTP (401|403|404)(?!\d)", error) is not None
+
+
 def link_local_pdf(
     parent_key: str,
     file_path: str,
@@ -672,7 +681,7 @@ def link_local_pdf(
             # The upload could outlast ZotMoov's auto-move delay; debug-bridge moves directly.
             bridged = link_local_pdf(parent_key, file_path, debug_bridge_endpoint=debug_bridge_endpoint,
                                      debug_bridge_token=debug_bridge_token, local_api=False)
-            if not bridged.error.startswith("debug-bridge unreachable"):
+            if not _bridge_never_ran(bridged.error):
                 bridged.local_api_error = "file larger than ZotMoov's auto-move window allows; used debug-bridge"
                 return bridged
             local_api_error = bridged.error
