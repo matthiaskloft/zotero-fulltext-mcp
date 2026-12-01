@@ -216,6 +216,19 @@ container has no internet):
 - Compared with "Add by Identifier": no `libraryCatalog`, no CSL JSON control-character fix, and
   no automatic open-access PDF (the import saves without downloading files).
 
+`zotero-write apply` uses the same import for `metadata_strategy: zotero_identifier` rows on its
+local API path (`zotero_write_local_api._import`). Where the script's item lands in the library
+root, the connector saves into the selected collection, so the item's collections are then
+cleared with a local API `PATCH`. `/connector/updateSession` with an `L<id>` target would also
+empty them (`SaveSession._updateItems` sets `collection ? [collection.id] : []`), but
+`SaveSession.update` first selects the target in the user's collections pane and then the item,
+so it would switch the user's view; the PATCH does not. A lookup with nothing to import (not a
+DOI, doi.org 404 or a web page, no translator) falls back to the supplied metadata as the script
+does; a passing failure (doi.org unreachable or busy) gives an `ERROR` and writes nothing, where
+the script would fall back. Live test: `tests/test_live_zotero_apply_local_api.py` compares the
+item with the named translator's, checks the library root, the linked PDF, the unchanged
+selection and a rerun.
+
 ## Debug-bridge deprecation plan
 
 Debug-bridge goes only when nothing needs it (ROADMAP Z5). Two facts set the pace: local API
@@ -228,9 +241,9 @@ through debug-bridge or the generated script run by hand.
 | `list_file_attachments` | local API | debug-bridge | moved (#195) |
 | `check_doi_duplicate` | local API | debug-bridge, then a copy of `zotero.sqlite` | moved (#195) |
 | `check_existing_pdf` | local API | debug-bridge, then a copy | moved (#195) |
-| `zotero-write apply`: `create_item` (supplied metadata), `update_metadata`, `trash_item` | `LocalApiWriter` | debug-bridge, or the script run by hand | moved; a plan with any other row goes to debug-bridge whole |
+| `zotero-write apply`: `create_item`, `update_metadata`, `trash_item` | `LocalApiWriter` | debug-bridge, or the script run by hand | moved; a plan with any other row goes to debug-bridge whole |
 | `zotero-write apply`: `link_pdf`, `create_item_with_linked_pdf` | `POST` a `linked_file` attachment | debug-bridge, or the script run by hand | moved |
-| `zotero-write apply`: `metadata_strategy: zotero_identifier` | connector import, as `import-doi` | debug-bridge | next |
+| `zotero-write apply`: `metadata_strategy: zotero_identifier` | connector import, as `import-doi`, then a PATCH to the library root | debug-bridge | moved |
 | `zotero-write apply`: `find_pdf_for_item`, `create_item_and_find_pdf` | no local API route | debug-bridge | stays with find-pdf |
 | `link_local_pdf` (`link-pdf --file`) | upload a stored copy, then ZotMoov's auto-move | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
 | `attach_pdf_from_url` (`link-pdf --url`) | download and hash-check here, then the `link-pdf --file` upload | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
@@ -249,9 +262,8 @@ Rules while both paths exist:
 Stages:
 
 1. **Now:** reads local-API first; write foundation in place.
-2. **Migrate** the remaining rows (next: `zotero-write apply`'s `zotero_identifier`, on the
-   connector import that `import-doi` uses) one PR at a time, each with a live parity test on 9.0.6
-   (bridge path) and 10.0.8 (local API path).
+2. **Migrate** the remaining rows one PR at a time, each with a live parity test on 9.0.6
+   (bridge path) and 10.0.8 (local API path). Done for every row but find-pdf; next is stage 3.
 3. **Make debug-bridge optional** once every row but `find_available_pdf_for_item` has a local
    API path: setup docs recommend enabling the local API and running `zotero-local-api
    authorize`; debug-bridge is described as needed only for find-pdf and for writes on Zotero 7

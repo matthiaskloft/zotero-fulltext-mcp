@@ -99,6 +99,19 @@ All notable changes to this project are documented here. Format loosely follows
   own Crossref/DataCite converter and `key_source: connector_lookup` are gone. A record Zotero
   would read with a different translator than its DOI lookup is refused; an import without an
   answer is `unknown`, looked up once, never retried.
+- `zotero-write apply` imports `metadata_strategy: "zotero_identifier"` rows on Zotero 10 through
+  the same connector import (Z5, #135), so plans with DOI candidates no longer need the optional
+  write-side plugin. The result line is the script's (`CREATED item <key> from Zotero identifier
+  lookup`); the item goes to the library root as with the script, even when a collection is
+  selected in Zotero's window, and the selection stays as it was. My Library must be selected:
+  `apply` checks this before writing. A DOI doi.org has no record for falls back to the supplied
+  metadata (`WARN`), as in the script; when doi.org cannot be reached the row gets an `ERROR` and
+  nothing is created, where the script would fall back, so the plan can be applied again later.
+  The local API path's duplicate check now compares DOIs as DOIs (URL and `doi:` forms, case) and
+  counts a `DOI:` line in Extra. `import-doi` itself: an import that creates several items with
+  the DOI now also checks they are in My Library (`error` otherwise), its JSON gains
+  `no_record` (refused because there is nothing to import), and an indented `DOI:` line in Extra
+  counts as the DOI.
 - Roadmap rows for #147 (E5), #155 (M6) and #163 (M7).
 - Dead PDF links in `dry-run` (#134 WP1, part 1). `link_report.csv` and `link_report.jsonl` list
   Zotero PDF links that point at no file:

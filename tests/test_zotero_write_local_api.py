@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -13,11 +14,16 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from zotero_pdf_text import doi_import
 from zotero_pdf_text import zotero_local_api_write as writes
 from zotero_pdf_text.ingestion import ImportCandidate
 from zotero_pdf_text.zotero_write import WritePlanRecord, apply_write_plan, write_plan
 
 SERVER_ID = "abcdefghijkl"
+TARGETS = [{"id": "L1", "name": "My Library", "level": 0}, {"id": "C7", "name": "Inbox", "level": 1},
+           {"id": "L5", "name": "Group", "level": 0}]
+GROUP_SELECTED = {"libraryID": 5, "libraryName": "Group", "libraryEditable": True, "editable": True,
+                  "id": None, "name": "Group", "targets": TARGETS}
 SCHEMA = {"itemTypes": [
     {"itemType": "journalArticle", "fields": [
         {"field": "title"}, {"field": "DOI"}, {"field": "date"}, {"field": "url"},
@@ -42,6 +48,15 @@ class FakeZotero:
         self.patches: list[tuple[str, dict[str, Any], str]] = []
         self.post_status = 200
         self.base = Path(".")  # the linked attachment base directory, for `attachments:` paths
+        # The connector: the selection in Zotero's window, and what /connector/import saves.
+        self.selected: dict[str, Any] = {"libraryID": 1, "libraryName": "My Library", "libraryEditable": True,
+                                         "editable": True, "id": 7, "name": "Inbox", "targets": TARGETS}
+        self.selected_after: dict[int, dict[str, Any]] = {}  # from the n-th call on, answer this
+        self.selection_calls = 0
+        self.imports: list[str] = []
+        self.import_items: list[dict[str, Any]] | None = None  # None: one item from the CSL record
+        self.import_delay = 0.0
+        self.patch_status: dict[str, int] = {}  # key -> status a PATCH of it gets
 
     def add(self, key: str, **data: Any) -> None:
         self.version += 1
@@ -98,8 +113,37 @@ def zotero() -> Iterator[tuple[FakeZotero, str]]:
                 return self._reply(200, {"key": key, "version": data["version"], "data": data})
             return self._reply(404, "Not found")
 
+        def _connector(self, path: str, raw: bytes) -> None:
+            if path == "/connector/getSelectedCollection":
+                fake.selection_calls += 1
+                answer = fake.selected
+                for since, selected in sorted(fake.selected_after.items()):
+                    if fake.selection_calls >= since:
+                        answer = selected
+                return self._reply(200, answer)
+            if path != "/connector/import":
+                return self._reply(404, "Not found")
+            fake.imports.append(raw.decode())
+            time.sleep(fake.import_delay)
+            if fake.selected["libraryID"] != 1:
+                return self._reply(500, {"libraryEditable": False})
+            record = json.loads(raw)
+            entries = fake.import_items if fake.import_items is not None else [
+                {"itemType": "journalArticle", "title": record["title"], "DOI": record["DOI"]}]
+            collections = [f"COLL{fake.selected['id']:04d}"] if fake.selected.get("id") else []
+            saved = []
+            for entry in entries:
+                key = f"IMP{len(fake.items):05d}"
+                fake.add(key, collections=collections, **entry)
+                saved.append(fake.items[key])
+            return self._reply(201, saved)
+
         def do_POST(self) -> None:  # noqa: N802
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            path = urlsplit(self.path).path
+            if path.startswith("/connector/"):
+                return self._connector(path, raw)
+            body = json.loads(raw)
             fake.posts.append(body)
             if fake.post_status != 200:
                 return self._reply(fake.post_status, "boom")
@@ -119,6 +163,8 @@ def zotero() -> Iterator[tuple[FakeZotero, str]]:
             fake.patches.append((key, body, expected))
             if key not in fake.items:
                 return self._reply(404, "Not found")
+            if key in fake.patch_status:
+                return self._reply(fake.patch_status[key], "no")
             if fake.items[key]["version"] > int(expected):
                 return self._reply(412, "modified since")
             fake.version += 1
@@ -148,11 +194,21 @@ def _record(operation: str, *, target: dict[str, str] | None = None, risk: str =
     )
 
 
-def _apply(tmp_path: Path, origin: str, records: list[WritePlanRecord], **kwargs: Any) -> Any:
+def _csl_record(doi: str) -> doi_import.DoiRecord:
+    """doi.org's answer for ``doi``: a CSL JSON record, which the fake connector imports."""
+    record = {"type": "article-journal", "title": f"Imported {doi_import.clean_doi(doi)}", "DOI": doi_import.clean_doi(doi)}
+    return doi_import.DoiRecord(text=json.dumps(record), content_type="application/vnd.citationstyles.csl+json")
+
+
+def _apply(tmp_path: Path, origin: str, records: list[WritePlanRecord], *, fetch: Any = _csl_record,
+           **kwargs: Any) -> Any:
     plan = tmp_path / "plan.jsonl"
     write_plan(plan, records)
     bridge = f"{origin}/debug-bridge/execute"
-    with patch("zotero_pdf_text.zotero_write.execute_javascript") as script:
+    with (
+        patch("zotero_pdf_text.zotero_write.execute_javascript") as script,
+        patch("zotero_pdf_text.doi_import.fetch_doi_record", side_effect=fetch),
+    ):
         result = apply_write_plan(plan, tmp_path / "apply.js", approve=True, bbt_endpoint=bridge, **kwargs)
     return result, script
 
@@ -313,7 +369,6 @@ class TestUpdateAndTrash:
 
 class TestRouting:
     @pytest.mark.parametrize("record", [
-        _record("create_item", title="T", doi="10.1/x", metadata_strategy="zotero_identifier"),
         _record("find_pdf_for_item", target={"zotero_parent_key": "ABCD2345"}, pdf_strategy="find_available_pdf"),
     ])
     def test_plans_the_local_api_cannot_do_go_to_the_bridge_whole(
@@ -455,13 +510,168 @@ class TestLinkPdf:
         ]
         assert len(self._attachments(fake, new_key)) == len(self._attachments(fake, "DUPE2345")) == 1
 
-    def test_identifier_import_with_linked_pdf_goes_to_the_bridge(
+
+class TestIdentifier:
+    """`metadata_strategy: zotero_identifier` rows import through the connector (`doi_import`)."""
+
+    @pytest.fixture
+    def pdf(self, tmp_path: Path) -> Path:
+        path = tmp_path / "papers" / "paper.pdf"
+        path.parent.mkdir()
+        path.write_bytes(b"%PDF-1.4 test")
+        return path
+
+    def _row(self, doi: str, operation: str = "create_item", **candidate: str) -> WritePlanRecord:
+        candidate.setdefault("title", "Supplied title")
+        return _record(operation, metadata_strategy="zotero_identifier", doi=doi, **candidate)
+
+    def test_imports_into_the_library_root_and_links_the_pdf(
         self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path
     ) -> None:
         fake, origin = zotero
-        result, script = _apply(tmp_path, origin, [
-            _record("create_item_with_linked_pdf", pdf_strategy="link_local_pdf", title="T", doi="10.1/x",
-                    metadata_strategy="zotero_identifier", pdf_path=str(pdf)),
+        result, script = _apply(tmp_path, origin, [self._row(
+            "10.1000/abc", "create_item_with_linked_pdf", pdf_strategy="link_local_pdf", pdf_path=str(pdf))])
+        script.assert_not_called()
+        assert result.via == "local_api" and not result.local_api_error, result
+        key = result.results[0].split()[3]
+        assert result.results == [
+            f"create_item_with_linked_pdf: CREATED item {key} from Zotero identifier lookup",
+            f"LINKED {key} -> paper.pdf",
+        ]
+        item = fake.items[key]
+        assert (item["title"], item["DOI"], item["collections"]) == ("Imported 10.1000/abc", "10.1000/abc", [])
+        assert fake.posts and all(entry["itemType"] == "attachment" for batch in fake.posts for entry in batch)
+
+    def test_applying_the_plan_again_creates_nothing(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
+        fake, origin = zotero
+        first, _ = _apply(tmp_path, origin, [self._row("10.1000/abc")])
+        key = first.results[0].split()[3]
+        again, _ = _apply(tmp_path, origin, [self._row("10.1000/abc")])
+        assert again.results == [f"create_item: SKIP existing item {key}"]
+        assert len(fake.imports) == 1
+
+    def test_doi_forms_are_one_doi(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
+        fake, origin = zotero
+        fake.add("EXTRA234", itemType="dataset", title="Data", extra="Type: x\nDOI: 10.1000/EXTRA")
+        result, _ = _apply(tmp_path, origin, [
+            self._row("10.1000/abc", title="One"),
+            self._row("https://doi.org/10.1000/ABC", title="Two"),
+            self._row("doi:10.1000/extra", title="Three"),
         ])
+        key = result.results[0].split()[3]
+        assert result.results[1:] == [
+            f"create_item: SKIP existing item {key}", "create_item: SKIP existing item EXTRA234"]
+        assert len(fake.imports) == 1
+
+    def test_a_doi_with_no_record_falls_back_to_the_supplied_metadata(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+
+        def unknown(doi: str) -> doi_import.DoiRecord:
+            raise doi_import._Refused(f"doi.org does not know the DOI {doi}", no_record=True)
+
+        result, _ = _apply(tmp_path, origin, [self._row("10.1000/gone", title="Kept")], fetch=unknown)
+        assert result.results[0] == ("WARN identifier lookup returned no item for 10.1000/gone (doi.org does not "
+                                     "know the DOI 10.1000/gone); falling back to supplied metadata")
+        key = result.results[1].removeprefix("create_item: CREATED item ")
+        assert fake.items[key]["title"] == "Kept" and not fake.imports
+
+    def test_an_unreachable_doi_org_creates_nothing_and_the_run_goes_on(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+
+        def offline(_doi: str) -> doi_import.DoiRecord:
+            raise doi_import._Refused("could not reach doi.org (offline)")
+
+        result, _ = _apply(tmp_path, origin, [self._row("10.1000/abc"), _record("create_item", title="Plain")],
+                           fetch=offline)
+        assert result.results[0] == ("ERROR create_item: identifier lookup for 10.1000/abc failed (could not reach "
+                                     "doi.org (offline)); nothing was created")
+        assert result.results[1].startswith("create_item: CREATED item ")
+        assert [d["title"] for d in fake.items.values()] == ["Plain"]
+
+    def test_a_group_library_selected_leaves_the_plan_unapplied(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+        fake.selected = GROUP_SELECTED
+        result, script = _apply(tmp_path, origin, [_record("create_item", title="Plain"), self._row("10.1000/abc")])
+        assert "could not import by identifier" in result.local_api_error and "Group" in result.local_api_error
+        assert result.via == "debug_bridge" and not fake.items and not fake.imports
         script.assert_called_once()
-        assert result.via == "debug_bridge" and fake.posts == []
+
+    def test_a_selection_changed_mid_run_stops_only_that_row(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+        fake.selected_after = {3: GROUP_SELECTED}  # call 1: pre-flight, 2: first row, 3: second row
+        result, _ = _apply(tmp_path, origin, [
+            self._row("10.1000/one", title="One"), self._row("10.1000/two", title="Two"),
+            _record("create_item", title="Plain"),
+        ])
+        assert result.results[0].endswith("from Zotero identifier lookup")
+        assert result.results[1].startswith("ERROR create_item: identifier lookup for 10.1000/two failed (")
+        assert "Group" in result.results[1]
+        assert result.results[2].startswith("create_item: CREATED item ")
+        assert len(fake.imports) == 1
+
+    def test_an_import_without_answer_stops_the_run(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
+        fake, origin = zotero
+        fake.import_delay = 1.0
+        with patch.object(doi_import, "IMPORT_TIMEOUT_SECONDS", 0.2):
+            result, _ = _apply(tmp_path, origin, [self._row("10.1000/abc"), _record("create_item", title="Plain")])
+        assert result.via == "local_api" and result.auto_run_timed_out
+        assert result.results[0].startswith("UNKNOWN create_item: identifier lookup for 10.1000/abc: ")
+        assert result.results[1] == "NOT RUN create_item (row 2)"
+
+    def test_several_items_with_the_doi_use_the_first(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
+        fake, origin = zotero
+        fake.import_items = [{"itemType": "journalArticle", "title": t, "DOI": "10.1000/abc"} for t in ("A", "B")]
+        result, _ = _apply(tmp_path, origin, [self._row("10.1000/abc")])
+        first, second = sorted(k for k, d in fake.items.items() if d["title"] in {"A", "B"})
+        assert result.results == [
+            f"create_item: CREATED item {first} from Zotero identifier lookup",
+            f"WARN identifier lookup created several items for 10.1000/abc: {first}, {second}",
+        ]
+        assert fake.items[first]["collections"] == fake.items[second]["collections"] == []
+
+    def test_items_without_the_doi_are_an_error_and_count_as_duplicates(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+        fake.import_items = [{"itemType": "journalArticle", "title": "Twin", "DOI": "10.1000/other"}]
+        result, _ = _apply(tmp_path, origin, [self._row("10.1000/abc"), _record("create_item", title="Twin")])
+        [key] = list(fake.items)
+        assert result.results[0].startswith("ERROR create_item: Zotero imported 1 item(s)")
+        assert f"Keys involved: {key}. Check these items in Zotero before applying this plan again" in result.results[0]
+        assert result.results[1] == f"create_item: SKIP existing item {key}"
+
+    @pytest.mark.parametrize("status,warning", [(412, "could not be moved to the library root"),
+                                                (500, "may still be in the collection")])
+    def test_a_failed_move_to_the_library_root_only_warns(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path, status: int, warning: str
+    ) -> None:
+        fake, origin = zotero
+        key = "IMP00000"  # the fake's first imported key
+        fake.patch_status[key] = status
+        result, _ = _apply(tmp_path, origin, [self._row(
+            "10.1000/abc", "create_item_with_linked_pdf", pdf_strategy="link_local_pdf", pdf_path=str(pdf))])
+        assert result.results[0] == f"create_item_with_linked_pdf: CREATED item {key} from Zotero identifier lookup"
+        assert result.results[1].startswith(f"WARN {key} ") and warning in result.results[1]
+        assert "Inbox" in result.results[1]
+        assert result.results[2] == f"LINKED {key} -> paper.pdf"
+        assert not result.auto_run_timed_out
+
+    def test_every_item_the_import_saved_counts_for_later_rows(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+        fake.import_items = [{"itemType": "journalArticle", "title": "Main", "DOI": "10.1000/abc"},
+                             {"itemType": "journalArticle", "title": "Companion", "DOI": "10.1000/other"}]
+        result, _ = _apply(tmp_path, origin, [self._row("10.1000/abc"), _record("create_item", title="Companion")])
+        main, companion = (k for k, d in fake.items.items() if d["title"] in {"Main", "Companion"})
+        assert result.results == [f"create_item: CREATED item {main} from Zotero identifier lookup",
+                                  f"create_item: SKIP existing item {companion}"]
+        assert fake.items[companion]["collections"] == []
