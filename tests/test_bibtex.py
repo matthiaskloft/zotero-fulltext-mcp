@@ -13,7 +13,6 @@ from zotero_pdf_text.bibtex import (
     execute_javascript,
     export_bibtex_entries,
     find_available_pdf_for_item,
-    import_doi_via_connector,
     link_local_pdf,
 )
 from zotero_pdf_text.bibtex import _read_bounded
@@ -157,67 +156,6 @@ class BibtexTests(unittest.TestCase):
 
         self.assertFalse(result.ok)
         self.assertEqual(result.error, "debug-bridge unreachable")
-
-    def test_import_doi_via_bridge_reports_type_name_and_created_key(self):
-        js_result = JavaScriptResult(
-            ok=True,
-            result={"key": "NEWITEM1", "title": "A Paper", "itemType": "journalArticle"},
-            error="", endpoint="http://x",
-        )
-        with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=js_result) as bridge:
-            result = import_doi_via_connector("10.1000/example")
-
-        self.assertTrue(result.ok)
-        self.assertEqual(result.item_type, "journalArticle")
-        self.assertEqual(result.item_key, "NEWITEM1")
-        self.assertIn("Zotero.ItemTypes.getName(item.itemTypeID)", bridge.call_args.args[0])
-        self.assertEqual(result.item_keys, ["NEWITEM1"])
-
-    def test_import_doi_via_bridge_reports_every_key_when_translator_creates_several(self):
-        js_result = JavaScriptResult(
-            ok=True,
-            result={"key": "NEWITEM1", "keys": ["NEWITEM1", "NEWITEM2"], "title": "A Paper", "itemType": "journalArticle"},
-            error="", endpoint="http://x",
-        )
-        with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=js_result):
-            result = import_doi_via_connector("10.1000/example")
-
-        self.assertTrue(result.ok)
-        self.assertEqual(result.item_key, "")
-        self.assertEqual(result.item_keys, ["NEWITEM1", "NEWITEM2"])
-
-    def test_import_doi_bridge_timeout_is_unknown_and_never_falls_back_to_connector(self):
-        # The translator may still have created the item; a connector save would duplicate it.
-        js_result = JavaScriptResult(
-            ok=False, result=None, error="debug-bridge did not answer within 30 s", endpoint="http://x",
-            timed_out=True,
-        )
-        with (
-            patch("zotero_pdf_text.bibtex.execute_javascript", return_value=js_result),
-            patch("zotero_pdf_text.bibtex._fetch_doi_metadata") as fetch,
-            patch("zotero_pdf_text.bibtex.urllib.request.urlopen") as urlopen,
-        ):
-            result = import_doi_via_connector("10.1000/example")
-
-        self.assertFalse(result.ok)
-        self.assertEqual(result.outcome, "unknown")
-        self.assertIn("check Zotero", result.error)
-        self.assertIn("do not rerun import-doi blindly", result.error)
-        fetch.assert_not_called()
-        urlopen.assert_not_called()
-
-    def test_import_doi_falls_back_to_connector_when_bridge_is_unavailable(self):
-        js_result = JavaScriptResult(ok=False, result=None, error="debug-bridge unreachable", endpoint="http://x")
-        with (
-            patch("zotero_pdf_text.bibtex.execute_javascript", return_value=js_result),
-            patch("zotero_pdf_text.bibtex._fetch_doi_metadata", side_effect=RuntimeError("offline")) as fetch,
-        ):
-            result = import_doi_via_connector("10.1000/example")
-
-        fetch.assert_called_once_with("10.1000/example")
-        self.assertFalse(result.ok)
-        self.assertEqual(result.outcome, "")
-        self.assertIn("Metadata fetch failed", result.error)
 
     def test_execute_javascript_flags_only_a_response_timeout_as_timed_out(self):
         with patch("zotero_pdf_text.bibtex.urllib.request.urlopen", side_effect=TimeoutError("timed out")) as urlopen:

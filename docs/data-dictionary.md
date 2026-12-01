@@ -351,7 +351,10 @@ contains:
 - `metadata`: one record per indexed attachment
 - `chunks`: bounded text chunks with character ranges
 - `chunks_fts`: FTS5 search table over title, creators, citation key, and chunk text
-  (`unicode61` tokenizer: case- and diacritic-insensitive, no stemming)
+  (`unicode61 remove_diacritics 2` tokenizer: case- and diacritic-insensitive, no stemming). Its
+  columns hold search-normalized text, see "Search normalization" below.
+- `search_normalization`: one row naming the normalization the FTS columns went through
+  (`nfkc-cjk-bigram-1`). Absent from indexes built before it.
 - `chunks_fts_stemmed`: the same columns and rowids tokenized with `porter unicode61` (English
   Porter stemmer), used only by `stemming=true` searches. It is an external-content table
   (`content='chunks_fts'`), so it stores an index but no second copy of the text, and snippets
@@ -360,6 +363,50 @@ contains:
   until a rebuild. `index-stats --json` and MCP `library_status` report `stemmed_search: false`,
   and plain `index-stats` says a plain `rebuild-index` is enough. Prefix terms (`*`) are refused with stemming, because FTS5 would
   stem the partial word. On synthetic text it added about 18% to the index file.
+
+### Search normalization
+
+Indexed FTS text and every query term and filter go through one function,
+`normalize_for_search()` in `search_text.py`, so both sides of a match are normalized the same way
+(#138, for parity with Zotero 10's search):
+
+- **NFKC.** Compatibility characters become their plain forms: `H₂O` → `H2O`, `x²` → `x2`, the
+  ligature `ﬁ` → `fi`, full-width `ＡＢＣ１２３` → `ABC123`. It is applied per character cluster,
+  so each normalized character maps back to the source characters it came from.
+- **CJK bigrams.** `unicode61` has no word segmentation for Chinese, Japanese or Korean and would
+  index a whole run of Han, kana or Hangul as one token. Each run is indexed as its overlapping
+  bigrams followed by its last character (`東京都` → `東京 京都 都`), as Zotero's own
+  `fulltextContentCJK` table uses CJK 2-grams. A query run of two or more characters becomes the
+  ordered phrase of its bigrams, so `京都` and `東京都` match inside `東京都庁` but `京東` does
+  not. When more words follow the run in the same phrase (`编程Python`, or `学习 machine` in
+  `phrase` mode), the query includes the run's last character too, as the index does. A one-character query run is a prefix query, which matches every bigram that starts with
+  it; the trailing single character makes that cover the last character of a run too. A `phrase`
+  search across query words separated by a space (`東京 都庁`) does not match text where they
+  are adjacent without one; write the run without the space.
+- **Symbols.** A symbol whose NFKC form holds letters or digits (`㎏`, `℃`, `™`) is part of a
+  query word rather than a separator, so `10㎏` finds `10㎏` (indexed as `10kg`). On an index
+  built before normalization such a symbol is still a separator, so a query of only `™` finds
+  nothing there instead of being rejected as having no searchable term.
+- **Clusters.** NFKC is applied per cluster, where a cluster also joins characters that compose
+  without a combining class: half-width katakana voicing marks (`ｶﾞ` → `ガ`) and Hangul
+  conjoining jamo, so decomposed and composed Hangul match.
+- **Diacritics.** `remove_diacritics 2` also folds letters with stacked diacritics
+  (Vietnamese `ộ` → `o`), which level 1 leaves alone.
+- Typographic quotes, dashes and apostrophes need no mapping: `unicode61` already treats them as
+  separators, so `it's` and `it’s` both index as `it`, `s`.
+
+`chunks.text`, `pages.text`, character offsets, `chunk_sha256` and `markdown_sha256` keep the
+source characters, so locators issued before a rebuild stay valid. Snippets are cut from the
+source text too: FTS5 picks the window on the normalized column, and search maps that window
+and its highlights back through the normalization's offsets. A snippet that cannot be mapped
+exactly (image markup that only the whole record identifies, or control characters FTS5 uses
+as markers) falls back to the normalized text. A one-character CJK query highlights the bigram
+it matched.
+
+An index built before normalization has no `search_normalization` table. Its queries keep the
+old, unnormalized matching, `schema_current` is false, `index-stats --json` and MCP
+`library_status` report `search_normalization: false`, and plain `index-stats` says a plain
+`rebuild-index` adds it (no Zotero metadata refresh needed).
 
 `metadata` also stores Zotero fields the first schema dropped. All are optional: a record or index
 without them holds empty values, never a guess, and a reader opens an older index with these
@@ -403,11 +450,36 @@ and null for an unscored index), `library_status` counts records by label under
 `by_extraction_quality`, and `list-degraded-records` lists the `degraded` and `unusable` records
 without any paths. A degraded record may be missing from search because extraction failed.
 
-Chunks follow document structure (`chunking_strategy: "structure-v1"` in the generation
+Chunks follow document structure (`chunking_strategy: "structure-v2"` in the generation
 manifest): the text is split at Markdown headings, each section's paragraphs are packed whole up to
 `chunk_chars` (default 1,500), and a paragraph longer than that is split at sentence ends with up to
 `overlap_chars` (default 150) of overlap. A chunk never crosses a heading, except that a section
-shorter than `chunk_chars / 4` (a heading followed directly by a subheading) is merged into the next.
+shorter than `chunk_chars / 4` (a heading followed directly by a subheading) is merged into the next,
+and never crosses a section-role boundary (below), not even by that merge. `structure-v1` was the
+same without role boundaries; a library built with custom `chunk_chars`/`overlap_chars` under v1
+keeps them on rebuild.
+
+Each chunk has a `section_role` and `section_confidence` (#81, `sections.py`):
+
+| Role | What it covers | How it is found |
+|---|---|---|
+| `front_matter` | Text before the first heading, a short title section, abstract and keyword sections | Only with evidence: an abstract/keywords heading in the opening, or an introduction-like heading ending it; at most 30% of the text |
+| `references` | Reference lists and bibliographies | A reference heading (English or German: References, Bibliography, Literature, Works Cited, Literatur, Literaturverzeichnis, Zitierte/Weiterführende Literatur, Further Reading, ...) over a section where at least 30% of paragraphs read as entries (a year plus an author pattern, an entry number or a DOI). The list continues over following headings whose sections are at least 50% entries (page-number and other junk headings). Without a heading: a run of at least 8 entry paragraphs starting in the last 60% of the text, searched back from the end or from the first appendix |
+| `appendix` | Appendices, supplementary material and back-of-book indexes (Appendix, Anhang, Supplementary Material, Supporting Information, Index, Stichwortverzeichnis, ...) | The heading, plus deeper subheadings |
+| `body` | Everything else, including acknowledgements, notes and glossaries | |
+
+Confidence is `high` (a reference heading over entries; an abstract heading) or `medium` (other
+detected roles). A candidate that failed its check -- a reference heading over prose, an annotated
+reading list, an unheaded list of 5-7 entries -- stays `body` with confidence `low`, so a wrong
+exclusion is visible: `index-stats` and `library_status` count such records under
+`records_with_low_confidence_sections`. Plain body text has an empty confidence. An index built
+before section roles has neither column; search reports an empty `section_role` and a `sections`
+filter answers `sections_unavailable` until a plain `rebuild-index`.
+
+Measured on the maintainer's library (2,166 records, 2026-12-01): 1,881 records have a detected
+reference list and 116 a low-confidence candidate; by chunks, 89% are body, 7.6% references, 2.8%
+appendix and 0.4% front matter, and role boundaries add 0.35% chunks. Detection works per heading
+section, so a section mixing prose with a short reading list takes the label of its majority.
 Each chunk stores `heading_path` (enclosing headings joined by ` > `) and `page_start`/`page_end`,
 the physical, 1-based PDF pages its characters fall on, computed from the record's `page_map`; both
 page columns are null when the record has no page map. The `pages` table holds each mapped page's
@@ -430,7 +502,10 @@ Search normalizes query text into at most 20 word terms. `all_terms` is the defa
 `any_terms` matches any normalized term, `phrase` requires the normalized terms in order, and
 `near` requires at least two terms within `near_distance` tokens (FTS5 `NEAR`). A query term
 ending in `*` (at least three characters first) is an FTS5 prefix query. With `stemming=true` the
-same MATCH expression (query and filters) runs against `chunks_fts_stemmed` instead.
+same MATCH expression (query and filters) runs against `chunks_fts_stemmed` instead. A `sections`
+filter adds `chunks.section_role IN (...)`; when it includes `references`, the query is also
+restricted to the `text` column, because every chunk's row repeats the paper's own title and
+creators.
 
 Optional filters (no schema change; they read existing columns) narrow the search before ranking
 and the result limit:
@@ -442,7 +517,8 @@ and the result limit:
   characters) and requires all of its words in that one column, in any order, and the
   column is flat, so `John Smith` matches a paper by `Jane Smith; John Doe`. Matching is whole-word only (`Kah` does not match
   `Kahneman`), case-insensitive and diacritic-insensitive under `unicode61` (`muller` matches
-  `Müller`; `Mueller` does not). The `citation_key` filter therefore differs from the
+  `Müller`; `Mueller` does not), and normalized like the indexed text (`h2o` matches `H₂O`; a
+  CJK filter word matches as a substring, see "Search normalization"). The `citation_key` filter therefore differs from the
   case-sensitive exact `lookup_citation_key`.
 - When any field filter is present, the query is restricted to the body `text` column and may be
   omitted. `search_mode` applies to the query only. `matched_fields` includes the filtered
@@ -894,11 +970,20 @@ The Zotero-writing CLI commands report results the assistant must not over-read:
 - `find-pdf`: only `outcome == "attached"` means `attachment_key` is usable; `found: true` alone
   is not enough (`unsettled` also has it). `unsettled` and `unknown` (a debug-bridge timeout)
   mean a file may have been attached: check Zotero, never rerun.
-- `import-doi`: `key_source` is `created_item`, `connector_lookup`, `ambiguous` (the translator
-  created several items; `key` is null and `keys` lists them all) or null. A debug-bridge timeout
-  fails with `outcome: "unknown"` and no connector fallback: check Zotero before importing again.
+- `import-doi`: `key_source` is `created_item` (the key Zotero returned for the item with this
+  DOI) or `ambiguous` (several items with the DOI; `key` is null and `keys` lists them all).
+  `translator` names the Zotero import translator that read the doi.org record; `save_target`
+  gives `library`, `collection` (path, or null for the library root), `collection_applied` with
+  `--collection`, and `library_confirmed` when the local API confirmed My Library. Failures go to
+  stderr with `outcome`: `refused` (nothing written: no DOI, a selection outside My Library, an
+  unknown or ambiguous `--collection`, doi.org without a record, a record Zotero would read with
+  another translator than its DOI lookup, or Zotero refusing the import), `error` (Zotero saved
+  items, but none with the DOI, or the local API found the new item outside My Library) or `unknown` (no answer: check Zotero, never rerun; `found_key` is
+  what a read afterwards found). A failed `--collection` move prints the imported item and exits 1 (`collection_applied`
+  false, or null when Zotero did not answer and the move may have happened). For an item already
+  in the library `--collection` is not applied (`collection_note`).
   With `--with-pdf`, `pdf_outcome` and `steps` report the PDF steps; the PDF steps run only for
-  `created_item`, `connector_lookup` or an item already in the library (`key_source:
+  `created_item` or an item already in the library (`key_source:
   "already_in_library"`), and stop at `unsettled` or `unknown`. Both `imported` and
   `already_in_library` reports carry `duplicate_check`: `source` (`local_api`, `debug_bridge` or
   `zotero_db_copy`, tried in that order), `live` (false means a verified copy of `zotero.sqlite`

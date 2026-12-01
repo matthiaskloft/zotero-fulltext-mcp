@@ -15,7 +15,6 @@ import pytest
 from zotero_pdf_text.bibtex import (
     FIND_PDF_TIMEOUT_SECONDS,
     _SETTLE_JS,
-    ConnectorImportResult,
     FindPdfResult,
     JavaScriptResult,
     LinkPdfUrlResult,
@@ -23,6 +22,7 @@ from zotero_pdf_text.bibtex import (
     find_available_pdf_for_item,
 )
 from zotero_pdf_text.cli import main
+from zotero_pdf_text.doi_import import DoiImportResult
 from zotero_pdf_text.pdf_fetch import FetchedPdf, PdfFetchError
 
 PARENT = "AAAA1111"
@@ -326,21 +326,20 @@ def _import_with_pdf(
     *,
     extra_args: list[str],
     existing_key: str | None = None,
-    import_result: ConnectorImportResult | None = None,
+    import_result: DoiImportResult | None = None,
     attachments: JavaScriptResult = NO_ATTACHMENTS,
     find: FindPdfResult | None = None,
     url_result: LinkPdfUrlResult | None = None,
 ):
-    import_result = import_result or ConnectorImportResult(
-        ok=True, doi="10.1000/example", item_type="journalArticle", title="A Paper", error="",
-        connector_endpoint="http://x", item_key=PARENT, item_keys=[PARENT],
+    import_result = import_result or DoiImportResult(
+        ok=True, doi="10.1000/example", outcome="imported", item_type="journalArticle", title="A Paper",
+        item_key=PARENT, item_keys=[PARENT],
     )
     config_path = _config(tmp_path)
     output = io.StringIO()
     with (
         patch("zotero_pdf_text.cli.check_doi_duplicate", return_value={"key": existing_key, "source": "debug_bridge", "live": True}),
-        patch("zotero_pdf_text.cli.import_doi_via_connector", return_value=import_result),
-        patch("zotero_pdf_text.cli.find_item_key_via_connector", return_value=None),
+        patch("zotero_pdf_text.cli.import_doi", return_value=import_result),
         patch("zotero_pdf_text.bibtex.execute_javascript", return_value=attachments),
         patch("zotero_pdf_text.cli.find_available_pdf_for_item", return_value=find or _find("attached")) as find_mock,
         patch("zotero_pdf_text.cli.attach_pdf_from_url", return_value=url_result or _url_result()) as url_mock,
@@ -355,7 +354,8 @@ def test_import_doi_output_is_unchanged_without_with_pdf(tmp_path: Path) -> None
     rc, report, find_mock, _ = _import_with_pdf(tmp_path, extra_args=[])
 
     assert rc == 0
-    assert set(report) == {"status", "doi", "title", "item_type", "key", "key_source", "keys", "duplicate_check"}
+    assert set(report) == {"status", "doi", "title", "item_type", "key", "key_source", "keys", "translator",
+                           "save_target", "duplicate_check"}
     find_mock.assert_not_called()
 
 
@@ -422,14 +422,11 @@ def test_with_pdf_url_step_outcome_becomes_pdf_outcome(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "import_result",
     [
-        ConnectorImportResult(ok=True, doi="10.1000/example", item_type="", title="", error="",
-                              connector_endpoint="http://x", item_keys=["NEWITEM1", "NEWITEM2"]),
-        ConnectorImportResult(ok=True, doi="10.1000/example", item_type="", title="", error="",
-                              connector_endpoint="http://x"),
+        DoiImportResult(ok=True, doi="10.1000/example", outcome="ambiguous", item_keys=["NEWITEM1", "NEWITEM2"]),
     ],
-    ids=["ambiguous", "no-key"],
+    ids=["ambiguous"],
 )
-def test_with_pdf_needs_a_certain_key(tmp_path: Path, import_result: ConnectorImportResult) -> None:
+def test_with_pdf_needs_a_certain_key(tmp_path: Path, import_result: DoiImportResult) -> None:
     rc, report, find_mock, url_mock = _import_with_pdf(
         tmp_path, extra_args=["--with-pdf", "--pdf-url", URL], import_result=import_result
     )

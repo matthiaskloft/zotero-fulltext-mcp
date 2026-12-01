@@ -141,25 +141,23 @@ actually needed.
 `import-doi` prints `status`, `doi`, `title`, `item_type` (a Zotero type name such as
 `journalArticle`), `key`, `key_source` and `keys`:
 
-- `key_source: "created_item"` -- the debug-bridge path imported the item with Zotero's own
-  translators and reported the created item's key directly.
-- `key: null`, `key_source: "ambiguous"` -- the translator created more than one item for the
+- `key_source: "created_item"` -- Zotero's connector imported the record with Zotero's own
+  translator and returned the item's key.
+- `key: null`, `key_source: "ambiguous"` -- the translator created more than one item with the
   DOI. `keys` lists all of them; check them in Zotero and decide which one is the paper (and
   whether to trash the others) before chaining `check-pdf`/`find-pdf`/`link-pdf`.
-- `key_source: "connector_lookup"` -- the plugin-free connector path saved the item without
-  returning a key; the CLI then searched Zotero's local API for an item with the same DOI for up
-  to about 5 s. This is weaker evidence: confirm the item in Zotero before chaining writes.
-- `key: null`, `key_source: null` -- neither path produced a key. `check-pdf`/`find-pdf`/
-  `link-pdf` (all require `--key`) can't be chained directly; look the key up yourself as below.
+- `outcome: "error"` on stderr -- Zotero saved items, but none carries the DOI (`item_keys` lists
+  them). Check them in Zotero; do not rerun.
+- `outcome: "refused"` on stderr -- nothing was written. The usual causes: Zotero's window has a
+  group library selected (select My Library or one of its collections), `--collection` names no
+  collection or several (give the full `Parent/Child` path), or doi.org has no metadata record.
 
-If the debug-bridge call times out, `import-doi` exits with an error and `outcome: "unknown"`
-instead of falling back to the connector path: Zotero may still have created the item, and a
-second import would duplicate it. Check Zotero for the DOI before importing again; do not rerun
-`import-doi` blindly. The connector fallback runs only when debug-bridge is unavailable (not
-installed, unreachable, or refusing the request).
+If Zotero does not answer the import, `import-doi` exits with `outcome: "unknown"`: Zotero may
+still have created the item, and a second import would duplicate it. The command then looks the
+DOI up once (read-only) and reports `found_key` if the item is there. Check Zotero for the DOI
+before importing again; do not rerun `import-doi` blindly.
 
-CrossRef's metadata fetch can transiently return HTTP 404; retry once before assuming a DOI is
-bad.
+doi.org can transiently fail; retry once before assuming a DOI is bad.
 
 To find the key, query the **live** `zotero.sqlite` (the one at `zotero_data_directory` in your
 config) — not any other `zotero.sqlite` that might exist elsewhere in an old/backup location, which
