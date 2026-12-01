@@ -17,6 +17,20 @@ All notable changes to this project are documented here. Format loosely follows
 - Z5 spike (#135): live container tests of Zotero 10's local API (keys, server ID, version
   preconditions, linked-file attachments, deletion) and a write-up with a per-call-site migration
   map in `docs/zotero-local-api-spike.md`. Test-only; no runtime change.
+- Local API reads (Z5, #135): a read-only client for Zotero's local API
+  (`zotero_local_api.py`). The duplicate-DOI check, the existing-PDF check and the attachment
+  pre-check of `link-pdf --url` and `import-doi --with-pdf` now ask it first and fall back to
+  debug-bridge, then to a copy of the database. Reads work from Zotero 7 once the user enables
+  "Allow other applications on this computer to communicate with Zotero". `check-setup` reports
+  the running Zotero's release and local API state (`zotero_local_api`). Check results name the
+  new source (`local_api`) and carry `local_api_error` when a later source answered.
+- Local API write foundation (Z5, #135): `zotero-local-api status|authorize|forget` asks the
+  running Zotero 10 for write access through its own dialog and stores an "Always Allow" key per
+  Zotero instance outside the repository. `zotero_local_api_write.py` adds item creation with
+  client keys (a retry cannot duplicate), PATCH with version checks and moving items to the
+  trash; each failure says whether the write certainly did not apply or might have. No command
+  writes through it yet. `docs/zotero-local-api-spike.md` now carries the debug-bridge
+  deprecation plan.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 

@@ -70,6 +70,14 @@ and set the same value in the `ZOTERO_DEBUG_BRIDGE_TOKEN` environment variable. 
 Follow the [bridge setup guide](docs/debug-bridge-setup.md) for exact commands and a read-only
 verification. The bridge can execute JavaScript inside Zotero; keep its token private.
 
+Optionally, also turn on Zotero's local API (Settings → Advanced → "Allow other applications on
+this computer to communicate with Zotero"). The duplicate and existing-PDF checks then read
+through it first, without a plugin. On Zotero 10 it can also take writes, which will replace
+debug-bridge step by step. `zotero-local-api status` shows what the running Zotero supports;
+`zotero-local-api authorize` asks Zotero for write access through its own dialog (choose
+"Always Allow"); `zotero-local-api forget` deletes the stored key. No command writes through it
+yet. See [local API write access](docs/operations.md#local-api-write-access-zotero-10).
+
 For multiple computers, use this split:
 
 - **Zotero database and internal indexes:** keep the entire `zotero_data_directory` local on

@@ -1,4 +1,4 @@
-"""Pre-write checks: live via debug-bridge, else a verified copy, else fail closed. Bridge mocked."""
+"""Pre-write checks: local API, else debug-bridge, else a verified copy, else fail closed. All mocked."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 
 from zotero_pdf_text.bibtex import JavaScriptResult
+from zotero_pdf_text.zotero_local_api import LocalApiUnavailable
 from zotero_pdf_text.pre_write_checks import (
     PreWriteCheckUnavailable,
     check_doi_duplicate,
@@ -23,6 +24,16 @@ BRIDGE = "zotero_pdf_text.bibtex.execute_javascript"
 SQLITE_DOI = "zotero_pdf_text.pre_write_checks.find_item_by_doi"
 SQLITE_PDF = "zotero_pdf_text.pre_write_checks.check_pdf_attachment"
 DB = Path("unused.sqlite")
+LOCAL_DOI = "zotero_pdf_text.zotero_local_api.doi_rows"
+LOCAL_PDF = "zotero_pdf_text.zotero_local_api.pdf_attachment_rows"
+LOCAL_OFF = "Zotero's local API is disabled"
+
+
+@pytest.fixture(autouse=True)
+def local_api_off():
+    """Most tests exercise the debug-bridge and copy fallbacks, so the local API is off by default."""
+    with patch(LOCAL_DOI, side_effect=LocalApiUnavailable(LOCAL_OFF)),             patch(LOCAL_PDF, side_effect=LocalApiUnavailable(LOCAL_OFF)):
+        yield
 
 
 def _ok(result: object) -> JavaScriptResult:
@@ -64,13 +75,13 @@ class TestDoiDuplicate:
         rows = {"rows": [{"key": "AAAA1111", "doi_value": "https://doi.org/10.1000/Example"}]}
         with patch(BRIDGE, return_value=_ok(rows)), patch(SQLITE_DOI) as sqlite_path:
             result = check_doi_duplicate("10.1000/EXAMPLE", DB)
-        assert result == {"key": "AAAA1111", "source": "debug_bridge", "live": True}
+        assert result == {"key": "AAAA1111", "source": "debug_bridge", "live": True, "local_api_error": LOCAL_OFF}
         sqlite_path.assert_not_called()
 
     def test_live_without_match_is_a_real_none(self) -> None:
         with patch(BRIDGE, return_value=_ok({"rows": []})), patch(SQLITE_DOI) as sqlite_path:
             result = check_doi_duplicate("10.1000/absent", DB)
-        assert result == {"key": None, "source": "debug_bridge", "live": True}
+        assert result == {"key": None, "source": "debug_bridge", "live": True, "local_api_error": LOCAL_OFF}
         sqlite_path.assert_not_called()
 
     @pytest.mark.parametrize(
@@ -163,6 +174,7 @@ class TestExistingPdf:
             "attachments": [{"key": "PDFKEY01", "path": "", "content_type": "application/pdf"}],
             "source": "debug_bridge",
             "live": True,
+            "local_api_error": LOCAL_OFF,
         }
         sqlite_path.assert_not_called()
 
@@ -194,3 +206,53 @@ class TestExistingPdf:
         assert _embedded_sql(script) == PDF_ATTACHMENTS_SQL.strip()
         assert _zotero_op(_embedded_sql(script)) == "select"
         assert json.dumps([hostile]) in script
+
+
+class TestLocalApiFirst:
+    def test_doi_answer_from_the_local_api_skips_the_bridge(self) -> None:
+        rows = [{"key": "AAAA1111", "doi_value": "https://doi.org/10.1000/Example"}]
+        with patch(LOCAL_DOI, return_value=rows) as local, patch(BRIDGE) as bridge, patch(SQLITE_DOI) as copy:
+            result = check_doi_duplicate("https://doi.org/10.1000/EXAMPLE", DB)
+        assert result == {"key": "AAAA1111", "source": "local_api", "live": True}
+        assert local.call_args.args[0] == "10.1000/example"  # searched in normalized form
+        bridge.assert_not_called()
+        copy.assert_not_called()
+
+    def test_doi_candidates_are_still_matched_exactly(self) -> None:
+        rows = [{"key": "AAAA1111", "doi_value": "10.1000/example.2"}]  # a substring hit, not the DOI
+        with patch(LOCAL_DOI, return_value=rows), patch(BRIDGE) as bridge:
+            result = check_doi_duplicate("10.1000/example", DB)
+        assert result == {"key": None, "source": "local_api", "live": True}
+        bridge.assert_not_called()
+
+    def test_pdf_answer_from_the_local_api(self) -> None:
+        rows = [{"attachment_key": "PDFKEY01", "path": "storage:a.pdf", "content_type": "application/pdf"}]
+        with patch(LOCAL_PDF, return_value=rows), patch(BRIDGE) as bridge:
+            result = check_existing_pdf("PARENTKY", DB)
+        assert result == {
+            "parent_key": "PARENTKY", "found": True, "source": "local_api", "live": True,
+            "attachments": [{"key": "PDFKEY01", "path": "storage:a.pdf", "content_type": "application/pdf"}],
+        }
+        bridge.assert_not_called()
+
+    def test_every_source_down_names_all_three(self) -> None:
+        with patch(BRIDGE, return_value=_down()), patch(SQLITE_DOI, side_effect=SnapshotUnstableError("moving")):
+            with pytest.raises(PreWriteCheckUnavailable) as raised:
+                check_doi_duplicate("10.1000/x", DB)
+        message = str(raised.value)
+        assert LOCAL_OFF in message and "refused" in message and "moving" in message
+
+    def test_copy_fallback_reports_both_live_errors(self) -> None:
+        copy = {"parent_key": "PARENTKY", "found": False, "attachments": []}
+        with patch(BRIDGE, return_value=_down()), patch(SQLITE_PDF, return_value=copy):
+            result = check_existing_pdf("PARENTKY", DB)
+        assert result["local_api_error"] == LOCAL_OFF and "refused" in str(result["bridge_error"])
+
+
+def test_a_non_ascii_doi_skips_the_local_api_even_when_casefold_makes_it_ascii() -> None:
+    rows = {"rows": [{"key": "AAAA1111", "doi_value": "10.1000/ß"}]}
+    with patch(LOCAL_DOI, return_value=[]) as local, patch(BRIDGE, return_value=_ok(rows)):
+        result = check_doi_duplicate("10.1000/ß", DB)
+    local.assert_not_called()
+    assert (result["key"], result["source"]) == ("AAAA1111", "debug_bridge")
+    assert "non-ASCII" in str(result["local_api_error"])

@@ -58,6 +58,10 @@ own database:
   `older_than_supported` (userdata below 123, i.e. before Zotero 7) or `unknown` (no stamps).
 - `warning`: a sentence explaining any status other than `supported`, otherwise null.
 
+`check-setup` also asks a running Zotero for its release (`zotero_local_api`, from the
+`X-Zotero-Version` header), which names the Zotero actually running rather than the last one to
+open the database. It needs the local API enabled for anything beyond the version.
+
 Support is judged on the schema numbers, not the release string, because the schema is what the
 SQL depends on and several releases share one userdata step. The read uses the same throwaway
 copy of the database as the rest of the audit; `check-setup` makes its own copy and only warns,

@@ -26,7 +26,10 @@ Read-only and fast: validates that the config loads, that `zotero_data_directory
 writable, and reports Python version and which optional extras (`mcp`, `zotero-write`)
 are installed. It also reports `zotero_version`: which Zotero last opened the database and whether
 that schema is verified (see [Zotero compatibility](zotero-compatibility.md)). That check reads a
-throwaway copy of `zotero.sqlite` and only warns. Exits non-zero if any required check fails. Optional extras are informational by
+throwaway copy of `zotero.sqlite` and only warns. `zotero_local_api` reports whether a running
+Zotero answers on its local API, its release (`X-Zotero-Version`) and whether it accepts writes
+(Zotero 10 and later); it also only warns, since the pre-write checks fall back to debug-bridge
+or a copy of the database. Exits non-zero if any required check fails. Optional extras are informational by
 default — pass `--require-mcp` to fail if `mcp` isn't installed. Add `--json` for machine-readable
 output. Run this first on a new machine or after editing `config.json`, before `dry-run` or any
 conversion command.
@@ -879,6 +882,29 @@ After the script runs successfully, refresh derived artifacts:
 
 (Or simply run `convert-new`, which does exactly this dry-run → convert → update-index sequence
 for newly linked verified PDFs in one step.)
+
+### Local API write access (Zotero 10)
+
+Zotero 10's local API can take writes, which will replace debug-bridge for them step by step
+(plan: [zotero-local-api-spike.md](zotero-local-api-spike.md#debug-bridge-deprecation-plan)).
+`zotero-write apply` does not use it yet. Writes need a key that only you can grant, in Zotero:
+
+```powershell
+& $python -m zotero_pdf_text zotero-local-api status
+& $python -m zotero_pdf_text zotero-local-api authorize
+```
+
+`status` is read-only: it reports the running Zotero, whether its local API is enabled ("Allow
+other applications on this computer to communicate with Zotero" in Zotero's Advanced settings)
+and whether write access is stored. `authorize` opens a dialog in Zotero and waits for your
+answer. Choose **Always Allow**; a key from **Allow** works for one write only and is not kept.
+The key is stored per Zotero instance (by its `Zotero-Server-ID`) in
+`%APPDATA%\zotero-fulltext-mcp\local-api-keys.json` on Windows,
+`~/Library/Application Support/zotero-fulltext-mcp/` on macOS and
+`$XDG_CONFIG_HOME/zotero-fulltext-mcp/` (default `~/.config`) elsewhere, or in the file named by
+`ZOTERO_LOCAL_API_KEY_FILE`. It is never printed. `forget` deletes the stored key; Zotero keeps
+its own record, which you can clear in its settings. Only these CLI commands touch the key: the
+MCP server never asks Zotero for write access.
 
 ## Image OCR For Equations, Tables And Figures
 
