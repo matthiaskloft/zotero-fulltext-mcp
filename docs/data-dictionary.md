@@ -179,7 +179,8 @@ CSV with its header even when empty. `summary.md` counts them under "Link Proble
 A link is reported only when all of these hold:
 - the attachment is a PDF, by content type or file extension;
 - it was not matched to a file by any mapping method, including `basename_fallback` and the
-  filename-metadata candidate;
+  filename-metadata candidate. This includes a record that matched a file but lost that file's
+  mapping row to another record;
 - its stored path is an `attachments:` path or an absolute path.
 
 `storage:` paths, linked URLs, empty paths and EPUB links are out of scope. Trashed items are
@@ -194,9 +195,11 @@ excluded, as in the mapping report.
 
   A readable absolute path outside `linked_attachments` is not a link problem; it is mapped as a
   normal source.
-- `path_kind`: `attachments_relative`, `windows_absolute` or `posix_absolute`, decided from the
-  stored string alone.
-- `link_basename`: the file name in the stored path.
+- `path_kind`: `attachments_relative`, `windows_absolute` (drive-letter or UNC network path) or
+  `posix_absolute`, decided from the stored string alone. On Windows, checking a UNC path for a
+  file can wait on an unreachable server.
+- `link_basename`: the file name in the stored path, parsed with that path's own syntax, so a
+  Windows path gives the right name on macOS/Linux too.
 - `zotero_attachment_key`, `zotero_parent_key`, `link_mode`, `item_type`, `title`, `year`, `doi`,
   `citation_key`: from the Zotero record.
 - `zotero_path`: the stored path, unchanged. It can contain another machine's user name. That is

@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .config import ProjectConfig
 from .identity import classify_identity, normalize_doi, normalize_text, resolve_attachment_paths, safe_folder_id
@@ -73,6 +73,7 @@ class MappingRow:
 
 
 LINK_CLASSIFICATIONS = ("missing_link", "foreign_path")
+UNC_PREFIX = "\\\\"  # a Windows network path: \\server\share\...
 
 
 @dataclass
@@ -111,7 +112,7 @@ def run_dry_run(config: ProjectConfig) -> Path:
         logger.info("Found %s PDFs and %s EPUBs", len(pdf_sources), len(epub_sources))
 
         rows = build_mapping_rows(config, records, pdf_sources, epub_sources)
-        link_rows = build_link_rows(config, records, rows)
+        link_rows = build_link_rows(config, records, rows, pdf_sources)
         _write_reports(run_dir, rows, config, records, link_rows)
         logger.info("Finished dry-run mapper")
     return run_dir
@@ -123,25 +124,7 @@ def build_mapping_rows(
     pdf_sources: list[SourceFile],
     epub_sources: list[SourceFile],
 ) -> list[MappingRow]:
-    source_by_norm = {_norm_path(source.path): source for source in pdf_sources}
-    basename_index: dict[str, list[SourceFile]] = {}
-    for source in pdf_sources:
-        basename_index.setdefault(source.path.name.casefold(), []).append(source)
-
-    candidates_by_source: dict[Path, list[tuple[AttachmentRecord, str]]] = {}
-    for record in records:
-        if not _is_pdf_record(record):
-            continue
-        for path, method in _candidate_paths(record, config.linked_attachments):
-            matched_source = source_by_norm.get(_norm_path(path))
-            if matched_source is not None:
-                candidates_by_source.setdefault(matched_source.path, []).append((record, method))
-                break
-        else:
-            basename = _record_basename(record)
-            matches = basename_index.get(basename.casefold(), []) if basename else []
-            if len(matches) == 1:
-                candidates_by_source.setdefault(matches[0].path, []).append((record, "basename_fallback"))
+    candidates_by_source = _candidates_by_source(config, records, pdf_sources)
 
     rows: list[MappingRow] = []
     for source in sorted(pdf_sources, key=lambda item: item.path.name.casefold()):
@@ -163,10 +146,38 @@ def build_mapping_rows(
     return rows
 
 
+def _candidates_by_source(
+    config: ProjectConfig,
+    records: list[AttachmentRecord],
+    pdf_sources: list[SourceFile],
+) -> dict[Path, list[tuple[AttachmentRecord, str]]]:
+    source_by_norm = {_norm_path(source.path): source for source in pdf_sources}
+    basename_index: dict[str, list[SourceFile]] = {}
+    for source in pdf_sources:
+        basename_index.setdefault(source.path.name.casefold(), []).append(source)
+
+    candidates_by_source: dict[Path, list[tuple[AttachmentRecord, str]]] = {}
+    for record in records:
+        if not _is_pdf_record(record):
+            continue
+        for path, method in _candidate_paths(record, config.linked_attachments):
+            matched_source = source_by_norm.get(_norm_path(path))
+            if matched_source is not None:
+                candidates_by_source.setdefault(matched_source.path, []).append((record, method))
+                break
+        else:
+            basename = _record_basename(record)
+            matches = basename_index.get(basename.casefold(), []) if basename else []
+            if len(matches) == 1:
+                candidates_by_source.setdefault(matches[0].path, []).append((record, "basename_fallback"))
+    return candidates_by_source
+
+
 def build_link_rows(
     config: ProjectConfig,
     records: list[AttachmentRecord],
     mapping_rows: list[MappingRow],
+    pdf_sources: list[SourceFile] | None = None,
 ) -> list[LinkRow]:
     """Report PDF links that resolve to no file and were not matched to a file by any method.
 
@@ -177,7 +188,11 @@ def build_link_rows(
     matched by basename or filename metadata are not reported. ``storage:`` paths, linked URLs,
     empty paths and EPUB links are out of scope.
     """
+    # Every record matched to a file, not only the one that won its mapping row: several records
+    # can match the same source, and the others are not dead links either.
     matched = {row.zotero_attachment_key for row in mapping_rows if row.zotero_attachment_key}
+    for candidates in _candidates_by_source(config, records, pdf_sources or []).values():
+        matched.update(record.attachment_key for record, _ in candidates)
     link_rows: list[LinkRow] = []
     for record in records:
         if not _is_pdf_record(record) or record.attachment_key in matched:
@@ -193,7 +208,7 @@ def build_link_rows(
             LinkRow(
                 classification=classification,
                 path_kind=kind,
-                link_basename=_record_basename(record),
+                link_basename=_link_basename(zotero_path, kind),
                 zotero_attachment_key=record.attachment_key,
                 zotero_parent_key=record.parent_key or "",
                 link_mode=record.link_mode,
@@ -212,7 +227,7 @@ def link_path_kind(zotero_path: str) -> str | None:
     """Classify a stored Zotero path by its form alone, without touching the filesystem."""
     if zotero_path.startswith("attachments:"):
         return "attachments_relative"
-    if re.match(r"^[A-Za-z]:[\\/]", zotero_path):
+    if re.match(r"^[A-Za-z]:[\\/]", zotero_path) or zotero_path.startswith(UNC_PREFIX):
         return "windows_absolute"
     if zotero_path.startswith("/"):
         return "posix_absolute"
@@ -227,7 +242,10 @@ def _link_problem(zotero_path: str, kind: str, linked_root: Path) -> str | None:
         # Written on the other OS family: on Windows a POSIX path would resolve against the
         # current drive, and on POSIX a drive-letter path is a relative filename.
         return "foreign_path"
-    path = resolve_attachment_paths(zotero_path, linked_root)[0]
+    if kind == "attachments_relative":
+        path = resolve_attachment_paths(zotero_path, linked_root)[0]
+    else:
+        path = Path(zotero_path)
     try:
         if path.is_file():
             return None
@@ -236,6 +254,15 @@ def _link_problem(zotero_path: str, kind: str, linked_root: Path) -> str | None:
     if kind == "attachments_relative" or _is_inside(path, linked_root):
         return "missing_link"
     return "foreign_path"
+
+
+def _link_basename(zotero_path: str, kind: str) -> str:
+    """The file name in a stored path, parsed with that path's own syntax, not the host's."""
+    if kind == "attachments_relative":
+        return PureWindowsPath(zotero_path.split(":", 1)[1]).name
+    if kind == "windows_absolute":
+        return PureWindowsPath(zotero_path).name
+    return PurePosixPath(zotero_path).name
 
 
 def _is_inside(path: Path, root: Path) -> bool:

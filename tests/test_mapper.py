@@ -264,6 +264,43 @@ class LinkReportTests(unittest.TestCase):
         self.assertEqual(mapping_rows[0].mapping_method, "basename_fallback")
         self.assertEqual(self.classify(record, mapping_rows=mapping_rows), {})
 
+    def test_record_that_lost_its_mapping_row_to_another_match_is_not_reported(self):
+        from zotero_pdf_text.mapper import build_link_rows
+
+        paper = self.root / "paper.pdf"
+        paper.write_bytes(b"%PDF")
+        source = SourceFile(path=paper, suffix=".pdf", size=4, modified="2026-12-01T12:00:00", sha256="abc")
+        winner = _record("WINNER", "attachments:paper.pdf")
+        loser = _record("LOSER", "attachments:old/paper.pdf")
+        with patch("zotero_pdf_text.mapper.extract_early_text", return_value=("", 1)):
+            mapping_rows = build_mapping_rows(self.config, [winner, loser], [source], [])
+        self.assertEqual([row.zotero_attachment_key for row in mapping_rows], ["WINNER"])
+        self.assertEqual(build_link_rows(self.config, [winner, loser], mapping_rows, [source]), [])
+
+    def test_basename_and_kind_follow_the_stored_path_syntax(self):
+        from zotero_pdf_text.mapper import build_link_rows, link_path_kind
+
+        unc = r"\\server\share\papers\net.pdf"
+        self.assertEqual(link_path_kind(unc), "windows_absolute")
+        records = [
+            _record("WIN", r"C:\Users\someone\gone.pdf"),
+            _record("UNC", unc),
+            _record("POSIX", "/home/someone/posix.pdf"),
+            _record("REL", r"attachments:sub\rel.pdf"),
+        ]
+        with patch("zotero_pdf_text.mapper.Path.is_file", return_value=False):
+            rows = {row.zotero_attachment_key: row for row in build_link_rows(self.config, records, [])}
+        self.assertEqual(
+            {key: (row.path_kind, row.link_basename) for key, row in rows.items()},
+            {
+                "WIN": ("windows_absolute", "gone.pdf"),
+                "UNC": ("windows_absolute", "net.pdf"),
+                "POSIX": ("posix_absolute", "posix.pdf"),
+                "REL": ("attachments_relative", "rel.pdf"),
+            },
+        )
+        self.assertEqual(rows["UNC"].classification, "foreign_path")
+
 
 class LinkReportDryRunTests(unittest.TestCase):
     def test_dead_links_leave_the_mapping_report_unchanged(self):
