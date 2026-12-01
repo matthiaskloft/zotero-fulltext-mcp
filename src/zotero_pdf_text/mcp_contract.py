@@ -1652,9 +1652,10 @@ def _write_operations(*, enable_retry_timeout: bool) -> list[WriteOperation]:
             writes="zotero",
             purpose=(
                 "Plan, review and apply batched Zotero item changes; only approved rows are applied. "
-                "approve is the user's review step, not yours. apply --approve executes the script in "
-                "Zotero immediately unless --no-auto-run is given; if it reports "
-                "auto_run_timed_out, check Zotero and do not rerun."
+                "approve is the user's review step, not yours. apply --approve applies the plan in "
+                "Zotero immediately (through Zotero's local API when write access was granted, "
+                "otherwise through the optional write-side plugin) unless --no-auto-run is given; if it "
+                "reports auto_run_timed_out, check Zotero and do not rerun."
             ),
             how_to_enable_or_run=(
                 f"{_CLI} zotero-write plan --input <candidates> --output <plan>, then approve "

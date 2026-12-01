@@ -237,7 +237,7 @@ class McpServerTests(unittest.TestCase):
                     self.assertIn("Only outcome attached", operations["find-pdf"]["purpose"])
                     self.assertIn("never rerun after unsettled or unknown", operations["find-pdf"]["purpose"])
                     self.assertIn("approve is the user's review step", operations["zotero-write"]["purpose"])
-                    self.assertIn("executes the script in Zotero immediately", operations["zotero-write"]["purpose"])
+                    self.assertIn("applies the plan in Zotero immediately", operations["zotero-write"]["purpose"])
                     self.assertIn("--no-auto-run", operations["zotero-write"]["purpose"])
                     self.assertIn("explicitly approve each specific write", response["text"])
                     self.assertIn("python -m zotero_pdf_text <command>", response["text"])

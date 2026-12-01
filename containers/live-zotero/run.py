@@ -119,6 +119,7 @@ def main() -> int:
                 "tests/test_live_zotero_container.py", "tests/test_live_zotero_local_api.py",
                 "tests/test_live_zotero_local_api_reads.py",
                 "tests/test_live_zotero_local_api_writes.py",
+                "tests/test_live_zotero_apply_local_api.py",
                 "tests/test_live_zotero_local_api_upload.py",
                 "tests/test_live_zotero_link_pdf_local_api.py",
             ],

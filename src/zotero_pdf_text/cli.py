@@ -713,6 +713,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Do not attempt local auto-run discovery; just write the JavaScript script.",
     )
+    write_apply.add_argument(
+        "--no-local-api",
+        action="store_true",
+        help="Do not apply through Zotero's local API; use debug-bridge (or the script by hand).",
+    )
     write_status = write_subparsers.add_parser("status", help="Summarize a Zotero write plan.")
     write_status.add_argument("--plan", type=Path, required=True, help="Write-plan JSONL.")
     local_api = subparsers.add_parser(
@@ -1743,6 +1748,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.out_script,
                     approve=args.approve,
                     auto_run=not args.no_auto_run,
+                    local_api=not args.no_local_api,
                 )
             except (PermissionError, ValueError, FileNotFoundError) as exc:
                 print(str(exc), file=sys.stderr)

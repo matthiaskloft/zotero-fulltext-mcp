@@ -869,6 +869,19 @@ Validate and generate a Zotero JavaScript script:
   --out-script C:\path\to\zotero_write_apply.js
 ```
 
+On Zotero 10 with write access granted (`zotero-local-api authorize`, below), `apply` writes
+through Zotero's local API when every approved row is `create_item` with supplied metadata,
+`update_metadata` or `trash_item`. It then reports `via: "local_api"` and one line per row in
+`results`, in the script's wording (`create_item: CREATED item <key>`, `SKIP existing item`,
+`UPDATED`, `TRASHED`, `MISSING`, `WARN`, `ERROR`, plus `UNKNOWN` and `NOT RUN` when a write got no
+answer and the run stopped). Rows run one at a time in plan order, as in the script. The script
+file is only an audit copy, and
+running it would apply the plan again. Any other plan (PDF operations, `metadata_strategy:
+"zotero_identifier"`, which needs Zotero's translators) runs through debug-bridge as before,
+and `local_api_error` says why. `--no-local-api` forces debug-bridge; `--no-auto-run` writes
+nothing either way. One difference from the script: a standalone note whose first line matches
+a candidate's title does not count as a duplicate.
+
 If the CLI reports that auto-run is unavailable, open Zotero and run the script
 with `Tools -> Developer -> Run JavaScript`.
 
@@ -887,7 +900,8 @@ for newly linked verified PDFs in one step.)
 
 Zotero 10's local API can take writes, which will replace debug-bridge for them step by step
 (plan: [zotero-local-api-spike.md](zotero-local-api-spike.md#debug-bridge-deprecation-plan)).
-`zotero-write apply` does not use it yet. Writes need a key that only you can grant, in Zotero:
+`zotero-write apply` uses it once you grant write access (see below). Writes need a key that
+only you can grant, in Zotero:
 
 ```powershell
 & $python -m zotero_pdf_text zotero-local-api status

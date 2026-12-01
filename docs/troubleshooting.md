@@ -212,9 +212,9 @@ has `found: true`.
 - `error` (`ok: false`) -- the bridge was unavailable or the Zotero-side script failed; see
   `error`.
 
-A `zotero-write apply` whose debug-bridge auto-run times out likewise reports
-`auto_run_timed_out: true`: the script may have run, so check Zotero for the planned changes and
-do not run the script again by hand.
+A `zotero-write apply` whose debug-bridge auto-run times out, or whose local API write got no
+answer, likewise reports `auto_run_timed_out: true`: the plan may have been applied, so check
+Zotero for the planned changes and do not rerun the apply or run the script by hand.
 
 ## `link-pdf --url` Or `import-doi --with-pdf` Did Not Attach A PDF
 

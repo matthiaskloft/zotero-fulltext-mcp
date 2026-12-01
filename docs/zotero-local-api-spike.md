@@ -117,6 +117,13 @@ Implement the `zotero_local_api.py` client from #135's plan, with three changes 
   real authorize endpoint with only the dialog's answer stubbed (Zotero's
   `_promptForAuthorization` hook): Deny, Allow (single-use: consumed by the first write, then
   401), Always Allow, creation, retry, trash and a stale-version PATCH.
+- **`zotero-write apply` (done for create, update and trash).** `zotero_write_local_api.py`
+  ports the generated script's `findDuplicate`, `applyMetadata` and `splitCreators`, with field
+  validity, venue fields and primary creator types from `GET /api/schema`, and the duplicate
+  check against one `GET users/0/items/top`. The whole plan takes this path or none of it.
+  `tests/test_live_zotero_apply_local_api.py` compares it with the script on 10.0.8 (created
+  item JSON and result lines, duplicates, the two update scenarios the script tests pin, trash)
+  and checks that 9.0.6 plans go to debug-bridge.
 - **`link-pdf --file` (done, upload path).** `link_pdf_local_api.py` creates a stored
   attachment and uploads the file at once (MD5 computed first), then watches for ZotMoov's
   linked replacement (`attached`: a new linked file whose content has the uploaded MD5, read
@@ -175,7 +182,10 @@ through debug-bridge or the generated script run by hand.
 | `list_file_attachments` | local API | debug-bridge | moved (#195) |
 | `check_doi_duplicate` | local API | debug-bridge, then a copy of `zotero.sqlite` | moved (#195) |
 | `check_existing_pdf` | local API | debug-bridge, then a copy | moved (#195) |
-| `zotero-write apply`: create, update, trash | `LocalApiWriter` | debug-bridge, or the script run by hand | next |
+| `zotero-write apply`: `create_item` (supplied metadata), `update_metadata`, `trash_item` | `LocalApiWriter` | debug-bridge, or the script run by hand | moved; a plan with any other row goes to debug-bridge whole |
+| `zotero-write apply`: `metadata_strategy: zotero_identifier` | no translator route | debug-bridge | stays until DOI import moves (resolve here, then `POST`) |
+| `zotero-write apply`: `link_pdf`, `create_item_with_linked_pdf` | `POST` a `linked_file` attachment | debug-bridge | next, with `link_local_pdf` |
+| `zotero-write apply`: `find_pdf_for_item`, `create_item_and_find_pdf` | no local API route | debug-bridge | stays with find-pdf |
 | `link_local_pdf` (`link-pdf --file`) | upload a stored copy, then ZotMoov's auto-move | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
 | `attach_pdf_from_url` | download and hash-check here, then link | debug-bridge | after `link_local_pdf` |
 | `import_doi_via_connector` | resolve the DOI here, then `POST` the item | connector `saveItems` (no plugin) | after item creation |
