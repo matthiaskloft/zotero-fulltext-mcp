@@ -323,3 +323,88 @@ def test_file_urls_keep_a_network_share_host(url: str, expected: str) -> None:
 
     with patch("zotero_pdf_text.zotero_local_api._request", return_value=(200, {}, url.encode())):
         assert link_pdf_local_api._local_path("http://127.0.0.1:9/api", "LINKED01") == url2pathname(expected)
+
+
+# ---------------------------------------------------------------------------
+# link-pdf --url: the downloaded file takes the same upload path
+# ---------------------------------------------------------------------------
+
+def _url(bridge: str, content: bytes, *, large_limit: int | None = None, bridge_result: Any = None,
+         **kwargs: Any) -> Any:
+    import hashlib as _hashlib
+
+    from zotero_pdf_text.bibtex import attach_pdf_from_url
+    from zotero_pdf_text.pdf_fetch import FetchedPdf
+
+    def fake_fetch(url: str, staging: Path, max_bytes: int, file_name: str) -> FetchedPdf:
+        path = staging / file_name
+        path.write_bytes(content)
+        return FetchedPdf(path=path, size=len(content), sha256=_hashlib.sha256(content).hexdigest(),
+                          final_url=url, content_type="application/pdf")
+
+    patches = [
+        patch("zotero_pdf_text.bibtex.check_url"),
+        patch("zotero_pdf_text.bibtex.fetch_pdf", side_effect=fake_fetch),
+        patch("zotero_pdf_text.link_pdf_local_api.SETTLE_SECONDS", 1.0),
+        patch("zotero_pdf_text.link_pdf_local_api.POLL_SECONDS", 0.05),
+        patch("zotero_pdf_text.bibtex.execute_javascript", return_value=bridge_result),
+    ]
+    if large_limit is not None:
+        patches.append(patch("zotero_pdf_text.link_pdf_local_api.LARGE_FILE_BYTES", large_limit))
+    for p in patches:
+        p.start()
+    try:
+        return attach_pdf_from_url(PARENT, "https://example.org/paper.pdf", debug_bridge_endpoint=bridge, **kwargs)
+    finally:
+        for p in reversed(patches):
+            p.stop()
+
+
+PDF_BYTES = b"%PDF-1.4\n" + b"y" * 2000
+
+
+def test_url_upload_is_attached_and_hash_verified(zotero: tuple[FakeZotero, str]) -> None:
+    fake, bridge = zotero
+    result = _url(bridge, PDF_BYTES)
+    assert (result.via, result.outcome, result.ok, result.verified_hash) == ("local_api", "attached", True, True)
+    assert result.key == "LINKED01" and result.link_mode == "linked_file" and result.moved
+
+
+def test_url_upload_unsettled_keeps_key_empty(zotero: tuple[FakeZotero, str]) -> None:
+    fake, bridge = zotero
+    fake.zotmoov = "off"
+    result = _url(bridge, PDF_BYTES)
+    assert (result.via, result.outcome, result.ok, result.key) == ("local_api", "unsettled", True, "")
+    assert result.attachment_key and "Do not rerun" in result.message
+
+
+def test_url_existing_pdf_is_refused_before_download(zotero: tuple[FakeZotero, str]) -> None:
+    fake, bridge = zotero
+    fake.items["OLDPDF23"] = {"key": "OLDPDF23", "itemType": "attachment", "parentItem": PARENT, "version": 2,
+                              "linkMode": "imported_file", "contentType": "application/pdf", "filename": "a.pdf"}
+    result = _url(bridge, PDF_BYTES)
+    assert result.outcome == "refused_existing_pdf" and fake.uploads == {}
+
+
+def test_url_large_file_uses_debug_bridge_import(zotero: tuple[FakeZotero, str]) -> None:
+    fake, bridge = zotero
+    timed_out = JavaScriptResult(ok=False, result=None, error="no answer", endpoint=bridge, timed_out=True)
+    result = _url(bridge, PDF_BYTES, large_limit=10, bridge_result=timed_out)
+    assert (result.via, result.outcome) == ("debug_bridge", "unknown") and fake.uploads == {}
+    assert "larger" in result.local_api_error
+
+
+def test_url_large_file_uploads_when_debug_bridge_never_ran(zotero: tuple[FakeZotero, str]) -> None:
+    fake, bridge = zotero
+    refused = JavaScriptResult(ok=False, result=None, error="HTTP 401: Unauthorized", endpoint=bridge)
+    result = _url(bridge, PDF_BYTES, large_limit=10, bridge_result=refused)
+    assert (result.via, result.outcome, result.verified_hash) == ("local_api", "attached", True)
+
+
+def test_url_without_write_access_imports_through_debug_bridge(zotero: tuple[FakeZotero, str]) -> None:
+    fake, bridge = zotero
+    writes.forget_key(SERVER_ID)
+    down = JavaScriptResult(ok=False, result=None, error="debug-bridge unreachable: refused", endpoint=bridge)
+    result = _url(bridge, PDF_BYTES, bridge_result=down)
+    assert (result.via, result.outcome) == ("debug_bridge", "error") and fake.uploads == {}
+    assert writes.AUTHORIZE_COMMAND in result.local_api_error
