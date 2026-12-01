@@ -31,8 +31,13 @@ All notable changes to this project are documented here. Format loosely follows
   trash; each failure says whether the write certainly did not apply or might have. No command
   writes through it yet. `docs/zotero-local-api-spike.md` now carries the debug-bridge
   deprecation plan.
-- Z5 upload spike (#135): a live test of the local API's stored-file upload and ZotMoov's
-  auto-move, recorded in `docs/zotero-local-api-spike.md`. Test-only; no runtime change.
+- `link-pdf --file` through the local API (Z5, #135): on Zotero 10 with write access, the PDF is
+  uploaded as a stored copy and ZotMoov's auto-move turns it into a linked file in its folder;
+  the source file now stays where it is. New result fields `outcome` (`attached`, `unsettled`,
+  `unknown`, `error`), `via`, `message`, `local_api_error` and `upload_seconds`; new flag
+  `--no-local-api`. Files over 15 MB use debug-bridge first, since a longer upload can outlast
+  ZotMoov's default 5 s delay. The live upload spike behind it is in
+  `docs/zotero-local-api-spike.md`.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 

@@ -116,8 +116,14 @@ Implement the `zotero_local_api.py` client from #135's plan, with three changes 
   `Zotero-Server-ID` (428 without). `tests/test_live_zotero_local_api_writes.py` exercises the
   real authorize endpoint with only the dialog's answer stubbed (Zotero's
   `_promptForAuthorization` hook): Deny, Allow (single-use: consumed by the first write, then
-  401), Always Allow, creation, retry, trash and a stale-version PATCH. No call site uses the
-  writer yet.
+  401), Always Allow, creation, retry, trash and a stale-version PATCH.
+- **`link-pdf --file` (done, upload path).** `link_pdf_local_api.py` creates a stored
+  attachment and uploads the file at once (MD5 computed first), then watches for ZotMoov's
+  linked replacement (`attached`) for up to 15 s (`unsettled` otherwise); a refused upload
+  erases the empty attachment, an unanswered one is `unknown`. Live parity on 10.0.8: the final
+  attachment (link mode, folder, file name, title, content type) matches the debug-bridge path.
+  A 10 MB file uploads in 1.7 s and is moved at ZotMoov's default delay; a 30 MB file goes to
+  debug-bridge.
 
 ## Stored-file upload and ZotMoov (spike, 2026-12-01)
 
@@ -169,7 +175,7 @@ through debug-bridge or the generated script run by hand.
 | `check_doi_duplicate` | local API | debug-bridge, then a copy of `zotero.sqlite` | moved (#195) |
 | `check_existing_pdf` | local API | debug-bridge, then a copy | moved (#195) |
 | `zotero-write apply`: create, update, trash | `LocalApiWriter` | debug-bridge, or the script run by hand | next |
-| `link_local_pdf` | `POST` a `linked_file` attachment | debug-bridge | next; ZotMoov relocation open |
+| `link_local_pdf` (`link-pdf --file`) | upload a stored copy, then ZotMoov's auto-move | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
 | `attach_pdf_from_url` | download and hash-check here, then link | debug-bridge | after `link_local_pdf` |
 | `import_doi_via_connector` | resolve the DOI here, then `POST` the item | connector `saveItems` (no plugin) | after item creation |
 | `find_available_pdf_for_item` | no local API route | debug-bridge | stays; candidate for an optional feature |
@@ -199,8 +205,11 @@ Stages:
 
 ## Open
 
-- Whether ZotMoov's auto-move fires for attachments created through the local API, and how
-  `link_local_pdf` should relocate files if it does not.
+- Large files: Zotero receives upload bytes at about 6 MB/s (10.0.8, container) and answers no
+  other request meanwhile, so a request that would restart ZotMoov's timer cannot get through
+  (tried). A file whose upload outlasts ZotMoov's delay stays a stored copy; `link-pdf --file`
+  therefore sends files over 15 MB to debug-bridge first. A chunked or streaming upload in
+  Zotero would remove the limit.
 - A linked file outside the base directory (absolute path stored as absolute).
 - Stored-file upload (`items/<key>/file`) and the connector's attachment-resolver endpoints.
 - A single-use key from "Allow" stays unused in Zotero's own key list when the client discards

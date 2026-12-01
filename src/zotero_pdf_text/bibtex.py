@@ -621,6 +621,13 @@ class LinkPdfResult:
     warning: str
     error: str
     endpoint: str
+    # "attached", "unsettled" (stored copy not yet moved; key may change), "unknown" (no answer:
+    # check Zotero, never rerun) or "error" (nothing attached)
+    outcome: str = ""
+    via: str = ""  # "local_api" or "debug_bridge"
+    message: str = ""
+    local_api_error: str = ""  # why the local API path was not taken
+    upload_seconds: float = 0.0  # local API: attachment creation to registered upload
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -632,8 +639,15 @@ def link_local_pdf(
     *,
     debug_bridge_endpoint: str = DEFAULT_DEBUG_BRIDGE_ENDPOINT,
     debug_bridge_token: str = "",
+    local_api: bool = True,
 ) -> LinkPdfResult:
-    """Link a local PDF to a Zotero item and relocate it via the ZotMoov plugin.
+    """Attach a local PDF to a Zotero item so that it ends up as a linked file in ZotMoov's folder.
+
+    On Zotero 10 with write access granted, the local API path (`link_pdf_local_api`) uploads a
+    stored copy and lets ZotMoov's auto-move relocate it; the source file stays where it is.
+    Otherwise, or with ``local_api=False``, the debug-bridge path below runs.
+
+    Debug-bridge path: link a local PDF to a Zotero item and relocate it via the ZotMoov plugin.
 
     Runs Zotero.Attachments.linkFromFile, then immediately triggers ZotMoov's own move()
     (the same logic behind its "Move to Attachment Folder" menu action) so the file ends
@@ -641,8 +655,39 @@ def link_local_pdf(
     staying linked at its original location. Calling linkFromFile alone (without this
     follow-up) leaves the file wherever it started -- if that location is later deleted
     (e.g. a sibling project's cleanup), the Zotero attachment becomes a dangling link.
-    Requires the debug-bridge plugin and the ZotMoov plugin, both active in Zotero.
+    Requires the debug-bridge plugin and the ZotMoov plugin, both active in Zotero. ZotMoov's
+    move() deletes the source file after copying it.
     """
+    local_api_error = ""
+    if local_api:
+        from . import link_pdf_local_api
+
+        endpoint = zotero_local_api.endpoint_beside(debug_bridge_endpoint)
+        try:
+            large = Path(file_path).stat().st_size > link_pdf_local_api.LARGE_FILE_BYTES
+        except OSError:
+            large = False
+        bridged: LinkPdfResult | None = None
+        if large:
+            # The upload could outlast ZotMoov's auto-move delay; debug-bridge moves directly.
+            bridged = link_local_pdf(parent_key, file_path, debug_bridge_endpoint=debug_bridge_endpoint,
+                                     debug_bridge_token=debug_bridge_token, local_api=False)
+            if not bridged.error.startswith("debug-bridge unreachable"):
+                bridged.local_api_error = "file larger than ZotMoov's auto-move window allows; used debug-bridge"
+                return bridged
+            local_api_error = bridged.error
+        attempt = link_pdf_local_api.link_via_local_api(parent_key, file_path, endpoint)
+        if not isinstance(attempt, str):
+            if local_api_error:
+                attempt.warning = " ".join(filter(None, [attempt.warning, (
+                    "The file is large, so the upload may have outlasted ZotMoov's auto-move delay, and "
+                    f"debug-bridge, which moves directly, was unreachable ({local_api_error})."
+                )]))
+            return attempt
+        if bridged is not None:  # debug-bridge was already found unreachable: do not ask it again
+            bridged.local_api_error = attempt
+            return bridged
+        local_api_error = attempt
     js = f"""
 var parentItem = await Zotero.Items.getByLibraryAndKeyAsync(Zotero.Libraries.userLibraryID, {json.dumps(parent_key)});
 if (!parentItem) {{
@@ -694,12 +739,14 @@ return {{ linked: true, moved: true, key: moved.key, path: moved.getFilePath() }
         return LinkPdfResult(
             ok=False, key="", attachment_key="", path="", moved=False, warning="",
             error=result.error, endpoint=debug_bridge_endpoint,
+            outcome="unknown" if result.timed_out else "error", via="debug_bridge", local_api_error=local_api_error,
         )
     payload = result.result
     if isinstance(payload, dict) and payload.get("error"):
         return LinkPdfResult(
             ok=False, key="", attachment_key="", path="", moved=False, warning="",
             error=str(payload["error"]), endpoint=debug_bridge_endpoint,
+            outcome="error", via="debug_bridge", local_api_error=local_api_error,
         )
     if isinstance(payload, dict) and payload.get("linked"):
         return LinkPdfResult(
@@ -711,10 +758,12 @@ return {{ linked: true, moved: true, key: moved.key, path: moved.getFilePath() }
             warning=str(payload.get("warning", "")),
             error="",
             endpoint=debug_bridge_endpoint,
+            outcome="attached", via="debug_bridge", local_api_error=local_api_error,
         )
     return LinkPdfResult(
         ok=False, key="", attachment_key="", path="", moved=False, warning="",
         error="unexpected response from debug-bridge", endpoint=debug_bridge_endpoint,
+        outcome="error", via="debug_bridge", local_api_error=local_api_error,
     )
 
 

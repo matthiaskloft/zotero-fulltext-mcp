@@ -875,6 +875,15 @@ The Zotero-writing CLI commands report results the assistant must not over-read:
   `error`, and the exit code is 1. Trashed PDF attachments still count as found.
 - `link-pdf --url`: the same `outcome` rule as `find-pdf`, plus `refused_existing_pdf`; `ok` also
   requires `verified_hash` (the attached file matches the download's `sha256`).
+- `link-pdf --file`: `outcome` is `attached` (the linked file in ZotMoov's folder; `key` is final),
+  `unsettled` (local API only: the uploaded copy was still a stored copy when the wait ended;
+  ZotMoov may still move it and change the key; until then it is not converted), `unknown` (a
+  write got no answer: check Zotero, never rerun) or `error` (nothing attached). `via` is
+  `local_api` or `debug_bridge`; `local_api_error` says why the local API was not used,
+  `upload_seconds` how long the upload took. On the local API path `path` is Zotero's stored
+  form (`attachments:<name>`), and the source file stays where it is; through debug-bridge
+  ZotMoov moves (deletes) the source file. Files over 15 MB go to debug-bridge first, because
+  Zotero receives about 6 MB/s and ZotMoov's default delay is 5 s.
 - `zotero-write apply`: `auto_run_timed_out: true` means the script may have run: check Zotero,
   never rerun the script.
 

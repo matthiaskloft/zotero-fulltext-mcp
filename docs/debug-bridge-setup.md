@@ -97,7 +97,10 @@ See [Zotero's explanation](https://forums.zotero.org/discussion/96563/find-pdf).
 ## Adding papers and attaching PDFs
 
 `import-doi`, `find-pdf`, and `link-pdf` change your Zotero library through Zotero's APIs.
-`link-pdf --file` also asks ZotMoov to relocate the linked file into its configured destination.
+`link-pdf --file` also has ZotMoov relocate the file into its configured destination. On
+Zotero 10 with local API write access (`zotero-local-api authorize`) it uploads a copy, keeps your
+source file and waits for ZotMoov's auto-move, so auto-move must be on; through debug-bridge
+ZotMoov moves the source file itself. Files over 15 MB use debug-bridge when it answers.
 Use `--config` with your absolute config path in every command below.
 
 Run these commands with the Python of the environment the server is installed in

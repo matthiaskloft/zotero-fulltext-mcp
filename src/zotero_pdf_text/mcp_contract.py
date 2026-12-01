@@ -1638,8 +1638,8 @@ def _write_operations(*, enable_retry_timeout: bool) -> list[WriteOperation]:
             writes="zotero",
             purpose=(
                 "Attach a local PDF (--file) or a PDF downloaded from a direct https link (--url; "
-                "refused when the item already has a PDF) to a Zotero item. After --url outcome "
-                "unsettled or unknown, check Zotero and never rerun."
+                "refused when the item already has a PDF) to a Zotero item. After outcome "
+                "unsettled or unknown (either source), check Zotero and never rerun."
             ),
             how_to_enable_or_run=(
                 f"{_CLI} link-pdf --key <item key> --file <pdf> | --url <direct-pdf-url> {_PLUGINS}"
