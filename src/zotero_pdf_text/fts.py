@@ -17,7 +17,7 @@ from ._atomic import replace_with_retry
 from .identity import extract_isbns, normalize_doi_identifier, normalize_isbn
 from .pages import PageMap, page_range, validate_page_map
 from .quality import detect_language, quality_signals_json, score_extraction
-from .sections import SECTION_ROLES, Heading, Region, classify_regions, region_at
+from .sections import FALLBACK_PAGE_MARKER_RE, SECTION_ROLES, Heading, Region, classify_regions, region_at
 from .zotero_db import read_only_uri
 
 
@@ -1921,7 +1921,7 @@ def _chunk_page_columns(con: sqlite3.Connection, alias: str = "") -> str:
 _HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
 _FENCE_RE = re.compile(r"^[ \t]{0,3}(```|~~~)", re.MULTILINE)
 # The plain-text fallback's page markers look like headings but are not document structure.
-_FALLBACK_PAGE_MARKER_RE = re.compile(r"## Page \d+")
+_FALLBACK_PAGE_MARKER_RE = FALLBACK_PAGE_MARKER_RE
 _LAST_SPACE_RE = re.compile(r"\s+(?!.*\s)", re.DOTALL)
 _PARAGRAPH_BREAK_RE = re.compile(r"\n[ \t]*\n")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])[\"')\]]*\s+")

@@ -112,6 +112,14 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(_role_of(text, "- Marlow, Q. (1990)"), ("references", "medium"))
         self.assertEqual(_role_of(text, "This paragraph"), ("body", ""))
 
+    def test_unheaded_list_across_a_fallback_page_marker(self):
+        text = (
+            f"## Page 1\n\n{PROSE}\n\n{PROSE}\n\n{PROSE}\n\n{_entries(6)}\n\n## Page 2\n\n"
+            f"{_entries(4, start_year=2000)}"
+        )
+        self.assertEqual(_role_of(text, "- Marlow, Q. (1990)"), ("references", "medium"))
+        self.assertEqual(_role_of(text, "- Marlow, Q. (2003)"), ("references", "medium"))
+
     def test_unheaded_list_before_an_appendix(self):
         text = f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n{PROSE}\n\n{_entries(10)}\n\n# Appendix\n\n{PROSE}"
         self.assertEqual(_role_of(text, "- Marlow, Q. (1990)"), ("references", "medium"))

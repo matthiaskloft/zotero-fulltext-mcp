@@ -56,6 +56,9 @@ _FRONT_HEADING_RE = re.compile(
 _BODY_START_RE = re.compile(r"^(?:introduction|einleitung|background|chapter\b|kapitel\b|part\b|teil\b)", re.I)
 _NUMBERING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?|[ivxlc]+\.|[a-z]\.)\s+", re.I)
 
+# The plain-text fallback (_extract_markdown) puts this line before every page; it looks like a
+# heading but is not document structure. fts uses the same pattern.
+FALLBACK_PAGE_MARKER_RE = re.compile(r"## Page \d+")
 _PARAGRAPH_BREAK_RE = re.compile(r"\n[ \t]*\n")
 _ENTRY_MARKER_RE = re.compile(r"^\s*(?:[-*+•]\s+(?:\[\d{1,4}\]|\d{1,4}[.)]?)|\[\d{1,4}\]|\d{1,4}[.)])\s+")
 _LIST_BULLET_RE = re.compile(r"^\s*[-*+•]\s+")
@@ -272,6 +275,9 @@ def _with_unheaded_references(text: str, regions: list[Region]) -> list[Region]:
     for p_start, _p_end, paragraph in reversed(paragraphs):
         stripped = paragraph.strip()
         if not stripped:
+            continue
+        if FALLBACK_PAGE_MARKER_RE.fullmatch(stripped):
+            # The plain-text fallback's page markers are not structure; a list continues across them.
             continue
         if stripped.startswith("#"):
             break
