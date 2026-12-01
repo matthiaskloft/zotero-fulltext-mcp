@@ -42,6 +42,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Expose start_zotero, which opens the Zotero desktop app when it is not running.",
     )
     parser.add_argument(
+        "--enable-annotations",
+        action="store_true",
+        help="Expose search_annotations and get_annotations, which read the store refresh-annotations writes.",
+    )
+    parser.add_argument(
         "--zotero-exe",
         type=Path,
         default=None,
@@ -88,6 +93,7 @@ def _serve(db_path: Path, config, args: argparse.Namespace, protocol) -> int:
             enable_bibtex=args.enable_bibtex,
             enable_retry_timeout=args.enable_retry_timeout,
             enable_zotero_launch=args.enable_zotero_launch,
+            enable_annotations=args.enable_annotations,
             **({"zotero_exe": args.zotero_exe} if args.zotero_exe else {}),
             **({"bibtex_endpoint": args.bibtex_endpoint} if args.bibtex_endpoint else {}),
         )

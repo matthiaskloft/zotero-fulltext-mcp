@@ -3,7 +3,8 @@
 The fixtures are hand-written, minimal databases: only the tables and columns this package reads,
 plus the columns each Zotero major added to those tables, and the version stamps that release's
 `schema.js` writes. They were checked against Zotero's own `resource/schema/userdata.sql` for
-7.0.32, 8.0.5, 9.0.6 and 10.0.9, but copy none of it.
+7.0.32, 8.0.5, 9.0.6 and 10.0.9, but copy none of it. `itemAnnotations`, `users` and
+`groupItems` were checked against the same four releases; 10.x added the two normalized columns.
 """
 
 from __future__ import annotations
@@ -53,6 +54,10 @@ def build_zotero_db(path: Path, release: str, *, stamp: bool = True) -> None:
     creator_normalized = (
         "firstNameNormalized TEXT, lastNameNormalized TEXT," if major >= 10 else ""
     )
+    annotation_normalized = (
+        "textNormalized TEXT," if major >= 10 else "",
+        "commentNormalized TEXT," if major >= 10 else "",
+    )
     with contextlib.closing(sqlite3.connect(path)) as con:
         con.executescript(
             f"""
@@ -66,7 +71,11 @@ def build_zotero_db(path: Path, release: str, *, stamp: bool = True) -> None:
                 fieldFormatID INT, custom INT NOT NULL);
             CREATE TABLE fields (fieldID INTEGER PRIMARY KEY, fieldName TEXT, fieldFormatID INT);
             CREATE TABLE items (
-                itemID INTEGER PRIMARY KEY, itemTypeID INT NOT NULL, libraryID INT NOT NULL,
+                itemID INTEGER PRIMARY KEY, itemTypeID INT NOT NULL,
+                dateAdded TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                dateModified TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                clientDateModified TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                libraryID INT NOT NULL,
                 key TEXT NOT NULL, version INT NOT NULL DEFAULT 0, {client_version}
                 synced INT NOT NULL DEFAULT 0);
             CREATE TABLE itemDataValues (valueID INTEGER PRIMARY KEY, value UNIQUE{value_normalized});
@@ -89,6 +98,14 @@ def build_zotero_db(path: Path, release: str, *, stamp: bool = True) -> None:
                 PRIMARY KEY (itemID, tagID));
             CREATE TABLE deletedItems (
                 itemID INTEGER PRIMARY KEY, dateDeleted DEFAULT CURRENT_TIMESTAMP NOT NULL);
+            CREATE TABLE itemAnnotations (
+                itemID INTEGER PRIMARY KEY, parentItemID INT NOT NULL, type INTEGER NOT NULL,
+                authorName TEXT, text TEXT, {annotation_normalized[0]} comment TEXT,
+                {annotation_normalized[1]} color TEXT, pageLabel TEXT, sortIndex TEXT NOT NULL,
+                position TEXT NOT NULL, isExternal INT NOT NULL);
+            CREATE TABLE users (userID INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE groupItems (
+                itemID INTEGER PRIMARY KEY, createdByUserID INT, lastModifiedByUserID INT);
 
             INSERT INTO itemTypesCombined VALUES (1, 'journalArticle', 1, 0), (2, 'attachment', 1, 0);
             INSERT INTO fieldsCombined VALUES (1, 'title', NULL, NULL, 0), (2, 'DOI', NULL, NULL, 0);

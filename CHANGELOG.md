@@ -7,6 +7,17 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Zotero annotations as read-only evidence (Z4, #139, part 1): `refresh-annotations` copies the
+  highlights, underlines, notes and other annotations on PDF attachments from a verified copy of
+  `zotero.sqlite` into `zotero_annotations.sqlite` beside the index (type, text, comment, colour,
+  page label, physical PDF page, tags, author, date modified; trashed items and non-PDF
+  attachments left out). `rebuild-index` and `update-index` refresh it after publishing with
+  `--refresh-annotations`; without the flag they still never read Zotero. With the new
+  `--enable-annotations` server flag (also on `install-mcp`), `search_annotations` filters and
+  searches them by query, colour, type, tag and item, and `get_annotations` lists one item's;
+  `library_status.annotations` reports when the store was refreshed and how much it holds.
+  Linking a highlight to its chunk in the converted text is the next part; `chunk_link` is
+  reserved for it and always `null` for now.
 - Pre-release agent workflow suite (`python tools/dev_tests.py agent-suite`, see
   `docs/agent-workflow-suite.md`): Claude Code (`claude -p`, isolated from the operator's
   settings, plugins and MCP servers) works through five fixed user requests against the real MCP
