@@ -875,8 +875,12 @@ The Zotero-writing CLI commands report results the assistant must not over-read:
   `error`, and the exit code is 1. Trashed PDF attachments still count as found.
 - `link-pdf --url`: the same `outcome` rule as `find-pdf`, plus `refused_existing_pdf`; `ok` also
   requires `verified_hash` (the attached file matches the download's `sha256`).
-- `zotero-write apply`: `auto_run_timed_out: true` means the script may have run: check Zotero,
-  never rerun the script.
+- `zotero-write apply`: `via` is `local_api`, `debug_bridge` or `manual` (the script was only
+  written). On `local_api`, `results` lists the lines of each row in plan order, in the script's wording
+  (plus `UNKNOWN <operation>` and `NOT RUN <operation> (row n)` after an unanswered write), and the
+  script is an audit copy, never to be run. `local_api_error` says why the local API was not
+  used, or why it stopped. `auto_run_timed_out: true` means the plan may have been applied, on
+  either path: check Zotero, never rerun the apply or the script.
 
 ### library_status
 

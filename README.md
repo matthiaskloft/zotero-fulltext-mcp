@@ -75,8 +75,8 @@ this computer to communicate with Zotero"). The duplicate and existing-PDF check
 through it first, without a plugin. On Zotero 10 it can also take writes, which will replace
 debug-bridge step by step. `zotero-local-api status` shows what the running Zotero supports;
 `zotero-local-api authorize` asks Zotero for write access through its own dialog (choose
-"Always Allow"); `zotero-local-api forget` deletes the stored key. No command writes through it
-yet. See [local API write access](docs/operations.md#local-api-write-access-zotero-10).
+"Always Allow"); `zotero-local-api forget` deletes the stored key. With access granted, `zotero-write apply`
+creates, updates and trashes items through it. See [local API write access](docs/operations.md#local-api-write-access-zotero-10).
 
 For multiple computers, use this split:
 
