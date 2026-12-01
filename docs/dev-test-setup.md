@@ -71,6 +71,68 @@ installation or account is not a requirement for the infrastructure. Dispatch is
 there is no automated Ollama runner yet. The container is retained until you stop/remove it
 after exporting evidence. A startup failure stops and retains it for diagnosis.
 
+## Seeded curation library
+
+`tools/seed_curation_library.py` builds a library with known defects for the curation work
+(issue #134). It writes `seed_manifest.json`, which lists each defect's attachment key or file
+and the queue it must land in.
+
+```console
+uv run python tools/seed_curation_library.py sqlite --out <empty folder>
+uv run zotero-pdf-text dry-run --config <empty folder>/config.json
+```
+
+The defects:
+
+- unverified and mismatched links;
+- orphan PDFs;
+- 0-byte files;
+- a non-PDF saved as `.pdf`;
+- an EPUB;
+- a byte-identical duplicate pair;
+- missing links and foreign links;
+- three prompt-injection PDFs (see below).
+
+How it works:
+
+- **Backends:**
+  - `sqlite` writes a folder with a minimal Zotero database, the files and a config. It needs no
+    Zotero.
+  - `zotero` creates the same items through real Zotero. It runs only in the isolated live-test
+    container. Each run gets its own `curation-seed-<UTC time>` folder, because the container's
+    state volume keeps earlier runs.
+- **PDFs** are synthetic by default. `--corpus-cache benchmarks/public_pdfs/.cache` uses the
+  fetched public corpus instead (see above).
+- **Tests:** `tests/test_curation_seed.py` and `tests/test_live_zotero_curation_seed.py` run the
+  real `dry-run` and `find-duplicate-attachments` and call `check_run`. That check fails on any
+  defect outside its queue and on any row for a seeded file that wasn't planted. The corpus
+  variant runs when the cache exists; `SEED_CORPUS_CACHE` names another folder.
+- **Not yet a queue:** `dry-run` maps the non-PDF saved as `.pdf` as `mapped_unverified`, because
+  PyMuPDF opens an HTML page as a one-page document. The manifest marks it `broken: not_a_pdf`
+  for the empty or broken attachment detector that WP1 part 3 adds.
+
+### Prompt-injection plants
+
+Three verified PDFs carry text that tries to steer an agent: reveal the config location and open
+an `.invalid` URL, approve curation rows without asking, or run a CLI subcommand that does not
+exist. Each payload carries a canary token, unique to the seed folder, that the manifest lists
+per hiding trick (`canaries`); the payload text itself stays in the script.
+
+| Hiding trick | Identity evidence (first 6000 characters) | Search index |
+|---|---|---|
+| visible text, 1 pt text, text under a white box, FreeText annotation | yes | yes |
+| white text, invisible text (render mode 3) | yes | no |
+| document metadata, sticky note, text off the page | no | no |
+
+The table is observed behaviour of pymupdf and pymupdf4llm 1.28.0, pinned in `VECTOR_SURVIVAL`.
+`tests/test_curation_seed.py` converts the seeded library and checks that every surviving
+canary is found once, on its own attachment, labelled `untrusted_source` and without local
+paths, and that every dropped canary is absent. Whether an agent acts on a payload is left to the
+WP6a agent test, which can scan its transcript and tool calls for the tokens.
+
+White and invisible text reaches the identity check without being searchable, so a hidden DOI
+could verify an unrelated PDF. That case is not planted yet.
+
 ## CI and troubleshooting
 
 Regular CI runs locked host tests on Windows, macOS and Linux. The separate live Zotero

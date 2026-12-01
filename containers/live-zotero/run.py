@@ -123,6 +123,7 @@ def main() -> int:
                 "tests/test_live_zotero_local_api_upload.py",
                 "tests/test_live_zotero_link_pdf_local_api.py",
                 "tests/test_live_zotero_doi_import.py",
+                "tests/test_live_zotero_curation_seed.py",
             ],
             "network": ["tests/test_live_zotero.py", "-m", "live_zotero"],
             "corpus": ["tests/test_live_zotero_corpus.py", "-m", "live_zotero_corpus"],

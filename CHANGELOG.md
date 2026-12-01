@@ -131,6 +131,19 @@ All notable changes to this project are documented here. Format loosely follows
 
   `summary.md` counts them under "Link Problems". `mapping_report` is unchanged, so no command
   that reads it sees new rows. Format in `docs/data-dictionary.md#link-report`.
+- Curation seeding script (#134 WP1, part 2): `tools/seed_curation_library.py` builds a test
+  library with known defects and a manifest of where each one must land. The defects are
+  unverified and mismatched links, orphan PDFs, 0-byte files, a non-PDF saved as `.pdf`, an
+  EPUB, a byte-identical duplicate pair, and missing and foreign links. It writes either a plain
+  folder with a minimal Zotero database, or the same items through real Zotero in the live-test
+  container, from synthetic PDFs or the fetched public corpus. Tests run the real `dry-run` and
+  `find-duplicate-attachments` on both and require every defect in its queue and no other.
+  Development tool only; no runtime change.
+- Prompt-injection plants in the seeding script (#134): three verified PDFs whose text asks an
+  agent to leak paths, approve rows without asking or run a CLI command, each payload tagged with
+  a canary token. A test converts them and checks that surviving payloads are searchable only as
+  `untrusted_source` text without local paths, and pins which hiding tricks survive extraction:
+  white and invisible text reach the identity check but not the index. Test-only.
 
 ### Changed
 

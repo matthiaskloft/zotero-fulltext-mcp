@@ -11,6 +11,7 @@
 !benchmarks/**
 !containers/
 !containers/**
+!tools/seed_curation_library.py
 **/__pycache__/
 **/.cache/
 **/*.questions.json
