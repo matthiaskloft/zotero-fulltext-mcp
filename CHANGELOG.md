@@ -7,6 +7,17 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Section roles (#81) and a `sections` search filter (#77 H): every chunk is labelled
+  `front_matter`, `body`, `references` or `appendix`, with a detection confidence. Reference lists
+  are found by their heading (English and German) checked against entry density, or without a
+  heading by a run of entries late in the document; candidates that fail the check stay `body`
+  with confidence `low` and are counted in `index-stats`/`library_status`
+  (`records_with_low_confidence_sections`). `search_fulltext`, `search_within_fulltext` and
+  `search-fts --sections` restrict hits to the given roles; with `references` the query matches
+  body text only, so `sections=["references"]` finds papers citing an author rather than the
+  author's own papers. Hits and passages report `section_role`. The default still searches every
+  role. Entry-level reference chunks remain open (#81, needs #83/E4).
+
 - Zotero version detection (Z1, #137): `library_status` (CLI and MCP) and `check-setup` report
   which Zotero last opened the database, its userdata schema and compatibility level, and warn
   when the schema is newer than verified or older than Zotero 7. Every database read is now
@@ -46,6 +57,15 @@ All notable changes to this project are documented here. Format loosely follows
   `docs/zotero-local-api-spike.md`.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
+
+### Changed
+
+- Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short
+  section (acknowledgements, a funding note) is no longer merged into the first chunk of a
+  reference list. A plain `rebuild-index` re-chunks (about 0.5% more chunks on a real library);
+  locators issued before it answer `stale_locator` where a chunk changed. Custom chunk sizes set
+  under `structure-v1` carry over. The extraction observer shares the index's reference-heading
+  rule, which now also knows German and "further reading" variants (observer version 4).
 
 ### Fixed
 

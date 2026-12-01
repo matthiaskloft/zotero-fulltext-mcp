@@ -17,12 +17,17 @@ from ._atomic import replace_with_retry
 from .identity import extract_isbns, normalize_doi_identifier, normalize_isbn
 from .pages import PageMap, page_range, validate_page_map
 from .quality import detect_language, quality_signals_json, score_extraction
+from .sections import SECTION_ROLES, Heading, Region, classify_regions, region_at
 from .zotero_db import read_only_uri
 
 
 # Chunks follow document structure (see _chunk_text): headings first, then paragraphs, then
 # sentences, within this budget. overlap_chars applies only where one paragraph has to be split.
-CHUNKING_STRATEGY = "structure-v1"
+CHUNKING_STRATEGY = "structure-v2"
+# Strategies whose chunk_chars/overlap_chars mean the same budget as the current one, so a library
+# deliberately built with custom sizes keeps them across the upgrade. structure-v2 added section-
+# role boundaries (#81) to structure-v1.
+COMPATIBLE_CHUNKING_STRATEGIES = frozenset({"structure-v1", CHUNKING_STRATEGY})
 DEFAULT_CHUNK_CHARS = 1500
 DEFAULT_OVERLAP_CHARS = 150
 # A section shorter than chunk_chars // this (a heading followed directly by a subheading, a
@@ -103,6 +108,7 @@ class SearchResult:
     page_start: int | None = None
     page_end: int | None = None
     heading_path: str = ""
+    section_role: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -143,6 +149,7 @@ class FullTextResult:
     page_end: int | None = None
     heading_path: str = ""
     has_page_map: bool = False
+    section_role: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -242,6 +249,15 @@ class StemmingUnavailableError(RuntimeError):
 # Added with structure-based chunking. Like the metadata columns that are not required, an index
 # built before them stays readable: it reports no pages (see _page_schema) and a rebuild adds them.
 PAGE_CHUNK_COLUMNS = ("page_start", "page_end", "heading_path")
+# Added with section roles (#81); an index built before them reports an empty role, and a sections
+# filter raises SectionsUnavailableError until a rebuild.
+SECTION_CHUNK_COLUMNS = ("section_role", "section_confidence")
+ChunkTuple = tuple[int, int, int, str, str, str, str]
+
+
+class SectionsUnavailableError(RuntimeError):
+    """The index was built before chunks carried section roles; a rebuild adds them."""
+
 _REQUIRED_METADATA_COLUMNS = frozenset(
     {
         "record_id",
@@ -319,7 +335,7 @@ def build_fts_index(
                     image_spans = image_markup_spans(record_text)
                     page_map = validate_page_map(record.get("page_map"), len(record_text)) or None
                     _insert_pages(con, record_id, record_text, page_map)
-                    for chunk in _chunk_text(record_text, chunk_chars, overlap_chars):
+                    for chunk in chunk_document(record_text, chunk_chars, overlap_chars):
                         chunks += 1
                         _insert_chunk(con, record_id, record, chunk, image_spans, page_map)
             con.commit()
@@ -376,6 +392,7 @@ def search_fts(
     year_to: int | None = None,
     near_distance: int | None = None,
     stemming: bool = False,
+    sections: Iterable[str] | None = None,
 ) -> list[SearchResult]:
     """Search the index; with attachment_key, rank that one attachment's chunks instead.
 
@@ -406,6 +423,14 @@ def search_fts(
     modeling; estimate, estimation), against the stemmed index built beside the exact one. Ranking
     weights, results shape and locators are the same; an index without that table raises
     StemmingUnavailableError.
+
+    sections restricts hits to chunks with one of the given section roles (front_matter, body,
+    references, appendix; see sections.py) and needs a query. When references is among them, the
+    query matches body text only: every chunk's row repeats the paper's own title and creators, so
+    a creators match on a reference-list chunk would return the cited author's own papers instead
+    of papers citing them. Without references it is a pure filter on the usual ranking.
+    A reference-list hit is evidence that the paper cites a work, not about what that work says.
+    None searches every role. An index built before section roles raises SectionsUnavailableError.
     """
     if not isinstance(stemming, bool):
         raise ValueError("stemming must be true or false")
@@ -416,10 +441,18 @@ def search_fts(
     )
     if near_distance is not None and not terms:
         raise ValueError("near_distance needs a query")
+    section_filter = validate_sections(sections)
+    if section_filter is not None and not terms:
+        raise ValueError("sections needs a query")
     near_distance = validate_near_distance(near_distance, search_mode)
     if attachment_key is not None and (field_terms or year_from is not None or year_to is not None):
         raise ValueError("attachment_key cannot be combined with author, title, citation_key or year filters")
     match_query = _compose_match_query(terms, search_mode, field_terms, near_distance=near_distance)
+    if section_filter is not None and "references" in section_filter and attachment_key is None and not field_terms:
+        match_query = f"text : ({match_query})"
+    section_sql = ""
+    if section_filter is not None:
+        section_sql = f"AND c.section_role IN ({', '.join('?' for _ in section_filter)})"
     # A metadata-only match (field filter, no query) scores every chunk of a record on the same
     # metadata, so bm25 length normalization would pick an arbitrary chunk; take chunk 0, the
     # natural navigation start.
@@ -439,7 +472,7 @@ def search_fts(
             year_filter += " AND CAST(trim(m.year) AS INTEGER) <= ?"
             year_params += (year_to,)
     candidate_limit = min(MAX_SEARCH_CANDIDATES, max(limit * SEARCH_CANDIDATE_MULTIPLIER, MIN_SEARCH_CANDIDATES))
-    params: tuple[object, ...] = (match_query, *year_params, candidate_limit)
+    params: tuple[object, ...] = (match_query, *year_params, *(section_filter or ()), candidate_limit)
     attachment_filter = ""
     rank_filter = "WHERE record_rank = 1"
     con = connect_readonly(db_path)
@@ -449,6 +482,11 @@ def search_fts(
             raise StemmingUnavailableError(
                 f"{db_path} was built before stemmed search existed. Rebuild it with "
                 "'zotero-pdf-text rebuild-index' to search with stemming."
+            )
+        if section_filter is not None and not has_section_roles(con):
+            raise SectionsUnavailableError(
+                f"{db_path} was built before chunks carried section roles. Rebuild it with "
+                "'zotero-pdf-text rebuild-index' to filter by section."
             )
         if attachment_key is not None:
             # Same lookup as get_fulltext, so hits resolve to the record retrieval will verify.
@@ -467,7 +505,7 @@ def search_fts(
             match_query = f"text : ({match_query})"
             attachment_filter = "AND f.rowid BETWEEN ? AND ? AND m.record_id = ?"
             rank_filter = ""
-            params = (match_query, bounds[0], bounds[1], record["record_id"], limit)
+            params = (match_query, bounds[0], bounds[1], record["record_id"], *(section_filter or ()), limit)
         # record_rank dedup requires ranking the full matched-row set before LIMIT applies (a
         # window function can't use SQLite's top-N/ORDER BY LIMIT shortcut), so a common query
         # term can force a full scan of matching chunk rows. Acceptable for this tool's
@@ -479,6 +517,7 @@ def search_fts(
         # matched_fields precisely is deferred to a second query scoped to just the rows that
         # survive ranking and LIMIT, so it never runs against the full candidate set.
         chunk_page_columns = _chunk_page_columns(con, "c")
+        section_column = _chunk_section_column(con, "c")
         rows = con.execute(
             f"""
             WITH matches AS (
@@ -502,6 +541,7 @@ def search_fts(
                     c.start_char,
                     c.end_char,
                     {chunk_page_columns},
+                    {section_column},
                     m.markdown_sha256,
                     m.source_path,
                     m.markdown_path,
@@ -513,7 +553,7 @@ def search_fts(
                 FROM {fts} f
                 JOIN chunks c ON c.chunk_id = f.chunk_id
                 JOIN metadata m ON m.record_id = f.record_id
-                WHERE {fts} MATCH ? {attachment_filter} {year_filter}
+                WHERE {fts} MATCH ? {attachment_filter} {year_filter} {section_sql}
             ), ranked AS (
                 SELECT *, ROW_NUMBER() OVER (
                     PARTITION BY record_id
@@ -761,7 +801,8 @@ def get_fulltext(
         else:
             chunk_rows = con.execute(
                 f"""
-                SELECT chunk_index, start_char, end_char, text, {_chunk_page_columns(con)}
+                SELECT chunk_index, start_char, end_char, text, {_chunk_page_columns(con)},
+                    {_chunk_section_column(con)}
                 FROM chunks
                 WHERE record_id = ? AND chunk_index = ?
                 ORDER BY chunk_index
@@ -773,7 +814,7 @@ def get_fulltext(
 
     chunk_count = int(metadata["chunk_count"])
     page_start = page_end = None
-    heading_path = ""
+    heading_path = section_role = ""
     if chunk_index is not None and not chunk_rows:
         raise ChunkNotFoundError(f"Chunk {chunk_index} does not exist for attachment {attachment_key}")
 
@@ -822,6 +863,7 @@ def get_fulltext(
         # Like chunk_sha256, the page range describes the whole stored chunk, not a truncated slice.
         page_start, page_end = row["page_start"], row["page_end"]
         heading_path = row["heading_path"]
+        section_role = row["section_role"]
         stored_chunk_char_start = start_char = int(row["start_char"])
         stored_chunk_char_end = int(row["end_char"])
         text = row["text"][:max_chars]
@@ -857,6 +899,7 @@ def get_fulltext(
         page_end=page_end,
         heading_path=heading_path,
         has_page_map=bool(metadata["has_page_map"]),
+        section_role=section_role,
         source_path=metadata["source_path"],
         markdown_path=metadata["markdown_path"],
         extraction_tool=metadata["extraction_tool"],
@@ -1234,6 +1277,13 @@ class IndexStatistics(TypedDict):
     # Whether the stemmed FTS table exists. It is part of schema_current, reported on its own so
     # a caller can name the right fix: a plain rebuild adds it, no Zotero metadata refresh needed.
     stemmed_search: bool
+    # Section roles (#81): whether chunks carry them, chunk counts per role, records with a
+    # detected reference list, and records holding a low-confidence candidate that was kept as
+    # body text (a reference heading over prose, a short unheaded list), so wrong exclusions show.
+    section_roles: bool
+    chunks_by_section_role: dict[str, int]
+    records_with_references: int
+    records_with_low_confidence_sections: int
 
 
 _GROUPED_STATISTIC_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -1292,11 +1342,29 @@ def index_statistics(
         # as "unscored" and say the schema is not current, rather than failing the whole summary.
         columns = {row[1] for row in con.execute("PRAGMA table_info(metadata)").fetchall()}
         stemmed_search = has_stemmed_index(con)
+        section_roles = has_section_roles(con)
         schema_current = (
             set(DERIVED_COLUMNS + ZOTERO_TEXT_COLUMNS + ZOTERO_JSON_COLUMNS) <= columns
             and _page_schema(con)
             and stemmed_search
+            and section_roles
         )
+        by_section_role: dict[str, int] = {}
+        records_with_references = records_with_low = 0
+        if section_roles:
+            by_section_role = {
+                str(row[0]): int(row[1])
+                for row in con.execute(
+                    "SELECT section_role, COUNT(*) FROM chunks GROUP BY section_role ORDER BY section_role"
+                )
+            }
+            records_with_references, records_with_low = con.execute(
+                """
+                SELECT COUNT(DISTINCT CASE WHEN section_role = 'references' THEN record_id END),
+                       COUNT(DISTINCT CASE WHEN section_confidence = 'low' THEN record_id END)
+                FROM chunks
+                """
+            ).fetchone()
         populated = (
             int(con.execute("SELECT COUNT(*) FROM metadata WHERE item_type != ''").fetchone()[0])
             if "item_type" in columns
@@ -1329,6 +1397,10 @@ def index_statistics(
         "schema_current": schema_current,
         "zotero_metadata_populated": populated,
         "stemmed_search": stemmed_search,
+        "section_roles": section_roles,
+        "chunks_by_section_role": by_section_role,
+        "records_with_references": int(records_with_references),
+        "records_with_low_confidence_sections": int(records_with_low),
     }
 
 
@@ -1462,6 +1534,8 @@ def _create_schema(con: sqlite3.Connection) -> None:
             page_start INTEGER,
             page_end INTEGER,
             heading_path TEXT NOT NULL DEFAULT '',
+            section_role TEXT NOT NULL DEFAULT 'body',
+            section_confidence TEXT NOT NULL DEFAULT '',
             FOREIGN KEY(record_id) REFERENCES metadata(record_id)
         );
         CREATE INDEX chunks_record_chunk_idx ON chunks(record_id, chunk_index);
@@ -1743,19 +1817,25 @@ def _insert_chunk(
     con: sqlite3.Connection,
     record_id: int,
     record: dict[str, object],
-    chunk: tuple[int, int, int, str, str],
+    chunk: ChunkTuple,
     image_spans: list[tuple[int, int]],
     page_map: PageMap | None = None,
 ) -> None:
-    chunk_index, start_char, end_char, text, heading_path = chunk
+    chunk_index, start_char, end_char, text, heading_path, section_role, section_confidence = chunk
     pages = page_range(page_map, start_char, end_char) if page_map else None
     page_start, page_end = pages if pages else (None, None)
     cursor = con.execute(
         """
-        INSERT INTO chunks (record_id, chunk_index, start_char, end_char, text, page_start, page_end, heading_path)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chunks (
+            record_id, chunk_index, start_char, end_char, text, page_start, page_end, heading_path,
+            section_role, section_confidence
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (record_id, chunk_index, start_char, end_char, text, page_start, page_end, heading_path),
+        (
+            record_id, chunk_index, start_char, end_char, text, page_start, page_end, heading_path,
+            section_role, section_confidence,
+        ),
     )
     chunk_id = int(cast(int, cursor.lastrowid))
     fts_row = (
@@ -1797,6 +1877,32 @@ def has_stemmed_index(con: sqlite3.Connection) -> bool:
     )
 
 
+def has_section_roles(con: sqlite3.Connection) -> bool:
+    """Whether chunks carry section roles (indexes built after #81)."""
+    columns = {row[1] for row in con.execute("PRAGMA table_info(chunks)").fetchall()}
+    return set(SECTION_CHUNK_COLUMNS) <= columns
+
+
+def _chunk_section_column(con: sqlite3.Connection, alias: str = "") -> str:
+    prefix = f"{alias}." if alias else ""
+    return f"{prefix}section_role" if has_section_roles(con) else "'' AS section_role"
+
+
+def validate_sections(sections: object) -> tuple[str, ...] | None:
+    """A sections filter as a sorted tuple of known roles; None means every role."""
+    if sections is None:
+        return None
+    if isinstance(sections, str) or not isinstance(sections, Iterable):
+        raise ValueError("sections must be a list of section roles")
+    values = list(sections)
+    if not values:
+        raise ValueError("sections must name at least one section role")
+    unknown = [value for value in values if value not in SECTION_ROLES]
+    if unknown:
+        raise ValueError(f"unknown section role {unknown[0]!r}; use one of {', '.join(SECTION_ROLES)}")
+    return tuple(sorted(set(values)))
+
+
 def _page_schema(con: sqlite3.Connection) -> bool:
     """Whether this index has the page table and chunk page columns (built after page maps)."""
     if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pages'").fetchone() is None:
@@ -1824,18 +1930,28 @@ _SENTENCE_END_RE = re.compile(r"(?<=[.!?])[\"')\]]*\s+")
 def _chunk_text(text: str, chunk_chars: int, overlap_chars: int) -> Iterable[tuple[int, int, int, str, str]]:
     """Split text into chunks that follow its structure: (index, start, end, text, heading_path).
 
-    Rules, in order: a chunk never crosses a Markdown heading, except that a section shorter than
-    chunk_chars // MIN_SECTION_CHARS_FRACTION is merged into the section after it; within a
-    section, whole paragraphs are packed up to chunk_chars; a paragraph longer than that is split
-    at sentence ends, consecutive pieces overlapping by up to overlap_chars; a sentence longer
-    than chunk_chars is cut at chunk_chars. Offsets address ``text``; chunk text is the stripped
-    slice. heading_path joins the enclosing headings with " > ".
+    See chunk_document, which also yields each chunk's section role and confidence.
+    """
+    for chunk in chunk_document(text, chunk_chars, overlap_chars):
+        yield chunk[:5]
+
+
+def chunk_document(text: str, chunk_chars: int, overlap_chars: int) -> Iterable[ChunkTuple]:
+    """Split text into chunks: (index, start, end, text, heading_path, section_role, section_confidence).
+
+    Rules, in order: a chunk never crosses a section-role boundary (sections.classify_regions) or
+    a Markdown heading, except that a section shorter than chunk_chars // MIN_SECTION_CHARS_FRACTION
+    is merged into the section after it when both have the same role; within a section, whole
+    paragraphs are packed up to chunk_chars; a paragraph longer than that is split at sentence
+    ends, consecutive pieces overlapping by up to overlap_chars; a sentence longer than chunk_chars
+    is cut at chunk_chars. Offsets address ``text``; chunk text is the stripped slice. heading_path
+    joins the enclosing headings with " > ".
     """
     _validate_chunking(chunk_chars, overlap_chars)
     if not text:
         return
     chunk_index = 0
-    spans, headings = _sections(text, max(chunk_chars // MIN_SECTION_CHARS_FRACTION, 1))
+    spans, headings, regions = _sections(text, max(chunk_chars // MIN_SECTION_CHARS_FRACTION, 1))
     for sec_start, sec_end in spans:
         for start, end in _pack_section(text, sec_start, sec_end, chunk_chars, overlap_chars):
             raw = text[start:end]
@@ -1843,18 +1959,27 @@ def _chunk_text(text: str, chunk_chars: int, overlap_chars: int) -> Iterable[tup
             heading_path = _heading_path_at(headings, start, end)
             if chunk:
                 lead = len(raw) - len(raw.lstrip())
-                yield chunk_index, start + lead, start + lead + len(chunk), chunk, heading_path
+                region = region_at(regions, start + lead)
+                yield (
+                    chunk_index, start + lead, start + lead + len(chunk), chunk, heading_path,
+                    region.role, region.confidence,
+                )
                 chunk_index += 1
 
 
-def _sections(text: str, min_chars: int) -> tuple[list[tuple[int, int]], list[tuple[int, str, bool]]]:
-    """Return (start, end) spans that start at headings, small ones merged forward, and the headings.
+def _sections(
+    text: str, min_chars: int
+) -> tuple[list[tuple[int, int]], list[tuple[int, str, bool]], list[Region]]:
+    """Return spans that start at headings or role boundaries, the headings, and the role regions.
 
-    Each heading entry is (start, heading_path, has_body); the first entry covers any text before
-    the first heading.
+    Small spans are merged forward unless the next span starts a new role. Each heading entry is
+    (start, heading_path, has_body); the first entry covers any text before the first heading. A
+    role boundary inside a heading's section (an unheaded reference list) adds an entry with that
+    heading's path.
     """
     fences = [m.start() for m in _FENCE_RE.finditer(text)]
     starts: list[tuple[int, str]] = [(0, "")]
+    found: list[Heading] = []
     stack: list[tuple[int, str]] = []
     for match in _HEADING_RE.finditer(text):
         # A "#" line inside a code fence (an odd number of fence lines before it) is code.
@@ -1867,9 +1992,17 @@ def _sections(text: str, min_chars: int) -> tuple[list[tuple[int, int]], list[tu
         stack.append((level, title))
         path = " > ".join(name for _level, name in stack if name)
         starts.append((match.start(), path[:MAX_HEADING_PATH_CHARS]))
+        found.append(Heading(match.start(), level, title))
+    regions = classify_regions(text, found)
+    role_starts = {region.start for region in regions}
+    heading_starts = {start for start, _path in starts}
+    for boundary in sorted(role_starts - heading_starts):
+        index = bisect.bisect_right([start for start, _path in starts], boundary)
+        starts.insert(index, (boundary, starts[index - 1][1]))
     bounds = [start for start, _path in starts] + [len(text)]
     headings = [
-        (start, path, _has_body(text, start, bounds[i + 1], heading=i > 0)) for i, (start, path) in enumerate(starts)
+        (start, path, _has_body(text, start, bounds[i + 1], heading=start in heading_starts and i > 0))
+        for i, (start, path) in enumerate(starts)
     ]
     spans: list[tuple[int, int]] = []
     pending_start: int | None = None
@@ -1878,12 +2011,12 @@ def _sections(text: str, min_chars: int) -> tuple[list[tuple[int, int]], list[tu
         if end <= start:
             continue
         merged_start = start if pending_start is None else pending_start
-        if len(text[merged_start:end].strip()) < min_chars and i + 1 < len(starts):
+        if len(text[merged_start:end].strip()) < min_chars and i + 1 < len(starts) and end not in role_starts:
             pending_start = merged_start
             continue
         spans.append((merged_start, end))
         pending_start = None
-    return spans, headings
+    return spans, headings, regions
 
 
 def _heading_path_at(headings: list[tuple[int, str, bool]], start: int, end: int) -> str:

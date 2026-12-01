@@ -59,8 +59,10 @@ from .fts import (
     index_statistics,
     get_fulltext,
     StemmingUnavailableError,
+    SectionsUnavailableError,
     search_fts,
 )
+from .sections import SECTION_ROLES
 from .ingestion import dry_run_ingest, ingest_approved
 from .zotero_db import SnapshotUnsafeError, SnapshotUnstableError, snapshot_for_reading
 from .zotero_metadata import with_zotero_metadata
@@ -428,6 +430,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--stemming",
         action="store_true",
         help="Match English word forms (model, models, modeling) using the stemmed index.",
+    )
+    search.add_argument(
+        "--sections",
+        nargs="+",
+        choices=SECTION_ROLES,
+        default=None,
+        help=(
+            "Only hits in these section roles; with references, the query matches body text only. "
+            "'--sections references' finds papers citing a work; "
+            "'--sections front_matter body appendix' leaves reference lists out."
+        ),
     )
     search.add_argument("--limit", type=int, default=10, help="Maximum results.")
     search.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
@@ -1438,8 +1451,11 @@ def main(argv: list[str] | None = None) -> int:
                 year_to=args.year_to,
                 near_distance=args.near_distance,
                 stemming=args.stemming,
+                sections=args.sections,
             )
-        except (ArtifactError, IndexSchemaUnsupportedError, StemmingUnavailableError, ValueError) as exc:
+        except (
+            ArtifactError, IndexSchemaUnsupportedError, StemmingUnavailableError, SectionsUnavailableError, ValueError
+        ) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         if args.json:
@@ -1462,6 +1478,7 @@ def main(argv: list[str] | None = None) -> int:
                         ("citation_key", args.citation_key),
                         ("year_from", args.year_from),
                         ("year_to", args.year_to),
+                        ("sections", ",".join(args.sections) if args.sections else None),
                     )
                     if value is not None and str(value).strip()
                 },
@@ -2514,6 +2531,8 @@ def _print_search_results(
         print(f"   keys: parent={data['zotero_parent_key']} attachment={data['zotero_attachment_key']}")
         print(f"   citation_key: {data['citation_key']}")
         print(f"   score: {data['score']} chunk={data['chunk_index']} chars={data['start_char']}-{data['end_char']}")
+        if data.get("section_role"):
+            print(f"   section: {data['section_role']}")
         print(f"   extraction: {data['extraction_tool']} confidence={data['classification']}/{data['identity_status']}")
         print(f"   snippet: {data['snippet']}")
         print(f"   markdown: {data['markdown_path']}")
@@ -2568,21 +2587,33 @@ def _print_index_statistics(report: IndexStatistics) -> None:
     print("")
     print(str(report["scope_note"]))
     print(f"Records with Zotero fields: {report['zotero_metadata_populated']} of {report['records']}")
-    # schema_current also covers the stemmed search table, which a plain rebuild adds without
-    # touching Zotero; only missing fields or scores need the metadata refresh.
+    section_roles = bool(report.get("section_roles", True))
+    if section_roles:
+        print("chunks_by_section_role:")
+        for key, count in sorted(dict(report.get("chunks_by_section_role") or {}).items()):
+            print(f"- {key}: {count}")
+        print(f"Records with a detected reference list: {report.get('records_with_references', 0)}")
+        print(
+            "Records with a low-confidence section candidate kept as body: "
+            f"{report.get('records_with_low_confidence_sections', 0)}"
+        )
+    # schema_current also covers the stemmed search table and chunk section roles, which a plain
+    # rebuild adds without touching Zotero; only missing fields or scores need the metadata refresh.
     stemmed_search = bool(report.get("stemmed_search", True))
+    plain_rebuild = not stemmed_search or not section_roles
     fields_stale = report["zotero_metadata_populated"] < report["records"] or (
-        not report["schema_current"] and stemmed_search
+        not report["schema_current"] and not plain_rebuild
     )
     if fields_stale:
         print(
             "Some records lack stored Zotero fields or extraction-quality scores; run "
             "'zotero-pdf-text rebuild-index --refresh-zotero-metadata' to add them."
         )
-    elif not stemmed_search:
+    elif plain_rebuild:
+        missing = [name for name, ok in (("--stemming", stemmed_search), ("--sections", section_roles)) if not ok]
         print(
-            "This index predates stemmed search; run 'zotero-pdf-text rebuild-index' to enable "
-            "--stemming (no Zotero metadata refresh needed)."
+            "This index predates stemmed search or section roles; run 'zotero-pdf-text "
+            f"rebuild-index' to enable {' and '.join(missing)} (no Zotero metadata refresh needed)."
         )
 
 

@@ -39,7 +39,7 @@ from typing import Callable, cast
 from ._atomic import replace_with_retry
 from .catalog import write_output_guides
 from .zotero_db import read_only_uri
-from .fts import CHUNKING_STRATEGY, DEFAULT_CHUNK_CHARS, DEFAULT_OVERLAP_CHARS, FtsBuildSummary, build_fts_index
+from .fts import CHUNKING_STRATEGY, COMPATIBLE_CHUNKING_STRATEGIES, DEFAULT_CHUNK_CHARS, DEFAULT_OVERLAP_CHARS, FtsBuildSummary, build_fts_index
 from .identity import front_matter_fields
 from .indexer import TextIndexRecord, _converted_rows, _record_from_manifest_row, _sha256
 from .zotero_metadata import ZOTERO_METADATA_KEYS
@@ -945,7 +945,7 @@ def chunking_params_from_current(index_root: Path) -> tuple[int, int]:
     if pointer is None:
         return DEFAULT_CHUNK_CHARS, DEFAULT_OVERLAP_CHARS
     manifest = read_generation_manifest(index_root, str(pointer["current_generation"]))
-    if manifest.get("chunking_strategy") != CHUNKING_STRATEGY:
+    if manifest.get("chunking_strategy") not in COMPATIBLE_CHUNKING_STRATEGIES:
         return DEFAULT_CHUNK_CHARS, DEFAULT_OVERLAP_CHARS
     chunk_chars = manifest.get("chunk_chars")
     overlap_chars = manifest.get("overlap_chars")
