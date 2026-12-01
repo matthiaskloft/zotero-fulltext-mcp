@@ -6,11 +6,11 @@ import importlib.util
 import json
 from pathlib import Path
 
-import anyio
 import pytest
 
 pytest.importorskip("mcp")
 
+import anyio  # noqa: E402  (installed with the mcp extra)
 from mcp import types  # noqa: E402
 from mcp.shared.memory import create_connected_server_and_client_session  # noqa: E402
 
