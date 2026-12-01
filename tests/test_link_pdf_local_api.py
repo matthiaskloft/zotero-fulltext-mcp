@@ -317,12 +317,13 @@ def test_a_large_file_stops_when_debug_bridge_timed_out(zotero: tuple[FakeZotero
     ("file://localhost/tmp/paper.pdf", "/tmp/paper.pdf"),
 ])
 def test_file_urls_keep_a_network_share_host(url: str, expected: str) -> None:
-    from urllib.request import url2pathname
+    import os
 
     from zotero_pdf_text import link_pdf_local_api
 
     with patch("zotero_pdf_text.zotero_local_api._request", return_value=(200, {}, url.encode())):
-        assert link_pdf_local_api._local_path("http://127.0.0.1:9/api", "LINKED01") == url2pathname(expected)
+        # normpath: \\fileserver\papers\... on Windows, //fileserver/papers/... kept on POSIX
+        assert link_pdf_local_api._local_path("http://127.0.0.1:9/api", "LINKED01") == os.path.normpath(expected)
 
 
 # ---------------------------------------------------------------------------

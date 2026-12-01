@@ -19,6 +19,7 @@ never rerun) and ``error`` (nothing attached). The source file is copied, never 
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 import urllib.parse
 import urllib.request
@@ -168,9 +169,10 @@ def _local_path(endpoint: str, key: str) -> str | None:
     url = urllib.parse.urlsplit(body.decode("utf-8", errors="replace").strip())
     if status != 200 or url.scheme != "file":
         return None
-    # A file on a network share (\\server\share) keeps its host in netloc, as in install_health.
+    # A file on a network share (\\server\share) keeps its host in netloc. Built by hand because
+    # url2pathname refuses a non-local host on POSIX from Python 3.14.
     if url.netloc and url.netloc != "localhost":
-        return urllib.request.url2pathname(f"//{url.netloc}{url.path}")
+        return os.path.normpath(f"//{url.netloc}{urllib.parse.unquote(url.path)}")
     return urllib.request.url2pathname(url.path)
 
 
