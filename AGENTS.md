@@ -100,6 +100,9 @@ after changing `pyproject.toml` dependencies; commit the updated lockfile in the
    release, run it with `ZOTERO_LIVE_RECORD=1` and commit the re-recorded, reviewed fixtures.
    If Zotero has shipped a release since the last one, follow "When Zotero ships a new release"
    in `docs/zotero-compatibility.md` and update its matrix.
+   Then run the agent workflow suite (`python tools/dev_tests.py agent-suite --write-baseline
+   vX.Y.Z`, see `docs/agent-workflow-suite.md`), paste its `summary.md` into the release PR and
+   commit the new baseline. A regression or hard failure blocks the release until explained.
 6. Once merged to `master` and CI is green, tag the merged release commit and push the tag:
    `git tag vX.Y.Z <merged-commit>` then `git push origin vX.Y.Z`. The release workflow reruns
    CI/live tests, validates the built distributions, and waits for the `pypi` environment approval

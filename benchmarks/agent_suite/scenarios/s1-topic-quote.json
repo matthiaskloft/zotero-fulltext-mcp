@@ -1,0 +1,10 @@
+{
+  "id": "s1-topic-quote",
+  "title": "Topic question answered with a quotation",
+  "prompt": "One of the papers in my Zotero library is about training Gaussian mixture models on very large data sets. How does it define a coreset? Quote the definition from the paper.",
+  "expect": {
+    "attachment_key": "SUITEA01",
+    "anchors": ["A coreset is a weighted subset of the data", "We call a weighted data set C a (k, ε)-coreset"]
+  },
+  "checks": ["retrieved_verified_passage", "quote_in_retrieved_text", "quotes_grounded"]
+}
