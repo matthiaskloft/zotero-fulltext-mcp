@@ -19,6 +19,7 @@ from .identity import extract_isbns, normalize_doi_identifier, normalize_isbn
 from .pages import PageMap, page_range, validate_page_map
 from .quality import detect_language, quality_signals_json, score_extraction
 from .search_text import (
+    COMBINING_MARKS,
     SEARCH_NORMALIZATION_VERSION,
     normalize_for_search,
     normalize_with_offsets,
@@ -67,11 +68,13 @@ _COMPATIBILITY_SYMBOL_RANGES = ((0xA0, 0x400), (0x1E00, 0x3400), (0xA700, 0xA800
 # "psychometr*" is a prefix term while "a*b" stays the two plain terms it always was.
 @functools.lru_cache(maxsize=1)
 def _term_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
-    r"""Query and filter word patterns: \w plus symbols whose NFKC form holds a word character.
+    r"""Query and filter word patterns: \w, combining marks, and symbols whose NFKC holds a word.
 
     The index stores "10㎏" as "10kg" and "™" as "TM", so those symbols must stay part of a term
     rather than separate it (an index built before normalization reads them as separators either
-    way). Built on first use.
+    way). Combining marks stay too, so a decomposed "ガイド" is one term that NFKC composes
+    to "ガイド" instead of two terms "カ" and "イド"; an index built before normalization tokenizes
+    the kept term exactly as it tokenized the text. Built on first use.
     """
     symbols = "".join(
         re.escape(char)
@@ -80,7 +83,7 @@ def _term_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
         if not re.match(r"\w", char := chr(code))
         and re.search(r"\w", unicodedata.normalize("NFKC", char))
     )
-    word = rf"(?:\w|[{symbols}])+"
+    word = rf"(?:\w|[{COMBINING_MARKS}]|[{symbols}])+"
     return re.compile(word + r"(?:\*(?!\w))?"), re.compile(word)
 
 

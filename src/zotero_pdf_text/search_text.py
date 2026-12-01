@@ -32,7 +32,34 @@ _CJK_RUN_RE = re.compile(f"[{_CJK_CLASS}]+")
 _CJK_SPLIT_RE = re.compile(f"([{_CJK_CLASS}]+)")
 # A non-ASCII run plus the ASCII character before it, which a combining mark may attach to.
 _NON_ASCII_RUN_RE = re.compile(r"[\x00-\x7f]?[^\x00-\x7f]+")
-_WORD_RE = re.compile(r"\w+", flags=re.UNICODE)
+
+
+def _combining_mark_class() -> str:
+    r"""Every combining mark (categories Mn, Mc, Me), as regex class ranges.
+
+    Python's \w excludes them, so a decomposed character (``ガ``, ``é``) would split a
+    word in two before NFKC could compose it. All marks lie below U+20000 or in plane 14.
+    """
+    codes = [
+        code
+        for code in (*range(0x300, 0x20000), *range(0xE0000, 0xE1000))
+        if unicodedata.category(chr(code))[0] == "M"
+    ]
+    ranges: list[tuple[int, int]] = []
+    for code in codes:
+        if ranges and code == ranges[-1][1] + 1:
+            ranges[-1] = (ranges[-1][0], code)
+        else:
+            ranges.append((code, code))
+    return "".join(
+        re.escape(chr(low)) if low == high else f"{re.escape(chr(low))}-{re.escape(chr(high))}"
+        for low, high in ranges
+    )
+
+
+COMBINING_MARKS = _combining_mark_class()
+# A query word: word characters and the combining marks that belong to them.
+_WORD_RE = re.compile(rf"(?:\w|[{COMBINING_MARKS}])+", flags=re.UNICODE)
 
 # Recorded in the index so a reader knows its FTS text went through this normalization.
 SEARCH_NORMALIZATION_VERSION = "nfkc-cjk-bigram-1"

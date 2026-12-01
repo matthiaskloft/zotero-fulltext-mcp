@@ -38,6 +38,7 @@ RECORDS = [
     _filter_record("KANA", title="Kana", text="データ分析の方法"),
     _filter_record("MIXED", title="Mixed", text="编程Python语言 and 学习 machine learning; 東京 大学 campus."),
     _filter_record("HALF", title="Half-width", text="ｶﾞｲﾄﾞ ﾌﾞｯｸ"),
+    _filter_record("DECOMP", title="Résumé notes", text="ガイド and café au lait"),
     _filter_record("NFD", title="Decomposed", text='데이터 분석 결과'),
     _filter_record("UNIT", title="Units", text="The sample weighs 10㎏ at 20℃, a Brand™ scale."),
 ]
@@ -70,8 +71,8 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(_keys(search_fts(self.db, query, **kwargs)), set(expected), query)
 
     def test_accents_fold_both_ways(self):
-        self.assertFinds("cafe", {"ACCENT", "PLAIN"})
-        self.assertFinds("café", {"ACCENT", "PLAIN"})
+        self.assertFinds("cafe", {"ACCENT", "PLAIN", "DECOMP"})
+        self.assertFinds("café", {"ACCENT", "PLAIN", "DECOMP"})
 
     def test_subscripts_and_superscripts_match_plain_digits(self):
         self.assertFinds("h2o", {"PLAIN", "SUB"})
@@ -130,11 +131,19 @@ class MatchingTests(unittest.TestCase):
 
     def test_characters_that_compose_without_combining_class(self):
         # Half-width voicing marks and conjoining jamo have combining class 0 but still compose.
-        self.assertFinds("ガイド", {"HALF"})
-        self.assertFinds("ｶﾞｲﾄﾞ", {"HALF"})
+        self.assertFinds("ガイド", {"HALF", "DECOMP"})
+        self.assertFinds("ｶﾞｲﾄﾞ", {"HALF", "DECOMP"})
         self.assertFinds("ブック", {"HALF"})
         self.assertFinds("데이터", {"NFD"})
         self.assertFinds(unicodedata.normalize("NFD", "데이터"), {"NFD"})
+
+    def test_decomposed_queries_keep_their_combining_marks(self):
+        # A combining mark is not \w; split there, "ガイド" became the terms カ and イド.
+        self.assertFinds("ガイド", {"DECOMP", "HALF"})
+        self.assertFinds("ガイド", {"DECOMP", "HALF"})
+        self.assertFinds("café au lait", {"DECOMP"}, search_mode="phrase")
+        self.assertEqual(_keys(search_fts(self.db, title="résumé")), {"DECOMP"})
+        self.assertEqual(_keys(search_fts(self.db, title="resume")), {"DECOMP"})
 
     def test_compatibility_symbols_stay_part_of_query_words(self):
         self.assertFinds("10㎏", {"UNIT"})
