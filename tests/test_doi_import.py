@@ -1,0 +1,393 @@
+"""import-doi through /connector/import, against a fake Zotero connector over real HTTP.
+
+The records in fixtures/doi_records are doi.org answers to the DOI translator's Accept header
+(recorded 2026-12-01; author e-mail addresses replaced).
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.error
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from zotero_pdf_text import doi_import
+from zotero_pdf_text.doi_import import (
+    CROSSREF,
+    CSL,
+    DATACITE,
+    DoiRecord,
+    clean_doi,
+    detected_translator,
+    fetch_doi_record,
+    import_doi,
+    translator_choice,
+)
+
+RECORDS = Path(__file__).resolve().parent / "fixtures" / "doi_records"
+CROSSREF_DOI = "10.3233/SW-140134"
+TARGETS = [
+    {"id": "L1", "name": "My Library", "level": 0},
+    {"id": "C10", "name": "Projects", "level": 1},
+    {"id": "C11", "name": "Methods", "level": 2},
+    {"id": "C12", "name": "Reading", "level": 1},
+    {"id": "C13", "name": "Methods", "level": 2},
+    {"id": "C14", "name": "Unique", "level": 2},
+    {"id": "L5", "name": "Group", "level": 0},
+    {"id": "C20", "name": "Shared", "level": 1},
+]
+
+
+def _record(name: str) -> str:
+    return (RECORDS / name).read_text(encoding="utf-8")
+
+
+class FakeZotero:
+    """Records requests; answers getSelectedCollection, import, updateSession and the local API."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.selected: dict[str, Any] = {"libraryID": 1, "libraryName": "My Library", "libraryEditable": True,
+                                         "editable": True, "id": None, "name": "My Library", "targets": TARGETS}
+        self.import_status = 201
+        self.import_body: Any = [{"key": "NEWITEM1", "version": 5, "itemType": "journalArticle",
+                                  "title": "DBpedia", "DOI": CROSSREF_DOI}]
+        self.import_delay = 0.0
+        self.update_status = 200
+        self.local_items: dict[str, int] = {"NEWITEM1": 200}
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: object) -> None:
+                pass
+
+            def _send(self, status: int, body: Any) -> None:
+                data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:  # noqa: N802
+                fake.requests.append({"method": "GET", "path": self.path})
+                key = self.path.rsplit("/", 1)[-1]
+                status = fake.local_items.get(key, 404)
+                self._send(status, {"key": key, "data": {"key": key}} if status == 200 else {})
+
+            def do_POST(self) -> None:  # noqa: N802
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = urllib.parse.urlsplit(self.path)
+                fake.requests.append({"method": "POST", "path": path.path, "query": path.query, "body": body,
+                                      "headers": {k.lower(): v for k, v in self.headers.items()}})
+                if path.path == "/connector/getSelectedCollection":
+                    self._send(200, fake.selected)
+                elif path.path == "/connector/import":
+                    time.sleep(fake.import_delay)
+                    self._send(fake.import_status, fake.import_body)
+                elif path.path == "/connector/updateSession":
+                    self._send(fake.update_status, {})
+                else:
+                    self._send(404, {})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.endpoint = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def posts(self, path: str) -> list[dict[str, Any]]:
+        return [r for r in self.requests if r["method"] == "POST" and r["path"] == path]
+
+    def run(self, doi: str = CROSSREF_DOI, record: str = "crossref_10.3233_SW-140134.xml", **kwargs: Any):
+        text = _record(record) if record.endswith((".xml", ".json")) else record
+        return import_doi(doi, connector_endpoint=self.endpoint, local_api_endpoint=self.endpoint + "/api",
+                          fetch=lambda _doi: DoiRecord(text=text, content_type="text/plain"), **kwargs)
+
+
+@pytest.fixture
+def zotero():
+    fake = FakeZotero()
+    yield fake
+    fake.server.shutdown()
+
+
+# --- DOI and translator rules -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("10.1037/xge0001375", "10.1037/xge0001375"),
+    ("https://doi.org/10.1037/xge0001375.", "10.1037/xge0001375"),
+    ("doi: 10.1000/a(b)c", "10.1000/a(b)c"),
+    ("not a doi", ""),
+    ("10.12/too-short-prefix", ""),
+])
+def test_clean_doi_follows_zoteros_cleandoi(value: str, expected: str) -> None:
+    assert clean_doi(value) == expected
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("crossref_10.3233_SW-140134.xml", CROSSREF),
+    ("datacite_10.48550_arXiv.1706.03762.json", DATACITE),
+    ("csl_10.1400_228054.json", CSL),
+    ("csl_10.2788_14231.json", CSL),
+])
+def test_recorded_records_get_the_same_translator_both_ways(name: str, expected: str) -> None:
+    text = _record(name)
+    assert translator_choice(text) == expected
+    assert detected_translator(text) == expected
+
+
+def test_crossref_detection_needs_the_tag_within_the_first_lines() -> None:
+    late = "\n".join(["<x/>"] * 9 + ["<crossref>"])
+    assert translator_choice(late) == CROSSREF
+    assert detected_translator(late) == ""
+
+
+def test_a_datacite_record_with_a_csl_type_would_be_read_as_csl() -> None:
+    record = json.loads(_record("datacite_10.48550_arXiv.1706.03762.json"))
+    record["type"] = "article"
+    assert (translator_choice(json.dumps(record)), detected_translator(json.dumps(record))) == (DATACITE, CSL)
+
+
+# --- the import ------------------------------------------------------------------------------------
+
+
+def test_imports_into_the_selected_library_with_zoteros_answer(zotero: FakeZotero) -> None:
+    result = zotero.run()
+
+    assert (result.ok, result.outcome, result.item_key, result.translator) == (True, "imported", "NEWITEM1", CROSSREF)
+    assert result.save_target == {"library": "My Library", "collection": None, "library_confirmed": True}
+    [selected] = zotero.posts("/connector/getSelectedCollection")
+    assert selected["body"] == b"{}"
+    assert selected["headers"]["content-type"] == "application/json"
+    [posted] = zotero.posts("/connector/import")
+    assert posted["headers"]["content-type"] == "text/plain"
+    assert posted["headers"]["x-zotero-connector-api-version"] == "3"
+    assert "Mozilla" not in posted["headers"].get("user-agent", "") and "origin" not in posted["headers"]
+    assert posted["body"] == _record("crossref_10.3233_SW-140134.xml").encode("utf-8")
+    assert "Sören".encode() in posted["body"]
+    assert urllib.parse.parse_qs(posted["query"])["session"][0].startswith("zotero-pdf-text-")
+    assert not zotero.posts("/connector/updateSession")
+
+
+def test_reports_the_selected_collection_by_path(zotero: FakeZotero) -> None:
+    zotero.selected.update(id=11, name="Methods")
+    assert zotero.run().save_target["collection"] == "Projects/Methods"
+
+
+@pytest.mark.parametrize("change", [
+    {"libraryID": 5, "libraryName": "Group"},
+    {"libraryEditable": False},
+    {"editable": False},
+])
+def test_a_selection_outside_my_library_or_read_only_is_refused_unwritten(zotero: FakeZotero, change) -> None:
+    zotero.selected.update(change)
+    result = zotero.run()
+
+    assert (result.ok, result.outcome) == (False, "refused")
+    assert not zotero.posts("/connector/import")
+
+
+@pytest.mark.parametrize("wanted,tree_id,path", [
+    ("Projects/Methods", "C11", "Projects/Methods"),
+    ("/Reading/Methods/", "C13", "Reading/Methods"),
+    ("Unique", "C14", "Reading/Unique"),
+    ("Projects", "C10", "Projects"),
+])
+def test_collection_moves_the_item_through_the_same_session(zotero: FakeZotero, wanted, tree_id, path) -> None:
+    result = zotero.run(collection=wanted)
+
+    assert (result.ok, result.outcome) == (True, "imported")
+    assert result.save_target["collection"] == path
+    assert result.save_target["collection_applied"] is True
+    [update] = zotero.posts("/connector/updateSession")
+    session = urllib.parse.parse_qs(zotero.posts("/connector/import")[0]["query"])["session"][0]
+    assert json.loads(update["body"]) == {"sessionID": session, "target": tree_id}
+
+
+@pytest.mark.parametrize("wanted,error", [("Methods", "ambiguous"), ("Shared", "no collection"), ("Nope", "no collection")])
+def test_an_unknown_or_ambiguous_collection_is_refused_before_any_write(zotero: FakeZotero, wanted, error) -> None:
+    result = zotero.run(collection=wanted)
+
+    assert result.outcome == "refused" and error in result.error
+    assert not zotero.posts("/connector/import")
+
+
+def test_a_failed_collection_move_keeps_the_item_and_says_so(zotero: FakeZotero) -> None:
+    zotero.update_status = 400
+    result = zotero.run(collection="Unique")
+
+    assert (result.ok, result.outcome, result.item_key) == (False, "imported", "NEWITEM1")
+    assert result.save_target["collection_applied"] is False
+    assert "do not rerun" in result.message
+    assert len(zotero.posts("/connector/import")) == 1
+
+
+@pytest.mark.parametrize("status,body", [
+    (400, b""),
+    (403, b"forbidden"),
+    (409, {"error": "SESSION_EXISTS"}),
+    (500, {"libraryEditable": False}),
+])
+def test_answers_that_mean_nothing_was_written(zotero: FakeZotero, status, body) -> None:
+    zotero.import_status, zotero.import_body = status, body
+    result = zotero.run()
+
+    assert (result.ok, result.outcome) == (False, "refused")
+    assert result.message == "Nothing was imported."
+
+
+def test_a_bare_500_is_unknown_and_never_retried(zotero: FakeZotero) -> None:
+    zotero.import_status, zotero.import_body = 500, b"An error occurred"
+    result = zotero.run()
+
+    assert (result.ok, result.outcome) == (False, "unknown")
+    assert "do not rerun" in result.message
+    assert len(zotero.posts("/connector/import")) == 1
+
+
+def test_no_answer_is_unknown(zotero: FakeZotero) -> None:
+    zotero.import_delay = 1.0
+    with patch.object(doi_import, "IMPORT_TIMEOUT_SECONDS", 0.2):
+        result = zotero.run()
+
+    assert result.outcome == "unknown"
+    assert len(zotero.posts("/connector/import")) == 1
+
+
+def test_an_unreachable_connector_is_refused_unwritten() -> None:
+    result = import_doi(CROSSREF_DOI, connector_endpoint="http://127.0.0.1:9",
+                        fetch=lambda _doi: DoiRecord(text="", content_type="text/plain"))
+    assert result.outcome == "refused" and "unreachable" in result.error
+
+
+def test_the_import_post_being_refused_is_unwritten(zotero: FakeZotero) -> None:
+    real = doi_import._connector_post
+
+    def refuse_import(endpoint, path, *args, **kwargs):
+        if path.startswith("/connector/import"):
+            raise urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
+        return real(endpoint, path, *args, **kwargs)
+
+    with patch.object(doi_import, "_connector_post", side_effect=refuse_import):
+        result = zotero.run()
+    assert result.outcome == "refused" and "unreachable" in result.error
+
+
+def test_items_without_the_doi_are_an_error_not_a_success(zotero: FakeZotero) -> None:
+    zotero.import_body = [{"key": "OTHER001", "itemType": "journalArticle", "DOI": "10.1000/other"}]
+    result = zotero.run()
+
+    assert (result.ok, result.outcome, result.item_keys) == (False, "error", ["OTHER001"])
+    assert "do not rerun" in result.message
+
+
+def test_the_doi_matches_case_insensitively_and_in_extra(zotero: FakeZotero) -> None:
+    zotero.import_body = [
+        {"key": "NOTE0001", "itemType": "note", "parentItem": "NEWITEM1"},
+        {"key": "NEWITEM1", "itemType": "preprint", "DOI": "10.48550/ARXIV.1706.03762"},
+    ]
+    zotero.local_items = {"NEWITEM1": 200}
+    result = zotero.run("10.48550/arXiv.1706.03762", "datacite_10.48550_arXiv.1706.03762.json")
+    assert (result.outcome, result.item_key, result.translator) == ("imported", "NEWITEM1", DATACITE)
+
+    zotero.import_body = [{"key": "NEWITEM1", "itemType": "book", "extra": "DOI: 10.2788/14231"}]
+    assert zotero.run("10.2788/14231", "csl_10.2788_14231.json").item_key == "NEWITEM1"
+
+
+def test_several_items_with_the_doi_are_ambiguous(zotero: FakeZotero) -> None:
+    zotero.import_body = [{"key": k, "itemType": "journalArticle", "DOI": CROSSREF_DOI} for k in ("A1111111", "B2222222")]
+    result = zotero.run()
+    assert (result.ok, result.outcome, result.item_key, result.item_keys) == (True, "ambiguous", "", ["A1111111", "B2222222"])
+
+
+def test_a_record_zotero_would_read_with_another_translator_is_refused(zotero: FakeZotero) -> None:
+    record = json.loads(_record("datacite_10.48550_arXiv.1706.03762.json"))
+    record["type"] = "article"
+    result = zotero.run("10.48550/arXiv.1706.03762", json.dumps(record))
+
+    assert result.outcome == "refused" and "CSL JSON" in result.error
+    assert not zotero.posts("/connector/import")
+
+
+def test_an_item_outside_my_library_after_the_import_is_an_error(zotero: FakeZotero) -> None:
+    zotero.local_items = {}
+    result = zotero.run()
+    assert (result.ok, result.outcome) == (False, "error") and "not in My Library" in result.error
+
+
+def test_without_the_local_api_the_library_is_not_confirmed(zotero: FakeZotero) -> None:
+    result = import_doi(CROSSREF_DOI, connector_endpoint=zotero.endpoint, local_api_endpoint="http://127.0.0.1:9/api",
+                        fetch=lambda _doi: DoiRecord(text=_record("crossref_10.3233_SW-140134.xml"), content_type="x"))
+    assert (result.ok, result.outcome) == (True, "imported")
+    assert "library_confirmed" not in result.save_target
+    assert result.warnings
+
+
+def test_not_a_doi_is_refused_before_any_request(zotero: FakeZotero) -> None:
+    result = import_doi("nonsense", connector_endpoint=zotero.endpoint)
+    assert result.outcome == "refused" and not zotero.requests
+
+
+# --- doi.org ---------------------------------------------------------------------------------------
+
+
+class _Response:
+    def __init__(self, body: bytes, content_type: str) -> None:
+        self.body, self.headers = body, _Headers(content_type)
+
+    def __enter__(self) -> _Response:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        pass
+
+    def read(self, limit: int = -1) -> bytes:
+        return self.body if limit < 0 else self.body[:limit]
+
+
+class _Headers:
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def get_content_type(self) -> str:
+        return self.value.split(";")[0].strip()
+
+    def get_content_charset(self) -> str | None:
+        return self.value.split("charset=")[1] if "charset=" in self.value else None
+
+
+def test_fetch_asks_doi_org_like_zoteros_translator() -> None:
+    seen = {}
+
+    def urlopen(request, timeout):
+        seen["url"], seen["headers"] = request.full_url, dict(request.header_items())
+        return _Response("<crossref>é</crossref>".encode("latin-1"), "application/vnd.crossref.unixref+xml;charset=latin-1")
+
+    with patch("zotero_pdf_text.doi_import.urllib.request.urlopen", side_effect=urlopen):
+        record = fetch_doi_record("10.1000/a#b?c")
+
+    assert seen["url"] == "https://doi.org/10.1000/a%23b%3Fc"
+    assert seen["headers"]["Accept"] == doi_import.DOI_ACCEPT
+    assert "@" not in seen["headers"]["User-agent"]
+    assert record.text == "<crossref>é</crossref>"
+
+
+@pytest.mark.parametrize("response,error", [
+    (urllib.error.HTTPError("u", 404, "nf", None, None), "does not know"),  # type: ignore[arg-type]
+    (_Response(b"<html></html>", "text/html; charset=utf-8"), "web page"),
+    (_Response(b"x" * (doi_import.MAX_RECORD_BYTES + 1), "application/json"), "larger than"),
+])
+def test_fetch_failures_are_refusals(response, error) -> None:
+    effect = response if isinstance(response, Exception) else (lambda *a, **k: response)
+    with (
+        patch("zotero_pdf_text.doi_import.urllib.request.urlopen", side_effect=effect),
+        pytest.raises(doi_import._Refused, match=error),
+    ):
+        fetch_doi_record("10.1000/x")

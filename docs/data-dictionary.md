@@ -856,11 +856,18 @@ The Zotero-writing CLI commands report results the assistant must not over-read:
 - `find-pdf`: only `outcome == "attached"` means `attachment_key` is usable; `found: true` alone
   is not enough (`unsettled` also has it). `unsettled` and `unknown` (a debug-bridge timeout)
   mean a file may have been attached: check Zotero, never rerun.
-- `import-doi`: `key_source` is `created_item`, `connector_lookup`, `ambiguous` (the translator
-  created several items; `key` is null and `keys` lists them all) or null. A debug-bridge timeout
-  fails with `outcome: "unknown"` and no connector fallback: check Zotero before importing again.
+- `import-doi`: `key_source` is `created_item` (the key Zotero returned for the item with this
+  DOI) or `ambiguous` (several items with the DOI; `key` is null and `keys` lists them all).
+  `translator` names the Zotero import translator that read the doi.org record; `save_target`
+  gives `library`, `collection` (path, or null for the library root), `collection_applied` with
+  `--collection`, and `library_confirmed` when the local API confirmed My Library. Failures go to
+  stderr with `outcome`: `refused` (nothing written: no DOI, a selection outside My Library, an
+  unknown or ambiguous `--collection`, doi.org without a record, a record Zotero would read with
+  another translator than its DOI lookup, or Zotero refusing the import), `error` (Zotero saved
+  items, but none with the DOI) or `unknown` (no answer: check Zotero, never rerun; `found_key` is
+  what a read afterwards found). A failed `--collection` move prints the imported item and exits 1.
   With `--with-pdf`, `pdf_outcome` and `steps` report the PDF steps; the PDF steps run only for
-  `created_item`, `connector_lookup` or an item already in the library (`key_source:
+  `created_item` or an item already in the library (`key_source:
   "already_in_library"`), and stop at `unsettled` or `unknown`. Both `imported` and
   `already_in_library` reports carry `duplicate_check`: `source` (`local_api`, `debug_bridge` or
   `zotero_db_copy`, tried in that order), `live` (false means a verified copy of `zotero.sqlite`

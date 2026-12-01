@@ -1,12 +1,13 @@
 # Debug-bridge token setup
 
-The `find-pdf`, `link-pdf`, and `import-doi` CLI commands drive Zotero through the
+The `find-pdf` and `link-pdf` CLI commands drive Zotero through the
 **debug-bridge** development plugin from the Better BibTeX project.
 Download its XPI from the [debug-bridge release](https://github.com/retorquere/zotero-better-bibtex/releases/tag/debug-bridge)
 and install it in Zotero through Tools → Plugins → gear menu → Install Plugin From File.
 It is separate from the regular Better BibTeX plugin and is not bundled with this repository.
 The [upstream instructions](https://github.com/retorquere/zotero-better-bibtex/blob/master/test/fixtures/debug-bridge/README.md)
-describe its token authentication. `import-doi` and `check-pdf` also use it, read-only, for their live duplicate/PDF
+describe its token authentication. `import-doi` needs no plugin: Zotero's connector imports the
+record with Zotero's own translators. `import-doi` and `check-pdf` use debug-bridge, read-only, for their live duplicate/PDF
 checks; without it they fall back to a verified copy of `zotero.sqlite` and label the answer as
 not live.
 
@@ -109,7 +110,13 @@ Run these commands with the Python of the environment the server is installed in
 it); `uv run` works only from a checkout with `uv` on `PATH`. A typical add-by-DOI flow is
 `import-doi --doi <DOI>` (prints the new item's `key`, its `item_type` name and `key_source`;
 `key_source: "ambiguous"` with `key: null` when the translator created several items, all listed
-in `keys`), then `check-pdf --key <key>`, then `find-pdf --key <key>`. Before it imports,
+in `keys`), then `check-pdf --key <key>`, then `find-pdf --key <key>`. `import-doi` fetches the
+record from doi.org the way Zotero's "Add by Identifier" does and posts it to Zotero's connector,
+which runs Zotero's own import translator (`translator` in the output) and saves the item into
+the library or collection selected in Zotero's window (`save_target`). A selection outside My
+Library is refused before anything is written; `--collection Parent/Child` (or a unique name)
+puts the item into that collection of My Library instead, and Zotero's window then shows it.
+Unlike "Add by Identifier" it attaches no open-access PDF by itself; use `--with-pdf`. Before it imports,
 `import-doi` looks for an existing item with that DOI, and `check-pdf` looks for an existing PDF.
 Both read live from Zotero, through its local API when that is enabled and otherwise through
 debug-bridge; when neither answers they read a hash-verified copy of `zotero.sqlite` (so
@@ -127,9 +134,10 @@ only outcome whose `attachment_key` is usable), `not_found` (Zotero's resolvers 
 attach an open-access copy with `link-pdf --key <key> --url <direct-pdf-url>`, or
 `--file <pdf>` for a local copy), `unsettled` (a file
 was added but its final key was not observed in time), or `unknown` (the bridge timed out). A
-debug-bridge timeout never means "failed": `import-doi` does not fall back to the connector and
-`zotero-write apply` reports `auto_run_timed_out` (also when its local API path got no
-answer), because Zotero may already have made the change. After `unsettled`, `unknown` or a timeout, check Zotero; do not rerun.
+debug-bridge timeout never means "failed": `zotero-write apply` reports `auto_run_timed_out` (also when its local API path got no
+answer), because Zotero may already have made the change. Likewise an `import-doi` that got no
+answer from Zotero reports `outcome: "unknown"` (with `found_key` when a read afterwards found the
+DOI) and is never retried. After `unsettled`, `unknown` or a timeout, check Zotero; do not rerun.
 
 `link-pdf --key <key> --url <direct-pdf-url>` downloads the PDF itself and stores it in Zotero
 as a copy (`Zotero.Attachments.importFromFile`); with ZotMoov's auto-move on, it waits for the
@@ -144,7 +152,7 @@ item's attachments are checked live first, and an item that already has a PDF is
 `verified_hash` (the attached file's SHA-256 matches the download). `import-doi --with-pdf
 [--pdf-url <direct-pdf-url>]` chains the steps: it skips an item that already has a PDF, runs
 `find-pdf`, and on `not_found` runs `link-pdf --url` with the given link. It runs for a new item
-(`key_source` `created_item` or `connector_lookup`) or one already in the library, stops at
+(`key_source: created_item`) or one already in the library, stops at
 `unsettled`, `unknown` or an error, and adds `steps` and `pdf_outcome` to the output (unchanged
 without `--with-pdf`). MCP clients
 discover these commands through `guide("writes")` and propose the exact command for you to

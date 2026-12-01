@@ -208,13 +208,12 @@ def _check_pdf_until_found(config_path: Path, key: str, attempts: int = 15) -> d
 def test_import_doi_then_find_pdf_against_a_live_zotero_profile(live: dict[str, Any], tmp_path: Path) -> None:
     config_path: Path = live["config_path"]
     record = os.environ.get("ZOTERO_LIVE_RECORD") == "1"
-    import_records = tmp_path / "import_records.json" if record else None
     find_records = tmp_path / "find_records.json" if record else None
 
     imported: dict[str, Any] | None = None
     doi = ""
     for doi in LIVE_DOIS:
-        rc, out, text = _cli(config_path, import_records, "import-doi", "--doi", doi)
+        rc, out, text = _cli(config_path, None, "import-doi", "--doi", doi)
         assert rc == 0, f"import-doi failed for {doi}:\n{text}"
         if out.get("status") == "already_in_library":
             continue
@@ -253,8 +252,8 @@ def test_import_doi_then_find_pdf_against_a_live_zotero_profile(live: dict[str, 
     print(f"live Zotero test: created item {item_key} with PDF attachment {attachment_key} (nothing deleted)")
 
     if record:
-        assert import_records is not None and find_records is not None
-        _record_fixtures(live["env"], doi, imported, import_records, found, find_records, after)
+        assert find_records is not None
+        _record_fixtures(live["env"], imported, found, find_records, after)
 
 
 @pytest.mark.live_zotero
@@ -355,17 +354,14 @@ def _write_fixture(name: str, content: dict[str, Any]) -> None:
 
 def _record_fixtures(
     env: dict[str, Any],
-    doi: str,
     imported: dict[str, Any],
-    import_records: Path,
     found: dict[str, Any],
     find_records: Path,
     after: dict[str, Any],
 ) -> None:
-    import_payload = json.loads(import_records.read_text(encoding="utf-8"))[-1]["result"]
     find_payload = json.loads(find_records.read_text(encoding="utf-8"))[-1]["result"]
     keymap: dict[str, str] = {}
-    for value in (imported, import_payload, find_payload, found, after):
+    for value in (imported, find_payload, found, after):
         _collect_keys(value, keymap)
 
     stamp = f"raw capture from the live test's recorder, {date.today().isoformat()}, Zotero {env.get('zoteroVersion')}"
@@ -373,21 +369,6 @@ def _record_fixtures(
         "_provenance": f"probe, captured by the live test's recorder, {date.today().isoformat()} "
                        "(read-only probe; dst_dir reduced to dst_dir_set)",
         **{name: value for name, value in env.items() if name != "dataDirectory"},
-    })
-    _write_fixture("import_doi_created_item.json", {
-        "_provenance": f"{stamp}. Keys are placeholders, the title is withheld.",
-        "doi": doi,
-        "payload": _sanitize(import_payload, keymap),
-        "expected": {
-            "ok": True,
-            "item_type": imported["item_type"],
-            "item_key": keymap[imported["key"]],
-            "item_keys": [keymap[k] for k in imported["keys"]],
-            "outcome": "",
-        },
-        "expected_cli": _sanitize(
-            {name: imported[name] for name in ("status", "item_type", "key", "key_source", "keys")}, keymap
-        ),
     })
     _write_fixture("find_pdf_attached.json", {
         "_provenance": f"{stamp}. Keys are placeholders, paths withheld.",
@@ -528,18 +509,15 @@ def test_sanitizer_replaces_keys_and_drops_titles_and_paths() -> None:
 def test_recorded_fixtures_keep_the_shape_the_offline_tests_read(tmp_path: Path, monkeypatch) -> None:
     from unittest.mock import patch
 
-    from zotero_pdf_text.bibtex import JavaScriptResult, find_available_pdf_for_item, import_doi_via_connector
+    from zotero_pdf_text.bibtex import JavaScriptResult, find_available_pdf_for_item
 
     monkeypatch.setattr(sys.modules[__name__], "FIXTURES", tmp_path)
     env = {"zoteroVersion": "9.9.9", "dataDirectory": "somewhere", "itemTypeNames": {"11": "conferencePaper"}}
-    import_payload = {"key": "Q7XK2M9P", "keys": ["Q7XK2M9P"], "title": "A Real Title", "itemType": "preprint"}
     find_payload = {
         "found": True, "settled": True, "originalKey": "R4TN8W2Z", "attachmentKey": "H6JV3C5B", "linkMode": 2,
         "attachments": [{"key": "H6JV3C5B", "linkMode": 2, "contentType": "application/pdf"}],
     }
-    import_records = tmp_path / "import.json"
     find_records = tmp_path / "find.json"
-    import_records.write_text(json.dumps([{"ok": True, "result": import_payload}]), encoding="utf-8")
     find_records.write_text(json.dumps([{"ok": True, "result": find_payload}]), encoding="utf-8")
     bridge = lambda payload: JavaScriptResult(ok=True, result=payload, error="", endpoint="x")  # noqa: E731
     with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=bridge(find_payload)):
@@ -549,15 +527,11 @@ def test_recorded_fixtures_keep_the_shape_the_offline_tests_read(tmp_path: Path,
     after = {"parent_key": "Q7XK2M9P", "found": True,
              "attachments": [{"key": "H6JV3C5B", "path": "attachments:x.pdf", "content_type": "application/pdf"}]}
 
-    _record_fixtures(env, "10.48550/arXiv.1810.04805", imported, import_records, found, find_records, after)
+    _record_fixtures(env, imported, found, find_records, after)
 
-    text = "".join(p.read_text(encoding="utf-8") for p in tmp_path.glob("*.json") if p.name not in ("import.json", "find.json"))
+    text = "".join(p.read_text(encoding="utf-8") for p in tmp_path.glob("*.json") if p.name != "find.json")
     for secret in ("Q7XK2M9P", "R4TN8W2Z", "H6JV3C5B", "A Real Title", "somewhere", "x.pdf"):
         assert secret not in text
-    imp = json.loads((tmp_path / "import_doi_created_item.json").read_text(encoding="utf-8"))
-    with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=bridge(imp["payload"])):
-        parsed = import_doi_via_connector(imp["doi"]).to_dict()
-    assert {k: parsed[k] for k in imp["expected"]} == imp["expected"]
     fnd = json.loads((tmp_path / "find_pdf_attached.json").read_text(encoding="utf-8"))
     with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=bridge(fnd["payload"])):
         parsed = find_available_pdf_for_item(fnd["item_key"]).to_dict()
