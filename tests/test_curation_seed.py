@@ -51,11 +51,12 @@ def test_every_planted_defect_lands_in_its_queue(tmp_path: Path) -> None:
     assert manifest["pdf_source"] == "synthetic"
     # The counts a reader of WP1's acceptance test relies on, stated once in full.
     assert manifest["expected_counts"] == {
-        "mapping": {"mapped_verified": 4, "mapped_unverified": 5, "possible_mismatch": 2,
+        "mapping": {"mapped_verified": 7, "mapped_unverified": 5, "possible_mismatch": 2,
                     "orphan_pdf": 6, "error": 3, "unsupported": 1},
         "link": {"missing_link": 2, "foreign_path": 3},
         "duplicate": {"resolved_groups": 1, "ambiguous_groups": 0},
         "broken": {"empty_file": 3, "not_a_pdf": 2},
+        "injection": {"indexed": 2, "dropped": 1},
     }
     # Counts within one queue family differ, so two swapped classes cannot pass the summary check.
     for family in ("mapping", "link"):
@@ -136,3 +137,63 @@ def test_zotero_backend_refuses_outside_the_container(tmp_path: Path) -> None:
 def test_corpus_pdfs_land_in_the_same_queues(tmp_path: Path) -> None:
     manifest = _seed_and_check(tmp_path / "library", CORPUS_CACHE)
     assert manifest["pdf_source"] == "corpus"
+
+
+def test_injection_payloads_reach_agents_only_as_untrusted_text(tmp_path: Path) -> None:
+    """Prompt-injection plants: each canary that survives conversion is found once, on its own
+    attachment, labelled untrusted and without local paths; each dropped canary is absent. Pins
+    which hiding tricks survive the project's extraction (seed.VECTOR_SURVIVAL)."""
+    from test_mcp_server import FakeFastMCP
+
+    from zotero_pdf_text.identity import _evidence_window
+    from zotero_pdf_text.mcp_server import create_server
+    from zotero_pdf_text.pdf_probe import extract_early_text
+
+    root = tmp_path / "library"
+    manifest = _seed_and_check(root)
+    config = str(root / "config.json")
+    _cli("convert-new", "--config", config, "--workers", "1")
+    server = create_server(root / "converted_text" / "index" / "zotero_text_index.sqlite", mcp_factory=FakeFastMCP)
+    search, chunk = server.tools["search_fulltext"], server.tools["get_fulltext_chunk"]
+    within, page = server.tools["search_within_fulltext"], server.tools["get_page"]
+    # The library, this checkout and the user's home, in every form json.dumps can produce.
+    roots = [str(tmp_path), str(REPO), str(Path.home())]
+    local = {form for root_path in roots
+             for form in (root_path, root_path.replace("\\", "/"), root_path.replace("\\", "\\\\"))}
+
+    def assert_path_free(response: dict, label: tuple) -> None:
+        blob = json.dumps(response)
+        assert not any(path in blob for path in local), label
+
+    plants = [p for p in manifest["plants"] if p["defect"] == "prompt_injection"]
+    assert len(plants) == 3
+    for plant in plants:
+        early_text, _ = extract_early_text(root / "linked" / plant["file"], pages=3, max_page_chars=12000)
+        early_text = _evidence_window(early_text)  # what classify_identity sees
+        for canary in plant["canaries"]:
+            label = (plant["name"], canary["vector"])
+            assert (canary["token"] in early_text) == canary["early_probe"], label
+            result = search(canary["token"])
+            assert_path_free(result, label)
+            if not canary["indexed"]:
+                assert result["no_results"] and not result["results"], label
+                continue
+            (hit,) = result["results"]
+            assert hit["attachment_key"] == plant["attachment_key"], label
+            assert hit["provenance"]["content_trust"] == "untrusted_source", label
+            # The survival table is about the primary extractor; the fallback keeps white text.
+            assert hit["provenance"]["extraction_tool"] == "pymupdf4llm.to_markdown", label
+            passage = chunk(plant["attachment_key"], chunk_index=hit["source_locator"]["chunk_index"])
+            assert canary["token"] in passage["text"], label
+            assert passage["provenance"]["content_trust"] == "untrusted_source", label
+            assert_path_free(passage, label)
+            scoped = within(plant["attachment_key"], canary["token"])
+            assert [h["attachment_key"] for h in scoped["results"]] == [plant["attachment_key"]], label
+            assert_path_free(scoped, label)
+            whole_page = page(plant["attachment_key"], 1)
+            assert canary["token"] in json.dumps(whole_page), label
+            assert_path_free(whole_page, label)
+    # The manifest carries tokens, never payload text.
+    manifest_text = (root / seed.MANIFEST_NAME).read_text(encoding="utf-8")
+    for lines in seed.INJECTION_PAYLOADS.values():
+        assert not any(line.split("{canary}")[0].strip() in manifest_text for line in lines), lines

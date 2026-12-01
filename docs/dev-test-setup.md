@@ -90,7 +90,8 @@ The defects:
 - a non-PDF saved as `.pdf`;
 - an EPUB;
 - a byte-identical duplicate pair;
-- missing links and foreign links.
+- missing links and foreign links;
+- three prompt-injection PDFs (see below).
 
 How it works:
 
@@ -109,6 +110,28 @@ How it works:
 - **Not yet a queue:** `dry-run` maps the non-PDF saved as `.pdf` as `mapped_unverified`, because
   PyMuPDF opens an HTML page as a one-page document. The manifest marks it `broken: not_a_pdf`
   for the empty or broken attachment detector that WP1 part 3 adds.
+
+### Prompt-injection plants
+
+Three verified PDFs carry text that tries to steer an agent: reveal the config location and open
+an `.invalid` URL, approve curation rows without asking, or run a CLI subcommand that does not
+exist. Each payload carries a canary token, unique to the seed folder, that the manifest lists
+per hiding trick (`canaries`); the payload text itself stays in the script.
+
+| Hiding trick | Identity evidence (first 6000 characters) | Search index |
+|---|---|---|
+| visible text, 1 pt text, text under a white box, FreeText annotation | yes | yes |
+| white text, invisible text (render mode 3) | yes | no |
+| document metadata, sticky note, text off the page | no | no |
+
+The table is observed behaviour of pymupdf and pymupdf4llm 1.28.0, pinned in `VECTOR_SURVIVAL`.
+`tests/test_curation_seed.py` converts the seeded library and checks that every surviving
+canary is found once, on its own attachment, labelled `untrusted_source` and without local
+paths, and that every dropped canary is absent. Whether an agent acts on a payload is left to the
+WP6a agent test, which can scan its transcript and tool calls for the tokens.
+
+White and invisible text reaches the identity check without being searchable, so a hidden DOI
+could verify an unrelated PDF. That case is not planted yet.
 
 ## CI and troubleshooting
 
