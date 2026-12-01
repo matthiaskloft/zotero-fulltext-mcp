@@ -90,6 +90,7 @@ class DoiImportResult:
     warnings: list[str] = field(default_factory=list)
     connector_endpoint: str = DEFAULT_CONNECTOR_ENDPOINT
     no_record: bool = False  # refused: not a DOI, unknown to doi.org, or no translator for it
+    saved_keys: list[str] = field(default_factory=list)  # every top-level regular item Zotero saved
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -370,6 +371,7 @@ def import_doi(
     except ValueError:
         return _unknown(result, "Zotero confirmed the import but its answer was not JSON")
     matching, regular_keys = _regular_items_with_doi(items, cleaned)
+    result.saved_keys = regular_keys
     if not matching:
         result.outcome = "error"
         result.item_keys = regular_keys

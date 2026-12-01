@@ -663,3 +663,15 @@ class TestIdentifier:
         assert "Inbox" in result.results[1]
         assert result.results[2] == f"LINKED {key} -> paper.pdf"
         assert not result.auto_run_timed_out
+
+    def test_every_item_the_import_saved_counts_for_later_rows(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+        fake.import_items = [{"itemType": "journalArticle", "title": "Main", "DOI": "10.1000/abc"},
+                             {"itemType": "journalArticle", "title": "Companion", "DOI": "10.1000/other"}]
+        result, _ = _apply(tmp_path, origin, [self._row("10.1000/abc"), _record("create_item", title="Companion")])
+        main, companion = (k for k, d in fake.items.items() if d["title"] in {"Main", "Companion"})
+        assert result.results == [f"create_item: CREATED item {main} from Zotero identifier lookup",
+                                  f"create_item: SKIP existing item {companion}"]
+        assert fake.items[companion]["collections"] == []

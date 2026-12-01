@@ -304,7 +304,9 @@ def _import(
     if result.outcome == "ambiguous":
         lines.append(f"WARN identifier lookup created several items for {doi}: {', '.join(result.item_keys)}")
     lines.extend(f"WARN {warning}" for warning in result.warnings)
-    for created in result.item_keys:
+    # Every item the import saved, also one without the DOI: later rows must see them all, and the
+    # script's lookup would have left them all in the library root.
+    for created in dict.fromkeys(result.item_keys + result.saved_keys):
         data = _remember(created, writer, known, lines)
         if data is None:
             known.setdefault(created, (frozenset({doi_import.doi_key(doi)}), _norm(result.title)))
