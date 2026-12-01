@@ -23,7 +23,7 @@ All notable changes to this project are documented here. Format loosely follows
   `get_fulltext_chunk` verifies, plus record offsets when the match has one place. Matching is
   limited to the annotation's PDF page(s) and ignores case, whitespace, line-break hyphens,
   punctuation, ligatures, accents, Markdown emphasis, images and inline HTML; unclear matches get
-  no chunk. On one real library 93% of highlights on indexed PDFs linked.
+  no chunk. On one real library 94% of highlights on indexed PDFs linked.
 - Pre-release agent workflow suite (`python tools/dev_tests.py agent-suite`, see
   `docs/agent-workflow-suite.md`): Claude Code (`claude -p`, isolated from the operator's
   settings, plugins and MCP servers) works through five fixed user requests against the real MCP

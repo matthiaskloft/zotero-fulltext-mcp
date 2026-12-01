@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from zotero_pdf_text.annotation_links import link_annotations, searchable_text, skeleton
+from zotero_pdf_text.annotation_links import link_annotations, link_key, searchable_text, skeleton
 from zotero_pdf_text.annotations import AnnotationRecord
 from zotero_pdf_text.fts import build_fts_index
 
@@ -107,7 +107,7 @@ class LinkTests(unittest.TestCase):
 
     def link(self, record: AnnotationRecord):
         indexed, links = link_annotations(self.db_path, [record])
-        return indexed, links.get(record.annotation_key)
+        return indexed, links.get(link_key(record))
 
     def chunk(self, chunk_index: int) -> tuple[int, str]:
         with contextlib.closing(sqlite3.connect(self.db_path)) as con:
@@ -208,7 +208,56 @@ class LinkTests(unittest.TestCase):
         # A3 and A4 name the indexed PDF; the shared key A2 counts as unknown, not indexed.
         self.assertEqual(indexed, {"BBBB2222"})
         self.assertEqual(link_annotations(self.db_path, records[:2])[0], set())
-        self.assertEqual({key: link.status for key, link in links.items()}, {"A1": "not_indexed"})
+        self.assertEqual({key: link.status for key, link in links.items()}, {(1, "A1"): "not_indexed"})
+
+    def test_equal_annotation_keys_in_two_libraries_keep_their_own_links(self):
+        mine = highlight("Latent growth models converge quickly", 1, annotation_key="SAME0001")
+        theirs = replace(mine, library_id=2, attachment_key="ZZZZ9999")
+        _, links = link_annotations(self.db_path, [mine, theirs])
+        self.assertEqual(links[(1, "SAME0001")].status, "exact")
+        self.assertEqual(links[(2, "SAME0001")].status, "not_indexed")
+
+    def test_a_match_inside_words_is_at_best_approximate(self):
+        # "of the art" occurs only as the end of "part of the art".
+        link = self.link(highlight("rt of the art", 2))[1]
+        self.assertEqual(link.status, "approximate")
+        self.assertIsNotNone(link.chunk_index)
+
+    def test_truncated_text_is_approximate(self):
+        record = highlight("Latent growth models converge quickly", 1, text_truncated=True)
+        self.assertEqual(self.link(record)[1].status, "approximate")
+
+
+class MarkupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def build(self, pages: list[tuple[int, str]]) -> Path:
+        text, page_map, offset = "", [], 0
+        for page, page_text in pages:
+            page_map.append([page, offset, offset + len(page_text)])
+            text += page_text
+            offset += len(page_text)
+        return build_index(self.root, _record(text=text, page_map=page_map, char_count=len(text)))
+
+    def test_fallback_page_markers_and_html_comments_are_not_text(self):
+        db = self.build([
+            (1, "## Page 1\n\nThe first part of a sentence that\n\n"),
+            (2, "## Page 2\n\n<!-- picture -->continues on the following page.\n"),
+        ])
+        record = highlight("a sentence that continues on the following page", 1, 2)
+        self.assertEqual(link_annotations(db, [record])[1][link_key(record)].status, "exact")
+
+    def test_offsets_keep_a_trailing_decomposed_accent(self):
+        page = "A local cafe\u0301 nearby.\n"
+        db = self.build([(1, page)])
+        record = highlight("local caf\u00e9", 1)
+        link = link_annotations(db, [record])[1][link_key(record)]
+        self.assertEqual(page[link.start_char : link.end_char], "local cafe\u0301")
 
 
 if __name__ == "__main__":

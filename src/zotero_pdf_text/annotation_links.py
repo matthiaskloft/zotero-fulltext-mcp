@@ -21,6 +21,7 @@ from typing import Iterable, Sequence
 
 from .annotations import AnnotationRecord
 from .fts import _image_references, _page_schema, chunk_sha256, connect_readonly
+from .pages import _FALLBACK_PAGE_MARKER_RE
 
 LINKABLE_TYPES = frozenset({"highlight", "underline"})
 
@@ -31,8 +32,9 @@ NONE = "none"
 UNAVAILABLE = "unavailable"
 NOT_INDEXED = "not_indexed"
 
-# A skeleton this short also occurs inside longer words ("art" in "part"), so its occurrences
-# count only where the source text has a word boundary on both sides.
+# A match is exact only where the source text has a word boundary on both sides. A match inside
+# words still counts once (as approximate) for a skeleton at least this long; a shorter one
+# ("art" in "part") is too likely to be chance.
 SHORT_SKELETON_CHARS = 8
 # Approximate matching compares the opening and closing stretch of a highlight. Each anchor must
 # be long enough to be specific and must occur exactly once on the page.
@@ -44,7 +46,7 @@ VERIFY_HEAD_CHARS = 16
 
 # Inline HTML the converter leaves in Markdown (<br>, <sup>, <span ...>): tag names would
 # otherwise enter the skeleton as letters the PDF never showed.
-_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>")
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>|<!--.*?-->", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -90,13 +92,15 @@ def skeleton(text: str, base: int = 0) -> tuple[str, list[int]]:
 
 
 def searchable_text(text: str) -> str:
-    """``text`` with images (alt text included) and inline HTML tags blanked, at unchanged offsets.
+    """``text`` with images (alt text included), inline HTML tags and comments, and the fallback
+    extractor's "## Page N" markers blanked, at unchanged offsets.
 
-    Alt text stays searchable in the index, but the PDF never shows it where Zotero takes a
-    highlight's text from.
+    None of these is text the PDF shows where Zotero takes a highlight's text from (alt text stays
+    searchable in the index all the same).
     """
     spans = [(start, end) for start, _alt_end, end in _image_references(text)]
     spans += [match.span() for match in _HTML_TAG_RE.finditer(text)]
+    spans += [match.span() for match in _FALLBACK_PAGE_MARKER_RE.finditer(text)]
     if not spans:
         return text
     chars = list(text)
@@ -132,7 +136,11 @@ def _is_word_bounded(page: _PageText, start: int, end: int) -> bool:
 
 
 def _span(page: _PageText, position: int, length: int) -> tuple[int, int]:
-    return page.offsets[position], page.offsets[position + length - 1] + 1
+    end = page.offsets[position + length - 1] + 1
+    # A decomposed accent after the last letter folds to nothing but belongs to it.
+    while end - page.start < len(page.text) and unicodedata.combining(page.text[end - page.start]):
+        end += 1
+    return page.offsets[position], end
 
 
 class _Linker:
@@ -161,14 +169,21 @@ class _Linker:
         page = self._page_text(record_id, record.pdf_page_start, record.pdf_page_end or record.pdf_page_start)
         if page is None:
             return ChunkLink(NONE)
-        found = _occurrences(needle, page.skeleton)
-        spans = [_span(page, position, len(needle)) for position in found]
-        if len(needle) < SHORT_SKELETON_CHARS:
-            spans = [span for span in spans if _is_word_bounded(page, *span)]
+        found = [_span(page, position, len(needle)) for position in _occurrences(needle, page.skeleton)]
+        spans = [span for span in found if _is_word_bounded(page, *span)]
+        # A capped text covers only the start of the highlight, so its place is known but not
+        # its extent.
+        status = APPROXIMATE if record.text_truncated else EXACT
         if len(spans) == 1:
-            return self._chunk_link(EXACT, record_id, needle, *spans[0])
+            return self._chunk_link(status, record_id, needle, *spans[0])
         if len(spans) > 1:
-            return self._repeated(record_id, needle, spans)
+            return self._repeated(status, record_id, needle, spans)
+        if len(found) == 1 and len(needle) >= SHORT_SKELETON_CHARS:
+            # Found once, but starting or ending inside a word: Zotero highlights can, yet so can
+            # a chance match ("of the model" inside "proof the model").
+            return self._chunk_link(APPROXIMATE, record_id, needle, *found[0])
+        if found:
+            return ChunkLink(AMBIGUOUS if len(found) > 1 and len(needle) >= SHORT_SKELETON_CHARS else NONE)
         return self._approximate(record_id, needle, page)
 
     def _is_mapped(self, record_id: int) -> bool:
@@ -195,11 +210,11 @@ class _Linker:
                 self._pages[key] = _PageText(skeleton=page_skeleton, offsets=offsets, text=text, start=start)
         return self._pages[key]
 
-    def _repeated(self, record_id: int, needle: str, spans: list[tuple[int, int]]) -> ChunkLink:
+    def _repeated(self, status: str, record_id: int, needle: str, spans: list[tuple[int, int]]) -> ChunkLink:
         """Several places on the page: certain only if they all fall in the same chunk."""
-        links = [self._chunk_link(EXACT, record_id, needle, start, end) for start, end in spans]
-        if all(link.status == EXACT for link in links) and len({link.chunk_index for link in links}) == 1:
-            return ChunkLink(EXACT, links[0].chunk_index, links[0].chunk_sha256)
+        links = [self._chunk_link(status, record_id, needle, start, end) for start, end in spans]
+        if all(link.status == status for link in links) and len({link.chunk_index for link in links}) == 1:
+            return ChunkLink(status, links[0].chunk_index, links[0].chunk_sha256)
         return ChunkLink(AMBIGUOUS)
 
     def _approximate(self, record_id: int, needle: str, page: _PageText) -> ChunkLink:
@@ -240,9 +255,17 @@ class _Linker:
         return ChunkLink(status, int(chunk_index), chunk_sha256(str(text)), start, end)
 
 
+LinkKey = tuple[int, str]
+
+
+def link_key(record: AnnotationRecord) -> LinkKey:
+    """Annotation keys, like attachment keys, are unique only within one library."""
+    return record.library_id, record.annotation_key
+
+
 def link_annotations(
     db_path: Path, records: Sequence[AnnotationRecord]
-) -> tuple[set[str], dict[str, ChunkLink]]:
+) -> tuple[set[str], dict[LinkKey, ChunkLink]]:
     """Which attachment keys the index holds, and a link for each linkable highlight.
 
     Both come from one read-only connection, so they describe the same index generation.
@@ -254,14 +277,14 @@ def link_annotations(
     try:
         linker = _Linker(con)
         indexed: set[str] = set()
-        links: dict[str, ChunkLink] = {}
+        links: dict[LinkKey, ChunkLink] = {}
         for record in _unshared(records):
             record_id = linker.record_id(record.attachment_key)
             if record_id is not None:
                 indexed.add(record.attachment_key)
             if record.type not in LINKABLE_TYPES or not record.text:
                 continue
-            links[record.annotation_key] = (
+            links[link_key(record)] = (
                 ChunkLink(NOT_INDEXED) if record_id is None else linker.link(record, record_id)
             )
     finally:

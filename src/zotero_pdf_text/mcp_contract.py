@@ -24,7 +24,7 @@ try:
 except ImportError:
     from typing import TypedDict
 
-from .annotation_links import ChunkLink, link_annotations
+from .annotation_links import ChunkLink, LinkKey, link_annotations, link_key
 from .annotations import (
     ANNOTATION_TYPE_NAMES,
     COLOR_NAMES,
@@ -596,11 +596,13 @@ class AnnotationStoreSummary(TypedDict):
 class AnnotationChunkLink(TypedDict):
     """Where a highlight's text was found in the published index, computed per request.
 
-    status: exact (found once on the annotation's PDF page, or several times inside one chunk),
-    approximate (its opening and closing words found in order), ambiguous (found in several
-    chunks), none (not found on that page), unavailable (the index has no page boundaries for
-    that PDF), not_indexed. chunk_index and chunk_sha256 are set for exact and approximate;
-    start_char and end_char (record offsets, like chunk offsets) when the match has one place.
+    status: exact (found once on the annotation's PDF page at word boundaries, or several times
+    inside one chunk), approximate (found once but starting or ending inside a word, text capped
+    at 3,000 characters, or only its opening and closing words found in order), ambiguous (found
+    in several chunks), none (not found on that page, or not confirmed by the chunk's text),
+    unavailable (no page boundaries for that PDF, an index older than page maps, or no PDF page),
+    not_indexed. chunk_index and chunk_sha256 are set for exact and approximate; start_char and
+    end_char (record offsets, like chunk offsets) when the match has one place.
     """
 
     status: str
@@ -1562,7 +1564,8 @@ def create_server(
             (another Zotero library uses the same key): do not read that PDF by attachment_key.
             chunk_link (highlights and underlines only) locates the text in the index:
             status exact or approximate gives chunk_index for get_fulltext_chunk; ambiguous, none,
-            unavailable and not_indexed give none. null when indexed is null.
+            unavailable and not_indexed give none. null for other types, empty text, or indexed
+            null.
             refreshed_at says when the store was copied from Zotero: newer annotations are absent
             until the user runs refresh-annotations. Page through with offset and next_offset.
             """
@@ -2393,13 +2396,13 @@ def _annotations_response(
         has_more=has_more,
         next_offset=offset + len(records) if has_more else None,
         refreshed_at=refreshed_at,
-        annotations=[serialize_annotation(record, indexed, links.get(record.annotation_key)) for record in records],
+        annotations=[serialize_annotation(record, indexed, links.get(link_key(record))) for record in records],
     )
 
 
 def _index_view(
     db_path: Path, records: list[AnnotationRecord]
-) -> tuple[set[str] | None, dict[str, ChunkLink]]:
+) -> tuple[set[str] | None, dict[LinkKey, ChunkLink]]:
     """Which attachment keys the index holds and the highlights' chunk links, from one
     connection; (None, {}) when the index cannot be read."""
     if not records:
