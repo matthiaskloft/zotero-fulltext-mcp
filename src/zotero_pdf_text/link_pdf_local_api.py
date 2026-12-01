@@ -45,12 +45,13 @@ PDF_CONTENT_TYPE = "application/pdf"
 
 def link_via_local_api(
     parent_key: str, file_path: str, endpoint: str, *, settle_seconds: float | None = None,
-    poll_seconds: float | None = None,
+    poll_seconds: float | None = None, refuse_existing_pdf: bool = False,
 ) -> LinkPdfResult | str:
     """Attach ``file_path`` to ``parent_key``, or say why the local API cannot (nothing written).
 
     A string return means: use debug-bridge. Once this function has sent a write, it returns a
-    result and never hands over.
+    result and never hands over. With ``refuse_existing_pdf`` a parent that already has a PDF gets
+    outcome ``refused_existing_pdf`` (nothing written), as debug-bridge's import refuses it.
     """
     from .bibtex import LinkPdfResult
 
@@ -76,13 +77,20 @@ def link_via_local_api(
         return result("error", ok=False, error=f"source file does not exist: {file_path}")
     try:
         parent = _get(endpoint, f"users/0/items/{urllib.parse.quote(parent_key, safe='')}")
-        before = {c["key"] for c in zotero_local_api.list_file_attachments(parent_key, endpoint)}
+        existing = zotero_local_api.list_file_attachments(parent_key, endpoint)
     except zotero_local_api.LocalApiItemNotFound:
         return result("error", ok=False, error="parent item not found")
     except zotero_local_api.LocalApiUnavailable as exc:
         return str(exc)
     if parent.get("itemType") in {"attachment", "note", "annotation"}:
         return result("error", ok=False, error=f"{parent_key} is a {parent.get('itemType')}, not a parent item")
+    before = {c["key"] for c in existing}
+    pdfs = [c for c in existing if c["content_type"] == PDF_CONTENT_TYPE]
+    if refuse_existing_pdf and pdfs:
+        refused = result("refused_existing_pdf", ok=False, message="Nothing was attached.",
+                         error=f"item {parent_key} already has a PDF attachment")
+        refused.existing_pdfs = pdfs
+        return refused
 
     data = source.read_bytes()
     md5 = hashlib.md5(data).hexdigest()  # noqa: S324 -- Zotero's upload protocol identifies files by MD5

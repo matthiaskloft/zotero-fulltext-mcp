@@ -331,7 +331,7 @@ def test_file_urls_keep_a_network_share_host(url: str, expected: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _url(bridge: str, content: bytes, *, large_limit: int | None = None, bridge_result: Any = None,
-         **kwargs: Any) -> Any:
+         during_fetch: Any = None, **kwargs: Any) -> Any:
     import hashlib as _hashlib
 
     from zotero_pdf_text.bibtex import attach_pdf_from_url
@@ -340,6 +340,8 @@ def _url(bridge: str, content: bytes, *, large_limit: int | None = None, bridge_
     def fake_fetch(url: str, staging: Path, max_bytes: int, file_name: str) -> FetchedPdf:
         path = staging / file_name
         path.write_bytes(content)
+        if during_fetch is not None:
+            during_fetch()
         return FetchedPdf(path=path, size=len(content), sha256=_hashlib.sha256(content).hexdigest(),
                           final_url=url, content_type="application/pdf")
 
@@ -385,6 +387,28 @@ def test_url_existing_pdf_is_refused_before_download(zotero: tuple[FakeZotero, s
                               "linkMode": "imported_file", "contentType": "application/pdf", "filename": "a.pdf"}
     result = _url(bridge, PDF_BYTES)
     assert result.outcome == "refused_existing_pdf" and fake.uploads == {}
+
+
+def _add_pdf_during_download(fake: FakeZotero) -> Any:
+    def add() -> None:
+        fake.items["NEWPDF45"] = {"key": "NEWPDF45", "itemType": "attachment", "parentItem": PARENT, "version": 3,
+                                  "linkMode": "imported_file", "contentType": "application/pdf",
+                                  "filename": "b.pdf"}
+    return add
+
+
+def test_url_pdf_added_during_download_is_refused(zotero: tuple[FakeZotero, str]) -> None:
+    fake, bridge = zotero
+    result = _url(bridge, PDF_BYTES, during_fetch=_add_pdf_during_download(fake))
+    assert (result.via, result.outcome, result.ok) == ("local_api", "refused_existing_pdf", False)
+    assert [p["key"] for p in result.existing_pdfs] == ["NEWPDF45"] and fake.uploads == {}
+    assert "Nothing was attached." in result.message
+
+
+def test_url_allow_additional_attaches_beside_a_pdf_added_during_download(zotero: tuple[FakeZotero, str]) -> None:
+    fake, bridge = zotero
+    result = _url(bridge, PDF_BYTES, during_fetch=_add_pdf_during_download(fake), allow_additional=True)
+    assert (result.via, result.outcome, result.verified_hash) == ("local_api", "attached", True)
 
 
 def test_url_large_file_uses_debug_bridge_import(zotero: tuple[FakeZotero, str]) -> None:

@@ -628,6 +628,7 @@ class LinkPdfResult:
     message: str = ""
     local_api_error: str = ""  # why the local API path was not taken
     upload_seconds: float = 0.0  # local API: attachment creation to registered upload
+    existing_pdfs: list[dict[str, str]] = field(default_factory=list)  # outcome refused_existing_pdf
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -1079,7 +1080,10 @@ def attach_pdf_from_url(
                 else:
                     res.local_api_error = "file larger than ZotMoov's auto-move window allows; used debug-bridge"
             if result is None:
-                attempt = link_pdf_local_api.link_via_local_api(parent_key, str(fetched.path), endpoint)
+                # The parent's PDFs are checked again after the download, as debug-bridge's import does.
+                attempt = link_pdf_local_api.link_via_local_api(
+                    parent_key, str(fetched.path), endpoint, refuse_existing_pdf=not allow_additional,
+                )
                 if isinstance(attempt, str):
                     res.local_api_error = attempt
                 else:
@@ -1095,6 +1099,9 @@ def attach_pdf_from_url(
             res.warning = f"the temporary download folder could not be removed: {staging}"
 
     if uploaded is not None:
+        if uploaded.outcome == "refused_existing_pdf":
+            res.via = "local_api"
+            return refuse(uploaded.existing_pdfs, downloaded=True)
         return _finish_uploaded(res, uploaded, fetched.sha256, finish)
     assert result is not None
     res.via = "debug_bridge"
