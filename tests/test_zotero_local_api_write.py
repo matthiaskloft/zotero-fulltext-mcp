@@ -203,6 +203,31 @@ class TestCreateItems:
         result = writer.create_items([{"itemType": "note"}] * 120)
         assert sizes == [50, 50, 20] and [i.index for i in result.items] == list(range(120))
 
+    def test_a_failing_later_batch_keeps_earlier_results_and_keys(self, zotero: tuple[Fake, str]) -> None:
+        fake, writer = _writer(zotero)
+        calls: list[int] = []
+
+        def create(headers: dict[str, str], body: Any) -> tuple[int, Any, dict[str, str]]:
+            calls.append(len(body))
+            if len(calls) == 2:
+                return 401, "Invalid or expired API key", {}
+            return 200, {"successful": {str(i): {"version": 1} for i in range(len(body))}}, {}
+
+        fake.on("POST", "/api/users/0/items", create)
+        items = writes.assign_item_keys([{"itemType": "note"}] * 120)
+        with pytest.raises(writes.LocalApiWriteError) as raised:
+            writer.create_items(items)
+        error = raised.value
+        keys = [item["key"] for item in items]
+        assert error.outcome == writes.NOT_APPLIED and calls == [50, 50]
+        assert [r.key for r in error.completed] == keys[:50] and all(r.status == "created" for r in error.completed)
+        assert error.keys == keys[50:100] and error.unsent_keys == keys[100:]
+
+    def test_assigned_keys_are_kept(self) -> None:
+        items = writes.assign_item_keys([{"itemType": "book"}, {"itemType": "book", "key": "ABCD2345"}])
+        assert len(items[0]["key"]) == 8 and items[1]["key"] == "ABCD2345"
+        assert writes.assign_item_keys(items) == items
+
     def test_per_item_failure_is_reported_not_raised(self, zotero: tuple[Fake, str]) -> None:
         fake, writer = _writer(zotero)
         fake.on("POST", "/api/users/0/items", lambda h, b: (200, {

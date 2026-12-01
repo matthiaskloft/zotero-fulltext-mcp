@@ -51,8 +51,10 @@ UNKNOWN = "unknown"
 class LocalApiWriteError(RuntimeError):
     """A write that did not complete. ``outcome`` is ``not_applied`` or ``unknown``.
 
-    ``keys`` lists the item keys the request carried, so an ``unknown`` outcome can be checked.
-    The message never contains the API key.
+    ``keys`` lists the item keys the failing request carried, so an ``unknown`` outcome can be
+    checked. For `LocalApiWriter.create_items`, ``completed`` holds the results of earlier batches
+    (applied) and ``unsent_keys`` the keys of later batches (never sent). The message never
+    contains the API key.
     """
 
     def __init__(self, message: str, *, outcome: str, status: int | None = None, keys: list[str] | None = None):
@@ -60,10 +62,21 @@ class LocalApiWriteError(RuntimeError):
         self.outcome = outcome
         self.status = status
         self.keys = list(keys or [])
+        self.completed: list[ItemWriteResult] = []
+        self.unsent_keys: list[str] = []
 
 
 def new_item_key() -> str:
     return "".join(secrets.choice(_KEY_ALPHABET) for _ in range(8))
+
+
+def assign_item_keys(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies of ``items``, each with a ``key`` (kept if present, else new).
+
+    Record these before calling `LocalApiWriter.create_items`, and retry with the same copies:
+    the keys make a retry of an already created item fail with 412 instead of duplicating it.
+    """
+    return [{**item, "key": item.get("key") or new_item_key()} for item in items]
 
 
 # ---------------------------------------------------------------------------
@@ -356,35 +369,45 @@ class LocalApiWriter:
     def create_items(self, items: list[dict[str, Any]]) -> CreateItemsResult:
         """POST new items (Zotero item JSON) in batches of up to 50, each with a client key.
 
-        Items without a ``key`` get one. Every item is sent with ``version: 0``, so an item whose
-        key already exists fails with 412 instead of being overwritten. Per-item failures are
-        reported in the result; a refused or unanswered batch raises `LocalApiWriteError`, with
-        the keys of that batch, after any earlier batches were applied.
+        Items without a ``key`` get one (`assign_item_keys`); callers that may retry should assign
+        and record keys first. Every item is sent with ``version: 0``, so an item whose key already
+        exists fails with 412 instead of being overwritten. Per-item failures are reported in the
+        result. A refused or unanswered batch raises `LocalApiWriteError` carrying that batch's
+        ``keys``, the earlier batches' results in ``completed`` and the later batches' keys in
+        ``unsent_keys``.
         """
-        prepared = [{**item, "key": item.get("key") or new_item_key(), "version": 0} for item in items]
+        prepared = [{**item, "version": 0} for item in assign_item_keys(items)]
         result = CreateItemsResult()
-        for start in range(0, len(prepared), MAX_WRITE_OBJECTS):
-            batch = prepared[start:start + MAX_WRITE_OBJECTS]
-            keys = [entry["key"] for entry in batch]
-            status, _, body = _send(
-                "POST", f"{self.endpoint}/users/0/items", batch,
-                self._headers({"Zotero-Write-Token": secrets.token_hex(16)}), self.timeout, keys,
-            )
-            if status >= 500:
-                raise LocalApiWriteError(
-                    f"Zotero failed while writing (HTTP {status}); some items may exist. Check Zotero.",
-                    outcome=UNKNOWN, status=status, keys=keys,
-                )
-            if status != 200:
-                raise self._refusal(status, body, keys)
+        batches = [prepared[i:i + MAX_WRITE_OBJECTS] for i in range(0, len(prepared), MAX_WRITE_OBJECTS)]
+        for number, batch in enumerate(batches):
             try:
-                answer = json.loads(body.decode("utf-8"))
-            except ValueError as exc:
-                raise LocalApiWriteError(
-                    "Zotero answered the write with invalid JSON; check Zotero.", outcome=UNKNOWN, keys=keys
-                ) from exc
-            result.items.extend(_item_results(answer, batch, start))
+                result.items.extend(self._create_batch(batch, number * MAX_WRITE_OBJECTS))
+            except LocalApiWriteError as exc:
+                exc.completed = list(result.items)
+                exc.unsent_keys = [entry["key"] for later in batches[number + 1:] for entry in later]
+                raise
         return result
+
+    def _create_batch(self, batch: list[dict[str, Any]], offset: int) -> list[ItemWriteResult]:
+        keys = [entry["key"] for entry in batch]
+        status, _, body = _send(
+            "POST", f"{self.endpoint}/users/0/items", batch,
+            self._headers({"Zotero-Write-Token": secrets.token_hex(16)}), self.timeout, keys,
+        )
+        if status >= 500:
+            raise LocalApiWriteError(
+                f"Zotero failed while writing (HTTP {status}); some items may exist. Check Zotero.",
+                outcome=UNKNOWN, status=status, keys=keys,
+            )
+        if status != 200:
+            raise self._refusal(status, body, keys)
+        try:
+            answer = json.loads(body.decode("utf-8"))
+        except ValueError as exc:
+            raise LocalApiWriteError(
+                "Zotero answered the write with invalid JSON; check Zotero.", outcome=UNKNOWN, keys=keys
+            ) from exc
+        return _item_results(answer, batch, offset)
 
     def patch_item(self, key: str, changes: dict[str, Any], version: int) -> int:
         """PATCH one user-library item if it is still at ``version``. Returns the new version."""
