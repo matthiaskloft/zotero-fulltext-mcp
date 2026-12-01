@@ -61,6 +61,13 @@ All notable changes to this project are documented here. Format loosely follows
   `create_item_and_find_pdf` or `zotero_identifier` still run through debug-bridge.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
+- Dead PDF links in `dry-run` (#134 WP1, part 1). `link_report.csv` and `link_report.jsonl` list
+  Zotero PDF links that point at no file:
+  - `missing_link`: the file is gone from the linked-attachment folder;
+  - `foreign_path`: a path outside it, or a path written on another OS family.
+
+  `summary.md` counts them under "Link Problems". `mapping_report` is unchanged, so no command
+  that reads it sees new rows. Format in `docs/data-dictionary.md#link-report`.
 
 ### Fixed
 

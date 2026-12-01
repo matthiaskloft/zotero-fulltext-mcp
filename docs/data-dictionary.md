@@ -168,6 +168,44 @@ This derivation never rewrites `timeout_candidates.jsonl`: history, `occurrence_
 stored status are kept as recorded. Candidates also record `source_sha256`, the PDF's hash when
 the timed-out attempt started (empty in records written before this field existed).
 
+### Link Report
+
+`dry-run` writes `link_report.csv` and `link_report.jsonl` next to `mapping_report.*`. They list
+Zotero PDF attachment links that point at no file on this machine. Every `mapping_report` row
+stands for a file on disk, and several commands act on any row with an attachment key, so these
+rows are kept out of it; `mapping_report` is unchanged. Both files are written on every run, the
+CSV with its header even when empty. `summary.md` counts them under "Link Problems".
+
+A link is reported only when all of these hold:
+- the attachment is a PDF, by content type or file extension;
+- it was not matched to a file by any mapping method, including `basename_fallback` and the
+  filename-metadata candidate. This includes a record that matched a file but lost that file's
+  mapping row to another record;
+- its stored path is an `attachments:` path or an absolute path.
+
+`storage:` paths, linked URLs, empty paths and EPUB links are out of scope. Trashed items are
+excluded, as in the mapping report.
+
+- `classification`:
+  - `missing_link`: an `attachments:` path, or an absolute path inside `linked_attachments`, with
+    no file at the resolved location.
+  - `foreign_path`: an absolute path outside `linked_attachments` with no file there, or any
+    absolute path written for the other OS family (a POSIX path on Windows, a drive-letter path on
+    macOS/Linux), which is never looked up.
+
+  A readable absolute path outside `linked_attachments` is not a link problem; it is mapped as a
+  normal source.
+- `path_kind`: `attachments_relative`, `windows_absolute` (drive-letter or UNC network path) or
+  `posix_absolute`, decided from the stored string alone. On Windows, checking a UNC path for a
+  file can wait on an unreachable server.
+- `link_basename`: the file name in the stored path, parsed with that path's own syntax, so a
+  Windows path gives the right name on macOS/Linux too.
+- `zotero_attachment_key`, `zotero_parent_key`, `link_mode`, `item_type`, `title`, `year`, `doi`,
+  `citation_key`: from the Zotero record.
+- `zotero_path`: the stored path, unchanged. It can contain another machine's user name. That is
+  fine in this local report, but anything that exposes these rows over MCP must not pass the path
+  through (#134 WP1).
+
 ### Orphan Candidates
 
 `mapper.py`'s own `_metadata_candidates` fallback only matches an `orphan_pdf` row's *filename*
