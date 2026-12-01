@@ -247,3 +247,12 @@ class TestLocalApiFirst:
         with patch(BRIDGE, return_value=_down()), patch(SQLITE_PDF, return_value=copy):
             result = check_existing_pdf("PARENTKY", DB)
         assert result["local_api_error"] == LOCAL_OFF and "refused" in str(result["bridge_error"])
+
+
+def test_a_non_ascii_doi_skips_the_local_api_even_when_casefold_makes_it_ascii() -> None:
+    rows = {"rows": [{"key": "AAAA1111", "doi_value": "10.1000/ß"}]}
+    with patch(LOCAL_DOI, return_value=[]) as local, patch(BRIDGE, return_value=_ok(rows)):
+        result = check_doi_duplicate("10.1000/ß", DB)
+    local.assert_not_called()
+    assert (result["key"], result["source"]) == ("AAAA1111", "debug_bridge")
+    assert "non-ASCII" in str(result["local_api_error"])

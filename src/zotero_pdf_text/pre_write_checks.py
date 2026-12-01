@@ -67,6 +67,12 @@ def check_doi_duplicate(
     ``key`` is None only when the DOI was really checked and is absent.
     """
     try:
+        if not doi.isascii():
+            # Checked before normalize_doi, whose casefold can turn a character such as "ß" into
+            # ASCII ("ss") that Zotero's search would not match against the stored original.
+            raise zotero_local_api.LocalApiUnavailable(
+                "a non-ASCII DOI cannot be searched reliably through Zotero's quicksearch"
+            )
         endpoint = local_api_endpoint or zotero_local_api.endpoint_beside(debug_bridge_endpoint)
         rows = zotero_local_api.doi_rows(normalize_doi(doi), endpoint)
     except zotero_local_api.LocalApiUnavailable as exc:

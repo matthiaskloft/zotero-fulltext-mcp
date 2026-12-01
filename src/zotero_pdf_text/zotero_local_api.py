@@ -265,6 +265,9 @@ def doi_rows(
     exactly (`zotero_db.match_doi_rows`), since the search matches substrings and full text.
     Trashed items are left out, as in the SQL. `doi` must already be normalized (lower case, no
     `https://doi.org/` prefix), so that it is a substring of every stored spelling of it.
+    Callers must refuse a non-ASCII DOI before normalizing it (casefold can make it ASCII). A
+    stored DOI whose non-ASCII characters casefold to ASCII ("ß" to "ss") is still not found from
+    the ASCII form; registered DOIs are ASCII in practice.
     """
     if not doi or not doi.isascii() or any(ch.isspace() or ch in _UNSAFE_QUERY_CHARS for ch in doi):
         raise LocalApiUnavailable("this DOI cannot be searched reliably through Zotero's quicksearch")
