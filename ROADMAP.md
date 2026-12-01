@@ -1,7 +1,7 @@
 # Development Roadmap
 
 What to work on next, and why. Reviewed against local code on **2026-12-01**;
-latest published release: **0.16.1**; **0.17.0** prepared. Status describes implementation, not live GitHub issue/alert state.
+latest published release: **0.17.0** (2026-11-24); Zotero track work since then is unreleased. Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
 
@@ -15,7 +15,7 @@ within split paragraphs. Semantic retrieval and automatic context assembly remai
 Released in 0.16.0: Marker whole-paper reconversion and its ML dependencies removed (existing
 Marker records remain readable; remove obsolete `--enable-reconvert` registration flags). Released
 in 0.16.1: the E1 extraction-evaluation schemas, scorer and olmOCR-bench adapter, plus the E2 pilot
-manifest and draft tooling. Prepared for 0.17.0: observation exporter, run harness and
+manifest and draft tooling. Released in 0.17.0: observation exporter, run harness and
 agent-reviewed pilot labels for E2, and #77 prefix/`near`/stemmed search and `lookup_identifier`.
 
 Updating the package does not rebuild existing indexes or backfill page maps. Re-chunking can

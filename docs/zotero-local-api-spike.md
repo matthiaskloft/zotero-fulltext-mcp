@@ -117,7 +117,7 @@ Implement the `zotero_local_api.py` client from #135's plan, with three changes 
   real authorize endpoint with only the dialog's answer stubbed (Zotero's
   `_promptForAuthorization` hook): Deny, Allow (single-use: consumed by the first write, then
   401), Always Allow, creation, retry, trash and a stale-version PATCH.
-- **`zotero-write apply` (done for create, update and trash).** `zotero_write_local_api.py`
+- **`zotero-write apply` (done for create, update, trash and linked PDFs).** `zotero_write_local_api.py`
   ports the generated script's `findDuplicate`, `applyMetadata` and `splitCreators`, with field
   validity, venue fields and primary creator types from `GET /api/schema`, and the duplicate
   check against one `GET users/0/items/top`. The whole plan takes this path or none of it.
