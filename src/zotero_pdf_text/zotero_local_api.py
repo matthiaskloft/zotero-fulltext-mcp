@@ -1,0 +1,261 @@
+"""Read-only client for Zotero's local API (`http://127.0.0.1:23119/api/`).
+
+The local API has served reads since Zotero 7.0; Zotero 10 adds writes, which need a key and are
+not implemented here (see docs/zotero-local-api-spike.md). It is off until the user enables
+"Allow other applications on this computer to communicate with Zotero" in Zotero's settings.
+
+Every failure to get a trustworthy answer raises `LocalApiUnavailable`, so callers can fall back
+to debug-bridge or a copy of the database. A read must never turn "could not tell" into "nothing
+there": a wrong empty answer is what lets a duplicate item or a second PDF be written.
+
+Behaviour cited below is from Zotero's `chrome/content/zotero/xpcom/server/server_localAPI.js`
+(tags 7.0, 9.0.6 and 10.0.8) and `xpcom/data/item.js` (`toJSON`, tag 10.0.8).
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from email.message import Message
+from typing import Any
+
+DEFAULT_LOCAL_API_ENDPOINT = "http://127.0.0.1:23119/api"
+LOCAL_API_TIMEOUT_SECONDS = 10
+_API_VERSION = "3"
+_ENABLE_HINT = (
+    "enable it in Zotero under Settings > Advanced > "
+    "'Allow other applications on this computer to communicate with Zotero'"
+)
+# Zotero's quicksearch splits its input on whitespace and treats double quotes as phrase markers,
+# and SQLite's LIKE folds case for ASCII only. A DOI containing any of these cannot be trusted to
+# find every stored spelling of itself, so it is refused rather than searched.
+_UNSAFE_QUERY_CHARS = frozenset('"')
+
+
+class LocalApiUnavailable(RuntimeError):
+    """The local API gave no trustworthy answer (off, unreachable, unexpected response)."""
+
+
+class LocalApiItemNotFound(LocalApiUnavailable):
+    """The API answered, and the requested item does not exist in the library."""
+
+
+@dataclass(frozen=True)
+class LocalApiCapabilities:
+    """What one `GET /api/` says about the running Zotero.
+
+    ``enabled`` is None when Zotero did not answer at all. ``writes_supported`` reflects the
+    `Zotero-Server-ID` header, which Zotero sends from 10.0 on, the release that added writes.
+    """
+
+    endpoint: str
+    reachable: bool
+    enabled: bool | None
+    zotero_version: str | None
+    api_version: str | None
+    server_id: str | None
+    writes_supported: bool
+    error: str
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+def _url(endpoint: str, path: str, params: Mapping[str, str] | None = None) -> str:
+    url = endpoint.rstrip("/") + "/" + path.lstrip("/")
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    return url
+
+
+def _request(url: str, timeout: float) -> tuple[int, Message, bytes]:
+    request = urllib.request.Request(
+        url, headers={"Accept": "application/json", "Zotero-API-Version": _API_VERSION}, method="GET"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as exc:
+        body = exc.read() if exc.fp else b""
+        return exc.code, exc.headers, body
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise LocalApiUnavailable(f"Zotero's local API is unreachable ({reason})") from exc
+
+
+def _get_json(endpoint: str, path: str, params: Mapping[str, str] | None, timeout: float) -> Any:
+    status, headers, body = _request(_url(endpoint, path, params), timeout)
+    if status == 403:
+        raise LocalApiUnavailable(f"Zotero's local API is disabled; {_ENABLE_HINT}")
+    if status == 404:
+        raise LocalApiItemNotFound(f"not found: {path}")
+    if status != 200:
+        text = " ".join(body.decode("utf-8", errors="replace").split())[:200]
+        raise LocalApiUnavailable(f"Zotero's local API answered HTTP {status} for {path}: {text}")
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise LocalApiUnavailable(f"Zotero's local API sent invalid JSON for {path}") from exc
+    if isinstance(data, list):
+        # The local API returns every result unless `limit` is sent, and reports the full count in
+        # Total-Results. A mismatch means a partial answer, which must not pass for a complete one.
+        total = headers.get("Total-Results")
+        if total is None or not total.isdigit() or int(total) != len(data):
+            raise LocalApiUnavailable(
+                f"Zotero's local API returned {len(data)} results for {path} but Total-Results={total!r}"
+            )
+    return data
+
+
+def probe(endpoint: str = DEFAULT_LOCAL_API_ENDPOINT, *, timeout: float = 5) -> LocalApiCapabilities:
+    """Ask the running Zotero what it is, with one `GET /api/`. Never raises.
+
+    Every local API response carries `X-Zotero-Version`, even the 403 sent while the API is
+    disabled, so the version is known whenever Zotero answers.
+    """
+
+    def result(**fields: object) -> LocalApiCapabilities:
+        base: dict[str, Any] = {
+            "endpoint": endpoint, "reachable": False, "enabled": None, "zotero_version": None,
+            "api_version": None, "server_id": None, "writes_supported": False, "error": "",
+        }
+        base.update(fields)
+        return LocalApiCapabilities(**base)
+
+    try:
+        status, headers, _ = _request(_url(endpoint, ""), timeout)
+    except LocalApiUnavailable as exc:
+        return result(error=str(exc))
+    version = headers.get("X-Zotero-Version") or None
+    if status == 403:
+        return result(
+            reachable=True, enabled=False, zotero_version=version,
+            error=f"Zotero's local API is disabled; {_ENABLE_HINT}",
+        )
+    if status != 200:
+        return result(reachable=True, zotero_version=version, error=f"GET /api/ answered HTTP {status}")
+    server_id = headers.get("Zotero-Server-ID") or None
+    return result(
+        reachable=True, enabled=True, zotero_version=version,
+        api_version=headers.get("Zotero-API-Version") or None,
+        server_id=server_id, writes_supported=bool(server_id),
+    )
+
+
+def _item_data(entry: object) -> dict[str, Any]:
+    data = entry.get("data") if isinstance(entry, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("key"), str):
+        raise LocalApiUnavailable("Zotero's local API returned an item without data or key")
+    return data
+
+
+def _child_attachments(
+    parent_key: str, endpoint: str, *, include_trashed: bool, timeout: float
+) -> list[dict[str, Any]]:
+    """Direct attachment children of `parent_key` in the user library.
+
+    `items/<key>/children` searches for the key and drops the parent, so a missing parent gives
+    200 with an empty list, not 404. The parent is therefore fetched first; a missing one raises
+    `LocalApiItemNotFound`. Children in the trash are left out unless ``include_trashed``.
+    """
+    _item_data(_get_json(endpoint, f"users/0/items/{urllib.parse.quote(parent_key, safe='')}", None, timeout))
+    params = {"includeTrashed": "1"} if include_trashed else None
+    entries = _get_json(endpoint, f"users/0/items/{urllib.parse.quote(parent_key, safe='')}/children", params, timeout)
+    if not isinstance(entries, list):
+        raise LocalApiUnavailable("Zotero's local API returned no list of children")
+    children = [_item_data(entry) for entry in entries]
+    # The search behind /children also returns grandchildren (annotations, a note's embedded
+    # images); keep the item's own attachments only.
+    return [c for c in children if c.get("itemType") == "attachment" and c.get("parentItem") == parent_key]
+
+
+def _stored_path(data: Mapping[str, Any]) -> str:
+    """The attachment's path as `itemAttachments.path` stores it.
+
+    The API sends `path` for linked files only and `filename` for stored files, whose database
+    path is `storage:<filename>`. Linked URLs have neither.
+    """
+    if data.get("linkMode") == "linked_file":
+        return str(data.get("path") or "")
+    filename = data.get("filename")
+    return f"storage:{filename}" if filename else ""
+
+
+def list_file_attachments(
+    parent_key: str, endpoint: str = DEFAULT_LOCAL_API_ENDPOINT, *, timeout: float = LOCAL_API_TIMEOUT_SECONDS
+) -> list[dict[str, str]]:
+    """The parent's file attachments (every link mode but `linked_url`), not counting trashed ones.
+
+    Matches debug-bridge's `item.getAttachments()` filtered by `isFileAttachment()`. Each entry has
+    `key`, `link_mode` and `content_type`. Raises `LocalApiItemNotFound` for an unknown parent.
+    """
+    children = _child_attachments(parent_key, endpoint, include_trashed=False, timeout=timeout)
+    return [
+        {
+            "key": c["key"],
+            "link_mode": str(c.get("linkMode") or ""),
+            "content_type": str(c.get("contentType") or ""),
+        }
+        for c in children
+        if c.get("linkMode") != "linked_url"
+    ]
+
+
+def pdf_attachment_rows(
+    parent_key: str, endpoint: str = DEFAULT_LOCAL_API_ENDPOINT, *, timeout: float = LOCAL_API_TIMEOUT_SECONDS
+) -> list[dict[str, object]]:
+    """`PDF_ATTACHMENTS_SQL` rows (`attachment_key`, `path`, `content_type`) read from the local API.
+
+    Same rule as the SQL: content type `application/pdf` or a stored path ending in `.pdf`,
+    trashed attachments included. An unknown parent gives no rows, as the SQL does.
+    """
+    try:
+        children = _child_attachments(parent_key, endpoint, include_trashed=True, timeout=timeout)
+    except LocalApiItemNotFound:
+        return []
+    rows: list[dict[str, object]] = []
+    for c in children:
+        path = _stored_path(c)
+        content_type = str(c.get("contentType") or "")
+        if content_type.lower() == "application/pdf" or path.lower().endswith(".pdf"):
+            rows.append({"attachment_key": c["key"], "path": path, "content_type": content_type})
+    return rows
+
+
+def doi_rows(
+    doi: str, endpoint: str = DEFAULT_LOCAL_API_ENDPOINT, *, timeout: float = LOCAL_API_TIMEOUT_SECONDS
+) -> list[dict[str, object]]:
+    """Candidate `DOI_ROWS_SQL` rows (`key`, `doi_value`) for one DOI, from every library.
+
+    Quicksearch (`q`, `qmode=everything`) narrows the items; the caller must still compare DOIs
+    exactly (`zotero_db.match_doi_rows`), since the search matches substrings and full text.
+    Trashed items are left out, as in the SQL. `doi` must already be normalized (lower case, no
+    `https://doi.org/` prefix), so that it is a substring of every stored spelling of it.
+    """
+    if not doi or not doi.isascii() or any(ch.isspace() or ch in _UNSAFE_QUERY_CHARS for ch in doi):
+        raise LocalApiUnavailable("this DOI cannot be searched reliably through Zotero's quicksearch")
+    groups = _get_json(endpoint, "users/0/groups", None, timeout)
+    if not isinstance(groups, list):
+        raise LocalApiUnavailable("Zotero's local API returned no list of groups")
+    libraries = ["users/0"]
+    for group in groups:
+        group_id = group.get("id") if isinstance(group, dict) else None
+        if not isinstance(group_id, int) or isinstance(group_id, bool):
+            raise LocalApiUnavailable("Zotero's local API returned a group without an id")
+        libraries.append(f"groups/{group_id}")
+    rows: list[dict[str, object]] = []
+    for library in libraries:
+        entries = _get_json(endpoint, f"{library}/items", {"q": doi, "qmode": "everything"}, timeout)
+        if not isinstance(entries, list):
+            raise LocalApiUnavailable(f"Zotero's local API returned no list of items for {library}")
+        for entry in entries:
+            data = _item_data(entry)
+            value = data.get("DOI")
+            if isinstance(value, str) and value:
+                rows.append({"key": data["key"], "doi_value": value})
+    return rows

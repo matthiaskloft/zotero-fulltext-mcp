@@ -40,6 +40,9 @@ def configure() -> None:
         "extensions.zotero.saveRelativeAttachmentPath": True,
         "extensions.zotero.sync.autoSync": False,
         "extensions.zotero.httpServer.port": 23119,
+        # Zotero's default. The local API tests turn it on for their module only; pinning it here
+        # keeps a reused profile volume from carrying it into the debug-bridge tests.
+        "extensions.zotero.httpServer.localAPI.enabled": False,
         "extensions.zotero.debug-bridge.token": os.environ["ZOTERO_DEBUG_BRIDGE_TOKEN"],
         "extensions.zotero.firstRun2": False,
         "extensions.zotero.firstRunGuidance": False,
@@ -112,7 +115,10 @@ def main() -> int:
         if mode == "serve":
             return processes[-1].wait()
         tests = {
-            "test": ["tests/test_live_zotero_container.py", "tests/test_live_zotero_local_api.py"],
+            "test": [
+                "tests/test_live_zotero_container.py", "tests/test_live_zotero_local_api.py",
+                "tests/test_live_zotero_local_api_reads.py",
+            ],
             "network": ["tests/test_live_zotero.py", "-m", "live_zotero"],
             "corpus": ["tests/test_live_zotero_corpus.py", "-m", "live_zotero_corpus"],
         }[mode]

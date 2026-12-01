@@ -1761,11 +1761,14 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
         duplicate_check: dict[str, object] = {"source": duplicate["source"], "live": duplicate["live"]}
+        if "local_api_error" in duplicate:
+            duplicate_check["local_api_error"] = duplicate["local_api_error"]
         if not duplicate["live"]:
             duplicate_check["bridge_error"] = duplicate["bridge_error"]
             print(
                 "Note: duplicate check read a verified copy of zotero.sqlite, not live Zotero "
-                f"(debug-bridge unavailable: {duplicate['bridge_error']}).",
+                f"(local API unavailable: {duplicate['local_api_error']}; "
+                f"debug-bridge unavailable: {duplicate['bridge_error']}).",
                 file=sys.stderr,
             )
         existing_key = duplicate["key"]
@@ -1862,6 +1865,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 provenance = (
                     "(read from a verified copy of zotero.sqlite; "
+                    f"local API unavailable: {result['local_api_error']}; "
                     f"debug-bridge unavailable: {result['bridge_error']})"
                 )
             if result["found"]:
@@ -2736,6 +2740,7 @@ def run_setup_checks(config_path: Path, *, require_mcp: bool = False) -> list[Se
         results.append(SetupCheckResult(name, path.exists(), str(path), required=True))
     if config.zotero_sqlite.is_file():
         results.append(_check_zotero_version(config.zotero_sqlite))
+    results.append(_check_zotero_local_api())
 
     output_ok, output_detail = _check_output_root_writable(config.output_root)
     results.append(SetupCheckResult("output_root", output_ok, output_detail, required=True))
@@ -2783,6 +2788,28 @@ def _check_zotero_version(zotero_sqlite: Path) -> SetupCheckResult:
     if version.warning:
         detail = f"{detail}. {version.warning}"
     return SetupCheckResult("zotero_version", version.status == SUPPORTED, detail, required=False)
+
+
+def _check_zotero_local_api() -> SetupCheckResult:
+    """Report whether the running Zotero's local API answers; warn, never fail.
+
+    The pre-write checks read through it first and fall back to debug-bridge or a copy of
+    zotero.sqlite, so a Zotero that is closed or has the API turned off is not an error.
+    """
+    from .zotero_local_api import probe
+
+    caps = probe()
+    fallback = "pre-write checks fall back to debug-bridge or a copy of zotero.sqlite"
+    if not caps.reachable:
+        return SetupCheckResult(
+            "zotero_local_api", False, f"Zotero not running or not reachable ({caps.error}); {fallback}",
+            required=False,
+        )
+    running = f"Zotero {caps.zotero_version or '(version not reported)'} running"
+    if not caps.enabled:
+        return SetupCheckResult("zotero_local_api", False, f"{running}; {caps.error}; {fallback}", required=False)
+    writes = "writes available (Zotero 10+)" if caps.writes_supported else "read-only (writes need Zotero 10)"
+    return SetupCheckResult("zotero_local_api", True, f"{running}; local API enabled, {writes}", required=False)
 
 
 def _install_health_checks() -> list[SetupCheckResult]:

@@ -100,7 +100,10 @@ def test_live_checks_see_committed_items_and_refuse_duplicate_imports(live: dict
         assert rc == 0, output
         assert result["status"] == "already_in_library", result
         assert result["key"] == paper["parent_key"], result
-        assert result["duplicate_check"] == {"source": "debug_bridge", "live": True}, result
+        check = result["duplicate_check"]
+        # The local API is off here (run.py pins it), so debug-bridge answers and says why.
+        assert (check["source"], check["live"]) == ("debug_bridge", True), result
+        assert "local API is disabled" in check["local_api_error"], result
 
 
 def test_conversion_filters_citations_and_repeat_run(live: dict, seeded: list[dict]) -> None:

@@ -93,7 +93,19 @@ Implement the `zotero_local_api.py` client from #135's plan, with three changes 
    live) unless the approved plan says erase.
 
 Migrate the reads first (`list_file_attachments`, the two live pre-write checks), then item
-creation and `link_local_pdf`. Keep debug-bridge only for `find_available_pdf_for_item` and as a
+creation and `link_local_pdf`.
+
+**Status (reads done).** `src/zotero_pdf_text/zotero_local_api.py` holds the capability probe and
+the three reads, and the call sites ask it before debug-bridge. Reads need no key and work from
+Zotero 7.0 (the 7.0, 9.0.6 and 10.0.8 sources share the routes used), so they are not gated on
+`Zotero-Server-ID`. `tests/test_live_zotero_local_api_reads.py` compares each answer with
+debug-bridge's in the container, on 9.0.6 and 10.0.8. Three source facts shaped the client:
+`items/<key>/children` answers 200 with `[]` for an unknown key, so the parent is fetched first;
+children in the trash are left out unless `includeTrashed=1` (sent for the PDF check, whose SQL
+counts trashed attachments, and not for the attachment list); and stored files carry `filename`,
+not `path`, so the client rebuilds `storage:<filename>`. The DOI search covers group libraries,
+as the SQL does, and refuses a DOI with whitespace, quotes or non-ASCII characters, which
+quicksearch cannot be trusted to find. Keep debug-bridge only for `find_available_pdf_for_item` and as a
 fallback for Zotero 9 and earlier. Decide on the debug-bridge deprecation once those land.
 
 ## Open

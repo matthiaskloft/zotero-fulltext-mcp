@@ -61,10 +61,13 @@ On each machine, the token in that machine's Zotero preference and CLI environme
 ```
 
 Replace `<ITEM_KEY>` with an existing parent item's eight-character Zotero key. This check
-does not add or change attachments. A response with `"live": true` confirms the bridge
-answered; `found` reports whether the item already has a PDF. A response with `"live": false`
-used the SQLite-copy fallback and does not verify the bridge. Inspect `bridge_error`, confirm
-the plugin is installed and the tokens match, and restart Zotero after changing its preference.
+does not add or change attachments. `found` reports whether the item already has a PDF.
+`"source": "debug_bridge"` confirms the bridge answered. `"source": "local_api"` means Zotero's
+local API answered first, so the bridge was not exercised; turn off "Allow other applications on
+this computer to communicate with Zotero" temporarily to test the bridge. A response with
+`"live": false` used the SQLite-copy fallback and does not verify the bridge. Inspect
+`bridge_error`, confirm the plugin is installed and the tokens match, and restart Zotero after
+changing its preference.
 
 ## Scope of `find-pdf` (important)
 
@@ -104,9 +107,10 @@ it); `uv run` works only from a checkout with `uv` on `PATH`. A typical add-by-D
 `key_source: "ambiguous"` with `key: null` when the translator created several items, all listed
 in `keys`), then `check-pdf --key <key>`, then `find-pdf --key <key>`. Before it imports,
 `import-doi` looks for an existing item with that DOI, and `check-pdf` looks for an existing PDF.
-Both read live from Zotero through debug-bridge when it answers; otherwise they read a
-hash-verified copy of `zotero.sqlite` (so `import-doi` still works without plugins) and say so:
-`duplicate_check` in the `import-doi` output, and `source`/`live` (plus `bridge_error`) in the
+Both read live from Zotero, through its local API when that is enabled and otherwise through
+debug-bridge; when neither answers they read a hash-verified copy of `zotero.sqlite` (so
+`import-doi` still works without plugins) and say so: `duplicate_check` in the `import-doi`
+output, and `source`/`live` (plus `local_api_error` and `bridge_error`) in the
 `check-pdf` output, with a note on stderr / in the text. If neither can be read, `import-doi`
 imports nothing and exits 1, and `check-pdf` prints `found: null` and exits 1: an unchecked
 answer is never reported as "no duplicate" or "no PDF". A write that lands between the check and

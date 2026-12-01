@@ -26,7 +26,10 @@ Read-only and fast: validates that the config loads, that `zotero_data_directory
 writable, and reports Python version and which optional extras (`mcp`, `zotero-write`)
 are installed. It also reports `zotero_version`: which Zotero last opened the database and whether
 that schema is verified (see [Zotero compatibility](zotero-compatibility.md)). That check reads a
-throwaway copy of `zotero.sqlite` and only warns. Exits non-zero if any required check fails. Optional extras are informational by
+throwaway copy of `zotero.sqlite` and only warns. `zotero_local_api` reports whether a running
+Zotero answers on its local API, its release (`X-Zotero-Version`) and whether it accepts writes
+(Zotero 10 and later); it also only warns, since the pre-write checks fall back to debug-bridge
+or a copy of the database. Exits non-zero if any required check fails. Optional extras are informational by
 default — pass `--require-mcp` to fail if `mcp` isn't installed. Add `--json` for machine-readable
 output. Run this first on a new machine or after editing `config.json`, before `dry-run` or any
 conversion command.

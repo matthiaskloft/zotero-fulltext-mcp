@@ -501,7 +501,7 @@ class ImportDoiAndFindPdfCliTests(unittest.TestCase):
     }
     COPY_PDF = {
         "parent_key": "ABCD1234", "found": False, "attachments": [], "source": "zotero_db_copy",
-        "live": False, "bridge_error": "debug-bridge unreachable: refused",
+        "live": False, "local_api_error": "local API disabled", "bridge_error": "debug-bridge unreachable: refused",
     }
 
     def _check_pdf(self, *extra, result=None, error=None):
@@ -538,7 +538,8 @@ class ImportDoiAndFindPdfCliTests(unittest.TestCase):
         _, live_out, _, _ = self._check_pdf(result=self.LIVE_PDF)
         self.assertIn("(read live from Zotero)", live_out)
         _, copy_out, _, _ = self._check_pdf(result=self.COPY_PDF)
-        self.assertIn("(read from a verified copy of zotero.sqlite; debug-bridge unavailable:", copy_out)
+        self.assertIn("(read from a verified copy of zotero.sqlite; local API unavailable:", copy_out)
+        self.assertIn("; debug-bridge unavailable:", copy_out)
         self.assertIn("No PDF attachment found", copy_out)
 
     def test_check_pdf_unavailable_exits_one_with_found_null(self):
@@ -588,13 +589,15 @@ class ImportDoiAndFindPdfCliTests(unittest.TestCase):
 
     def test_import_doi_labels_copy_fallback_and_notes_it_on_stderr(self):
         rc, out, err, importer = self._import_with_duplicate_check(
-            {"key": None, "source": "zotero_db_copy", "live": False, "bridge_error": "debug-bridge unreachable"}
+            {"key": None, "source": "zotero_db_copy", "live": False, "local_api_error": "local API disabled",
+             "bridge_error": "debug-bridge unreachable"}
         )
         self.assertEqual(rc, 0)
         importer.assert_called_once()
         self.assertEqual(
             json.loads(out)["duplicate_check"],
-            {"source": "zotero_db_copy", "live": False, "bridge_error": "debug-bridge unreachable"},
+            {"source": "zotero_db_copy", "live": False, "local_api_error": "local API disabled",
+             "bridge_error": "debug-bridge unreachable"},
         )
         self.assertIn("verified copy", err)
 

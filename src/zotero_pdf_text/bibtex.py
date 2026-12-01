@@ -15,6 +15,8 @@ from typing import Any, TypedDict, cast
 
 from .pdf_fetch import DEFAULT_MAX_BYTES, PdfFetchError, check_url, fetch_pdf, sha256_file
 from .zotero_db import DOI_ROWS_SQL, PDF_ATTACHMENTS_SQL
+from . import zotero_local_api
+from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
 
 
 DEFAULT_BBT_ENDPOINT = "http://127.0.0.1:23119/better-bibtex/json-rpc"
@@ -731,6 +733,7 @@ class FileAttachmentList:
     ok: bool
     attachments: list[dict[str, str]]  # every file attachment: key, link_mode, content_type
     error: str
+    source: str = ""  # "local_api" or "debug_bridge" when ok
 
     @property
     def pdfs(self) -> list[dict[str, str]]:
@@ -742,11 +745,22 @@ def list_file_attachments(
     *,
     debug_bridge_endpoint: str = DEFAULT_DEBUG_BRIDGE_ENDPOINT,
     debug_bridge_token: str = "",
+    local_api_endpoint: str = DEFAULT_LOCAL_API_ENDPOINT,
 ) -> FileAttachmentList:
-    """Read the parent's file attachments live from Zotero through debug-bridge (read-only).
+    """Read the parent's file attachments live from Zotero (read-only), trashed ones left out.
 
-    Unlike check-pdf, which reads the SQLite file, this sees attachments added seconds ago.
+    Asks Zotero's local API first and debug-bridge when the local API gives no answer (disabled,
+    unreachable, unexpected response). Unlike a read of the SQLite file, both see attachments
+    added seconds ago. An unknown parent is an error, never an empty list.
     """
+    try:
+        entries = zotero_local_api.list_file_attachments(parent_key, local_api_endpoint)
+    except zotero_local_api.LocalApiItemNotFound:
+        return FileAttachmentList(ok=False, attachments=[], error="item not found")
+    except zotero_local_api.LocalApiUnavailable as exc:
+        local_api_error = str(exc)
+    else:
+        return FileAttachmentList(ok=True, attachments=entries, error="", source="local_api")
     js = f"""
 var item = await Zotero.Items.getByLibraryAndKeyAsync(Zotero.Libraries.userLibraryID, {json.dumps(parent_key)});
 if (!item) {{
@@ -763,14 +777,16 @@ return {{
         js, endpoint=debug_bridge_endpoint, token=debug_bridge_token, timeout=LIST_ATTACHMENTS_TIMEOUT_SECONDS
     )
     if not result.ok:
-        return FileAttachmentList(ok=False, attachments=[], error=result.error)
+        return FileAttachmentList(ok=False, attachments=[], error=f"{result.error} (local API: {local_api_error})")
     payload = result.result
     if not isinstance(payload, dict) or payload.get("error") or not isinstance(payload.get("attachments"), list):
         error = payload.get("error") if isinstance(payload, dict) else None
         return FileAttachmentList(
             ok=False, attachments=[], error=str(error or "unexpected response from debug-bridge")
         )
-    return FileAttachmentList(ok=True, attachments=_attachment_entries(payload["attachments"]), error="")
+    return FileAttachmentList(
+        ok=True, attachments=_attachment_entries(payload["attachments"]), error="", source="debug_bridge"
+    )
 
 
 def _attachment_entries(entries: list[Any]) -> list[dict[str, str]]:
