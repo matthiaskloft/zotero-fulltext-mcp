@@ -378,10 +378,18 @@ Indexed FTS text and every query term and filter go through one function,
   bigrams followed by its last character (`東京都` → `東京 京都 都`), as Zotero's own
   `fulltextContentCJK` table uses CJK 2-grams. A query run of two or more characters becomes the
   ordered phrase of its bigrams, so `京都` and `東京都` match inside `東京都庁` but `京東` does
-  not. A one-character query run is a prefix query, which matches every bigram that starts with
+  not. When more words follow the run in the same phrase (`编程Python`, or `学习 machine` in
+  `phrase` mode), the query includes the run's last character too, as the index does. A one-character query run is a prefix query, which matches every bigram that starts with
   it; the trailing single character makes that cover the last character of a run too. A `phrase`
   search across query words separated by a space (`東京 都庁`) does not match text where they
   are adjacent without one; write the run without the space.
+- **Symbols.** A symbol whose NFKC form holds letters or digits (`㎏`, `℃`, `™`) is part of a
+  query word rather than a separator, so `10㎏` finds `10㎏` (indexed as `10kg`). On an index
+  built before normalization such a symbol is still a separator, so a query of only `™` finds
+  nothing there instead of being rejected as having no searchable term.
+- **Clusters.** NFKC is applied per cluster, where a cluster also joins characters that compose
+  without a combining class: half-width katakana voicing marks (`ｶﾞ` → `ガ`) and Hangul
+  conjoining jamo, so decomposed and composed Hangul match.
 - **Diacritics.** `remove_diacritics 2` also folds letters with stacked diacritics
   (Vietnamese `ộ` → `o`), which level 1 leaves alone.
 - Typographic quotes, dashes and apostrophes need no mapping: `unicode61` already treats them as

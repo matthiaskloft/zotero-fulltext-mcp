@@ -2585,7 +2585,7 @@ def _print_index_statistics(report: IndexStatistics) -> None:
             "This index predates stemmed search; run 'zotero-pdf-text rebuild-index' to enable "
             "--stemming (no Zotero metadata refresh needed)."
         )
-    elif not search_normalization:
+    if not fields_stale and not search_normalization:
         print(
             "This index predates normalized search matching (subscripts, ligatures, CJK substrings); run "
             "'zotero-pdf-text rebuild-index' to add it (no Zotero metadata refresh needed)."

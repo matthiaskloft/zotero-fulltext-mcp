@@ -7,6 +7,7 @@ offsets and hashes stay the source's own, and snippets quote the original charac
 import json
 import sqlite3
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -35,6 +36,10 @@ RECORDS = [
     _filter_record("VIET", title="Vietnamese", text="Một nghiên cứu về giáo dục."),
     _filter_record("CJK", title="東京の研究", text="東京都庁の職員は調査を行った。Python编程语言 also appears."),
     _filter_record("KANA", title="Kana", text="データ分析の方法"),
+    _filter_record("MIXED", title="Mixed", text="编程Python语言 and 学习 machine learning; 東京 大学 campus."),
+    _filter_record("HALF", title="Half-width", text="ｶﾞｲﾄﾞ ﾌﾞｯｸ"),
+    _filter_record("NFD", title="Decomposed", text='데이터 분석 결과'),
+    _filter_record("UNIT", title="Units", text="The sample weighs 10㎏ at 20℃, a Brand™ scale."),
 ]
 
 
@@ -97,7 +102,7 @@ class MatchingTests(unittest.TestCase):
         self.assertFinds("京都", {"CJK"})
         self.assertFinds("東京都", {"CJK"})
         self.assertFinds("都庁の職員", {"CJK"})
-        self.assertFinds("编程", {"CJK"})
+        self.assertFinds("编程", {"CJK", "MIXED"})
         self.assertFinds("分析", {"KANA"})
         self.assertFinds("データ", {"KANA"})
 
@@ -112,10 +117,31 @@ class MatchingTests(unittest.TestCase):
         self.assertFinds("京東", set())
 
     def test_cjk_works_with_other_modes_and_stemming(self):
-        self.assertFinds("東京 nothing", {"CJK"}, search_mode="any_terms")
+        self.assertFinds("東京 nothing", {"CJK", "MIXED"}, search_mode="any_terms")
         self.assertFinds("東京 職員", {"CJK"}, search_mode="near")
         self.assertFinds("庁", {"CJK"}, stemming=True)
         self.assertFinds("東京都", {"CJK"}, stemming=True)
+
+    def test_cjk_run_followed_by_more_tokens_matches_as_a_phrase(self):
+        self.assertFinds("编程Python", {"MIXED"})
+        self.assertFinds("学习 machine", {"MIXED"}, search_mode="phrase")
+        self.assertFinds("東京 大学", {"MIXED"}, search_mode="phrase")
+        self.assertFinds("Python语言", {"MIXED"})
+
+    def test_characters_that_compose_without_combining_class(self):
+        # Half-width voicing marks and conjoining jamo have combining class 0 but still compose.
+        self.assertFinds("ガイド", {"HALF"})
+        self.assertFinds("ｶﾞｲﾄﾞ", {"HALF"})
+        self.assertFinds("ブック", {"HALF"})
+        self.assertFinds("데이터", {"NFD"})
+        self.assertFinds(unicodedata.normalize("NFD", "데이터"), {"NFD"})
+
+    def test_compatibility_symbols_stay_part_of_query_words(self):
+        self.assertFinds("10㎏", {"UNIT"})
+        self.assertFinds("10kg", {"UNIT"})
+        self.assertFinds("20℃", {"UNIT"})
+        self.assertFinds("Brand™", {"UNIT"})
+        self.assertFinds("brandtm", {"UNIT"})
 
     def test_filters_are_normalized_like_queries(self):
         self.assertEqual(_keys(search_fts(self.db, title="h2o")), {"SUB"})
@@ -194,6 +220,7 @@ class NormalizeForSearchTests(unittest.TestCase):
             "café café H₂O x² ﬁﬂ ＡＢＣ１２３ ™ 1½ Một",
             "東京都庁の職員 a東b 京 Python编程语言 한국어 연구 データ・分析 ｶﾞ",
             "é̂ ́lead mixed 東 ﬁ東京ﬂ",
+            "ｶﾞｲﾄﾞ ﾌﾞｯｸ " + unicodedata.normalize("NFD", "데이터 분석") + " 10㎏ ℃ ™",
         ]
         for sample in samples:
             self.assertEqual(normalize_for_search(sample), normalize_with_offsets(sample)[0], sample)
@@ -226,6 +253,17 @@ class LegacyIndexTests(unittest.TestCase):
             stats = index_statistics(db)
             self.assertFalse(stats["search_normalization"])
             self.assertFalse(stats["schema_current"])
+
+    def test_near_check_on_unnormalized_index_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(fts, "normalize_for_search", lambda text: text):
+                db = _build(tmp)
+            con = sqlite3.connect(db)
+            con.execute(f"DROP TABLE {SEARCH_NORMALIZATION_TABLE}")
+            con.commit()
+            con.close()
+            # H₂O and h2o were two different tokens before normalization; near accepts the pair.
+            self.assertEqual(search_fts(db, "H₂O h2o", search_mode="near"), [])
 
     def test_new_index_reports_normalization(self):
         with tempfile.TemporaryDirectory() as tmp:

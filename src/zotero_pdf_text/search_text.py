@@ -44,9 +44,12 @@ def normalize_for_search(text: str) -> str:
     Equal to ``normalize_with_offsets(text)[0]``, without building the offset lists, which the
     index build does not need and which dominate its cost on CJK text.
     """
-    if not text.isascii():
-        text = _NON_ASCII_RUN_RE.sub(_nfkc_run, text)
-    return _CJK_RUN_RE.sub(_cjk_tokens, text)
+    return _CJK_RUN_RE.sub(_cjk_tokens, _nfkc(text))
+
+
+def _nfkc(text: str) -> str:
+    """NFKC as the index applies it (see _clusters); queries use the same function."""
+    return text if text.isascii() else _NON_ASCII_RUN_RE.sub(_nfkc_run, text)
 
 
 def _nfkc_run(match: re.Match[str]) -> str:
@@ -57,14 +60,24 @@ def _nfkc_run(match: re.Match[str]) -> str:
 
 
 def _clusters(run: str) -> list[str]:
-    """A character and the combining marks after it, as the offset path splits them."""
+    """Split ``run`` where NFKC of the two sides equals NFKC of the whole, as the offset path does.
+
+    A character joins the cluster before it when normalizing them together differs from
+    normalizing them apart: combining marks, but also Hangul conjoining jamo and the half-width
+    katakana voicing marks, which have combining class 0 and still compose.
+    """
+    if not run:
+        return []
     clusters: list[str] = []
-    start = 0
-    for index in range(1, len(run) + 1):
-        if index < len(run) and unicodedata.combining(run[index]):
-            continue
-        clusters.append(run[start:index])
-        start = index
+    current = run[0]
+    for char in run[1:]:
+        joined = current + char
+        if unicodedata.normalize("NFKC", joined) != unicodedata.normalize("NFKC", current) + unicodedata.normalize("NFKC", char):
+            current = joined
+        else:
+            clusters.append(current)
+            current = char
+    clusters.append(current)
     return clusters
 
 
@@ -153,26 +166,30 @@ def _split_cjk(text: str, starts: list[int], ends: list[int]) -> tuple[str, list
     return "".join(parts), new_starts, new_ends
 
 
-def query_term_tokens(term: str) -> tuple[list[str], bool]:
+def query_term_tokens(term: str, *, followed: bool = False) -> tuple[list[str], bool]:
     """The FTS tokens a query word stands for in a normalized index, and whether to prefix-match.
 
     NFKC can split one query word into several (``1½`` -> ``11⁄2``). A CJK run of two or more
-    characters becomes its bigrams, which FTS5 matches as an ordered phrase; a single CJK
-    character at the end becomes a prefix, which matches every bigram it starts.
+    characters becomes its bigrams, matched as an ordered phrase. In the index every run ends in
+    its last character as a token of its own, so when more tokens follow the run in the same
+    phrase (later in this word, or ``followed`` by the next word of a phrase search), the query
+    includes that token too, or the phrase would not be adjacent. A run that ends the phrase
+    leaves it out, because in the text the run may continue; a single CJK character there becomes
+    a prefix, which matches every bigram it starts.
     """
+    pieces = [
+        piece
+        for word in _WORD_RE.findall(_nfkc(term))
+        for piece in _CJK_SPLIT_RE.split(word)
+        if piece
+    ]
     tokens: list[str] = []
-    single_cjk_last = False
-    for word in _WORD_RE.findall(unicodedata.normalize("NFKC", term)):
-        for piece in _CJK_SPLIT_RE.split(word):
-            if not piece:
-                continue
-            if _CJK_RUN_RE.fullmatch(piece):
-                if len(piece) == 1:
-                    tokens.append(piece)
-                else:
-                    tokens.extend(piece[i : i + 2] for i in range(len(piece) - 1))
-                single_cjk_last = len(piece) == 1
-            else:
-                tokens.append(piece)
-                single_cjk_last = False
-    return tokens, single_cjk_last
+    for index, piece in enumerate(pieces):
+        if not _CJK_RUN_RE.fullmatch(piece):
+            tokens.append(piece)
+            continue
+        tokens.extend(piece[i : i + 2] for i in range(len(piece) - 1))
+        if len(piece) == 1 or index < len(pieces) - 1 or followed:
+            tokens.append(piece[-1])
+    prefix = bool(pieces) and not followed and len(pieces[-1]) == 1 and bool(_CJK_RUN_RE.fullmatch(pieces[-1]))
+    return tokens, prefix

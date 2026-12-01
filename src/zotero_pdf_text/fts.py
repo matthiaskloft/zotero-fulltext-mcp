@@ -9,6 +9,7 @@ import math
 import os
 import re
 import sqlite3
+import unicodedata
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable, Literal, TypedDict, cast
@@ -52,9 +53,32 @@ MAX_NEAR_DISTANCE = 100
 # match a large share of the vocabulary, so a prefix needs at least this many word characters.
 MIN_PREFIX_CHARS = 3
 PREFIX_MARKER = "*"
+# Where Unicode keeps the non-word symbols whose NFKC form holds a word character (900 of them in
+# Unicode 15; a scan of every code point finds none outside these ranges).
+_COMPATIBILITY_SYMBOL_RANGES = ((0xA0, 0x400), (0x1E00, 0x3400), (0xA700, 0xA800), (0xFB00, 0xFFF0), (0x1F100, 0x1F300))
+
+
 # A word, optionally followed by a "*" that is not itself followed by a word character, so
 # "psychometr*" is a prefix term while "a*b" stays the two plain terms it always was.
-_QUERY_TERM_RE = re.compile(r"\w+(?:\*(?!\w))?", flags=re.UNICODE)
+@functools.lru_cache(maxsize=1)
+def _term_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    r"""Query and filter word patterns: \w plus symbols whose NFKC form holds a word character.
+
+    The index stores "10㎏" as "10kg" and "™" as "TM", so those symbols must stay part of a term
+    rather than separate it (an index built before normalization reads them as separators either
+    way). Built on first use.
+    """
+    symbols = "".join(
+        re.escape(char)
+        for low, high in _COMPATIBILITY_SYMBOL_RANGES
+        for code in range(low, high)
+        if not re.match(r"\w", char := chr(code))
+        and re.search(r"\w", unicodedata.normalize("NFKC", char))
+    )
+    word = rf"(?:\w|[{symbols}])+"
+    return re.compile(word + r"(?:\*(?!\w))?"), re.compile(word)
+
+
 # unicode61 splits words at "_" (Python's \w does not), so the prefix FTS5 actually sees is the
 # part after the last underscore; that part is what MIN_PREFIX_CHARS counts.
 _UNICODE61_SEPARATOR_RE = re.compile(r"_+")
@@ -2121,7 +2145,8 @@ def _normalize_terms(value: str | None, field: str, *, allow_prefix: bool = Fals
         raise ValueError(f"{field} must contain 1 to {MAX_QUERY_CHARS} characters")
     if not value.strip():
         return []
-    pattern = _QUERY_TERM_RE if allow_prefix else re.compile(r"[\w]+", flags=re.UNICODE)
+    query_pattern, filter_pattern = _term_patterns()
+    pattern = query_pattern if allow_prefix else filter_pattern
     terms = pattern.findall(value)
     if not terms:
         raise ValueError(f"{field} must contain at least one searchable term")
@@ -2138,7 +2163,7 @@ def _normalize_terms(value: str | None, field: str, *, allow_prefix: bool = Fals
 
 
 def _is_valid_prefix(term: str) -> bool:
-    last_token = _UNICODE61_SEPARATOR_RE.split(term.removesuffix(PREFIX_MARKER))[-1]
+    last_token = _UNICODE61_SEPARATOR_RE.split(unicodedata.normalize("NFKC", term.removesuffix(PREFIX_MARKER)))[-1]
     return len(last_token) >= MIN_PREFIX_CHARS
 
 
@@ -2167,15 +2192,16 @@ def _terms_for_mode(terms: list[str], search_mode: str, *, stemming: bool = Fals
     return terms
 
 
-def _normalized_term(term: str) -> str:
+def _normalized_term(term: str, *, followed: bool = False) -> str:
     """A validated query or filter term rewritten for an index built with normalize_for_search().
 
     The result is still one FTS5 phrase (see _quote_term): its tokens separated by spaces, with a
     trailing PREFIX_MARKER when the user asked for a prefix or the term ends in a single CJK
-    character. A term that normalizes to no word at all is kept as typed.
+    character. A term that normalizes to no word at all is kept as typed. followed: more terms of
+    the same phrase come after this one (search_mode phrase).
     """
     prefix = term.endswith(PREFIX_MARKER)
-    tokens, single_cjk_last = query_term_tokens(term.removesuffix(PREFIX_MARKER))
+    tokens, single_cjk_last = query_term_tokens(term.removesuffix(PREFIX_MARKER), followed=followed)
     if not tokens:
         return term
     return " ".join(tokens) + (PREFIX_MARKER if prefix or single_cjk_last else "")
@@ -2184,8 +2210,9 @@ def _normalized_term(term: str) -> str:
 def _normalized_terms(
     terms: list[str], search_mode: str, field_terms: dict[str, list[str]]
 ) -> tuple[list[str], dict[str, list[str]]]:
-    terms = [_normalized_term(term) for term in terms]
-    if search_mode == "phrase" and terms:
+    phrase = search_mode == "phrase"
+    terms = [_normalized_term(term, followed=phrase and i < len(terms) - 1) for i, term in enumerate(terms)]
+    if phrase and terms:
         # As in _terms_for_mode: FTS5 takes a prefix only at the end of the phrase.
         terms = [term.removesuffix(PREFIX_MARKER) for term in terms[:-1]] + terms[-1:]
     return terms, {name: [_normalized_term(word) for word in words] for name, words in field_terms.items()}
@@ -2195,13 +2222,15 @@ def _normalized_terms(
 def _fts_tokens(term: str, stemming: bool) -> str:
     """The token(s) FTS5 indexes for term, from SQLite's own tokenizer (case, diacritics, stem).
 
-    Assumes the current index format: the term goes through normalize_for_search() first.
+    Validation runs before the index is opened, so this is the view of an index built before
+    search normalization. On a normalized index a pair such as "H₂O h2o" then passes the near
+    check and searches as one term, rather than a valid pair being refused on an old index.
     """
-    tokenizer = f"porter {FTS_TOKENIZER}" if stemming else FTS_TOKENIZER
+    tokenizer = "porter unicode61" if stemming else "unicode61"
     with contextlib.closing(sqlite3.connect(":memory:")) as con:
         con.execute(f"CREATE VIRTUAL TABLE t USING fts5(x, tokenize='{tokenizer}')")
         con.execute("CREATE VIRTUAL TABLE v USING fts5vocab(t, 'instance')")
-        con.execute("INSERT INTO t(x) VALUES (?)", (normalize_for_search(term),))
+        con.execute("INSERT INTO t(x) VALUES (?)", (term,))
         return " ".join(str(row[0]) for row in con.execute("SELECT term FROM v ORDER BY offset"))
 
 

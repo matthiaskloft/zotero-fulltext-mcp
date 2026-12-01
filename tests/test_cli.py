@@ -1852,7 +1852,7 @@ class IndexStatsCliTests(unittest.TestCase):
             (dict(schema_current=False), refresh),
             # Only search normalization is missing: a plain rebuild as well.
             (dict(schema_current=False, stemmed_search=True, search_normalization=False), normalization),
-            (dict(schema_current=False, stemmed_search=False, search_normalization=False), plain),
+            (dict(schema_current=False, stemmed_search=False, search_normalization=False), "both"),
         ]
         for overrides, expected in cases:
             with self.subTest(overrides=overrides):
@@ -1862,8 +1862,8 @@ class IndexStatsCliTests(unittest.TestCase):
                     _print_index_statistics(report)
                 printed = out.getvalue()
                 self.assertEqual(refresh in printed, expected == refresh)
-                self.assertEqual(plain in printed, expected == plain)
-                self.assertEqual(normalization in printed, expected == normalization)
+                self.assertEqual(plain in printed, expected in (plain, "both"))
+                self.assertEqual(normalization in printed, expected in (normalization, "both"))
 
     def test_index_stats_reports_the_generation_it_read(self):
         code, stdout, stderr, _ = self._run(["index-stats"])
