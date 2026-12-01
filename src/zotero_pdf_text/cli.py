@@ -816,15 +816,17 @@ def build_parser() -> argparse.ArgumentParser:
     link_pdf = subparsers.add_parser(
         "link-pdf",
         help=(
-            "--file: link a local PDF to a Zotero item, then relocate it into the managed "
-            "linked-attachments folder via the ZotMoov plugin (copies + renames it, matching Zotero's "
-            "own auto-move behavior). Use this instead of manually attaching a PDF found outside "
-            "Zotero's storage -- a plain link left at its original location becomes a dangling "
-            "attachment if that location is ever cleaned up. Requires the debug-bridge and ZotMoov "
-            "plugins. --url: download the PDF from a direct https link (public hosts only, size cap, "
+            "--file: attach a local PDF to a Zotero item so that it ends up, copied and renamed by "
+            "the ZotMoov plugin, as a linked file in the managed linked-attachments folder. Use this "
+            "instead of manually attaching a PDF found outside Zotero's storage -- a plain link left "
+            "at its original location becomes a dangling attachment if that location is ever cleaned "
+            "up. On Zotero 10 with local API write access (zotero-local-api authorize) it uploads a "
+            "copy and waits for ZotMoov's auto-move, leaving the source file in place; otherwise it "
+            "uses debug-bridge, where ZotMoov moves the source file. Needs ZotMoov either way. --url: download the PDF from a direct https link (public hosts only, size cap, "
             "must be a PDF), store it in Zotero as a copy (a ZotMoov auto-move is awaited like "
             "find-pdf) and check its SHA-256; refuses when the item already has a PDF unless "
-            "--allow-additional. Requires debug-bridge."
+            "--allow-additional. Both use the same route: Zotero 10's local API when write access was "
+            "granted (files over 15 MB prefer debug-bridge), otherwise debug-bridge."
         ),
     )
     link_pdf.add_argument("--key", required=True, help="Zotero parent item key (8-character alphanumeric).")
@@ -841,6 +843,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="With --url: largest download accepted, in MB (default 200).",
+    )
+    link_pdf.add_argument(
+        "--no-local-api",
+        action="store_true",
+        help="Do not use Zotero's local API; attach through debug-bridge.",
     )
     link_pdf.add_argument("--config", type=Path, default=resolve_config_path(), help="Path to project config JSON. Default: resolved for this machine.")
     link_pdf.add_argument(
@@ -1918,6 +1925,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_bytes=int(max_mb * 1024 * 1024),
                 debug_bridge_endpoint=args.debug_bridge_endpoint,
                 debug_bridge_token=args.debug_bridge_token,
+                local_api=not args.no_local_api,
             )
             print(json.dumps(url_result.to_dict(), ensure_ascii=False, indent=2))
             return 0 if url_result.ok else 1
@@ -1926,6 +1934,7 @@ def main(argv: list[str] | None = None) -> int:
             args.file,
             debug_bridge_endpoint=args.debug_bridge_endpoint,
             debug_bridge_token=args.debug_bridge_token,
+            local_api=not args.no_local_api,
         )
         print(json.dumps(link_result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if link_result.ok else 1

@@ -13,6 +13,12 @@ Each step mirrors a function of the script in `zotero_write.generate_zotero_java
 - `_metadata_json` mirrors `applyMetadata`, with field validity, venue fields and primary creator
   types taken from Zotero's own schema (`GET /api/schema`).
 - `_split_creators` mirrors `splitCreators`.
+- `_link` mirrors `linkPdf`: `Zotero.Attachments.linkFromFile` becomes a `POST` of a
+  `linked_file` attachment with the same path, title and content type. The skip check looks at
+  the parent's attachments that are not in the trash, by title or by file path. Paths are
+  compared after `os.path.normcase` and `os.path.normpath` (the script compares the strings
+  exactly). A PDF file that no longer exists, or an existing base-relative link whose file
+  Zotero cannot resolve (so the check is incomplete), gives an `ERROR` line instead of a link.
 
 Result lines use the script's wording, so readers of `results` need not know which path ran.
 """
@@ -20,6 +26,7 @@ Result lines use the script's wording, so readers of `results` need not know whi
 from __future__ import annotations
 
 import json
+import os
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
@@ -32,8 +39,9 @@ from .zotero_local_api_write import (
     assign_item_keys,
 )
 
-CREATE_OPERATIONS = {"create_item"}
-LOCAL_API_OPERATIONS = CREATE_OPERATIONS | {"update_metadata", "trash_item"}
+CREATE_OPERATIONS = {"create_item", "create_item_with_linked_pdf"}
+LOCAL_API_OPERATIONS = CREATE_OPERATIONS | {"link_pdf", "update_metadata", "trash_item"}
+PDF_CONTENT_TYPE = "application/pdf"
 _VENUE_FIELDS = {"book": "publisher", "bookSection": "bookTitle"}
 _NOT_DUPLICATES = {"attachment", "note", "annotation"}
 _SCHEMA_TIMEOUT_SECONDS = 30
@@ -189,7 +197,11 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
         operation = spec["operation"]
         try:
             if operation in CREATE_OPERATIONS:
-                _create(spec, schema, writer, out.results, known, duplicate)
+                parent_key = _create(spec, schema, writer, out.results, known, duplicate)
+                if parent_key and operation == "create_item_with_linked_pdf":
+                    _link(spec, parent_key, writer, out.results)
+            elif operation == "link_pdf":
+                _link(spec, spec["target"].get("zotero_parent_key", ""), writer, out.results)
             elif operation == "update_metadata":
                 _update(spec, schema, writer, out.results, known)
             elif operation == "trash_item":
@@ -207,12 +219,13 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
 def _create(
     spec: dict[str, Any], schema: _Schema, writer: LocalApiWriter, lines: list[str],
     known: dict[str, tuple[str, str]], duplicate: Any,
-) -> None:
+) -> str | None:
+    """Create the row's item; return its key, or the duplicate's key (as `createItem`), or None."""
     operation, metadata = spec["operation"], spec["metadata"]
     existing = duplicate(metadata)
     if existing:
         lines.append(f"{operation}: SKIP existing item {existing}")
-        return
+        return str(existing)
     item_type = str(metadata.get("itemType") or "journalArticle")
     label = str(metadata.get("title") or "(new item)")
     item = {"itemType": item_type, **_metadata_json(schema, item_type, metadata, label, [], lines)}
@@ -222,13 +235,86 @@ def _create(
         if exc.outcome == UNKNOWN:
             raise
         lines.append(f"ERROR {operation}: {exc}")
-        return
+        return None
     if result.status != "created":
         lines.append(f"ERROR {operation}: Zotero refused item {result.key} ({result.code}: {result.message})")
-        return
+        return None
     # Only what Zotero stored counts for later rows (an invalid field was never written).
     known[result.key] = (_norm(item.get("DOI")), _norm(item.get("title")))
     lines.append(f"{operation}: CREATED item {result.key}")
+    return result.key
+
+
+def _same_path(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def _attachment_file(endpoint: str, child: dict[str, Any]) -> str | None:
+    """The child's file on this machine, as `getFilePath()` gives it; None for a linked URL."""
+    from .link_pdf_local_api import _local_path
+
+    path = str(child.get("path") or "")
+    if child.get("linkMode") == "linked_file" and path and not path.startswith("attachments:"):
+        return path
+    if child.get("linkMode") not in {"linked_file", "imported_file", "imported_url"}:
+        return None
+    # A base-relative link (`attachments:…`) or a stored file: Zotero resolves it.
+    resolved = _local_path(endpoint, str(child.get("key")))
+    if resolved is None and child.get("linkMode") == "linked_file" and path:
+        # A base-relative link may be the very file this row would link: without its path the
+        # duplicate check is incomplete. (A stored file lives in Zotero's storage, never at a
+        # plan's pdf_path.)
+        raise zotero_local_api.LocalApiUnavailable(
+            f"could not resolve the file of attachment {child.get('key')} ({path}), so the check for "
+            "an existing link is incomplete; nothing was linked"
+        )
+    return resolved
+
+
+def _link(spec: dict[str, Any], parent_key: str, writer: LocalApiWriter, lines: list[str]) -> None:
+    """`linkPdf` of the script: link `pdf_path` to the parent unless an attachment already matches."""
+    operation, title, pdf_path = spec["operation"], spec["attachment_title"], spec["pdf_path"]
+    try:
+        children = zotero_local_api._child_attachments(
+            parent_key, writer.endpoint, "users/0", _SCHEMA_TIMEOUT_SECONDS
+        ) if parent_key else None
+    except zotero_local_api.LocalApiItemNotFound:
+        children = None
+    except zotero_local_api.LocalApiUnavailable as exc:
+        lines.append(f"ERROR {operation}: {exc}")
+        return
+    if children is None:
+        lines.append(f"MISSING parent {parent_key} for {title}")
+        return
+    try:
+        for child in children:
+            if child.get("deleted"):
+                continue  # parent.getAttachments() leaves trashed attachments out
+            existing = _attachment_file(writer.endpoint, child) if child.get("title") != title else None
+            if child.get("title") == title or (existing and _same_path(existing, pdf_path)):
+                lines.append(f"SKIP existing attachment {parent_key} -> {title}")
+                return
+    except zotero_local_api.LocalApiUnavailable as exc:
+        lines.append(f"ERROR {operation}: {exc}")
+        return
+    if not os.path.isabs(pdf_path) or not os.path.isfile(pdf_path):
+        lines.append(f"ERROR {operation}: the PDF is not an existing file with an absolute path: {pdf_path}")
+        return
+    attachment = {
+        "itemType": "attachment", "parentItem": parent_key, "linkMode": "linked_file",
+        "path": os.path.normpath(pdf_path), "title": title, "contentType": PDF_CONTENT_TYPE,
+    }
+    try:
+        [result] = writer.create_items(assign_item_keys([attachment])).items
+    except LocalApiWriteError as exc:
+        if exc.outcome == UNKNOWN:
+            raise
+        lines.append(f"ERROR {operation}: {exc}")
+        return
+    if result.status != "created":
+        lines.append(f"ERROR {operation}: Zotero refused the attachment ({result.code}: {result.message})")
+        return
+    lines.append(f"LINKED {parent_key} -> {title}")
 
 
 def _update(

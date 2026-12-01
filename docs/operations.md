@@ -870,17 +870,22 @@ Validate and generate a Zotero JavaScript script:
 ```
 
 On Zotero 10 with write access granted (`zotero-local-api authorize`, below), `apply` writes
-through Zotero's local API when every approved row is `create_item` with supplied metadata,
-`update_metadata` or `trash_item`. It then reports `via: "local_api"` and one line per row in
+through Zotero's local API when every approved row is `create_item` or
+`create_item_with_linked_pdf` with supplied metadata, `link_pdf`, `update_metadata` or
+`trash_item`. It then reports `via: "local_api"` and one line per row in
 `results`, in the script's wording (`create_item: CREATED item <key>`, `SKIP existing item`,
-`UPDATED`, `TRASHED`, `MISSING`, `WARN`, `ERROR`, plus `UNKNOWN` and `NOT RUN` when a write got no
+`UPDATED`, `TRASHED`, `LINKED <parent> -> <title>`, `SKIP existing attachment`, `MISSING`, `WARN`,
+`ERROR`, plus `UNKNOWN` and `NOT RUN` when a write got no
 answer and the run stopped). Rows run one at a time in plan order, as in the script. The script
 file is only an audit copy, and
-running it would apply the plan again. Any other plan (PDF operations, `metadata_strategy:
-"zotero_identifier"`, which needs Zotero's translators) runs through debug-bridge as before,
+running it would apply the plan again. A linked PDF stays where the plan's `pdf_path` points, as
+with the script; it must still exist when the row runs. Any other plan (`find_pdf_for_item`,
+`create_item_and_find_pdf`, `metadata_strategy: "zotero_identifier"`, which need Zotero's
+translators) runs through debug-bridge as before,
 and `local_api_error` says why. `--no-local-api` forces debug-bridge; `--no-auto-run` writes
-nothing either way. One difference from the script: a standalone note whose first line matches
-a candidate's title does not count as a duplicate.
+nothing either way. Two differences from the script: a standalone note whose first line matches
+a candidate's title does not count as a duplicate, and an existing attachment's file path is
+compared with `pdf_path` ignoring case and separator differences on Windows.
 
 If the CLI reports that auto-run is unavailable, open Zotero and run the script
 with `Tools -> Developer -> Run JavaScript`.

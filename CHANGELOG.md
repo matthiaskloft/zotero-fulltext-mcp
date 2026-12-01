@@ -44,6 +44,21 @@ All notable changes to this project are documented here. Format loosely follows
   fields and venue, primary creator type, WARN lines). The result adds `via`, `results` and
   `local_api_error`; the script becomes an audit copy. Other plans run through debug-bridge as
   before. New flag `--no-local-api`.
+- `link-pdf --file` through the local API (Z5, #135): on Zotero 10 with write access, the PDF is
+  uploaded as a stored copy and ZotMoov's auto-move turns it into a linked file in its folder;
+  the source file now stays where it is. New result fields `outcome` (`attached`, `unsettled`,
+  `unknown`, `error`), `via`, `message`, `local_api_error` and `upload_seconds`; new flag
+  `--no-local-api`. Files over 15 MB use debug-bridge first, since a longer upload can outlast
+  ZotMoov's default 5 s delay. The live upload spike behind it is in
+  `docs/zotero-local-api-spike.md`.
+- `link-pdf --url` through the local API (Z5, #135): the downloaded PDF takes the same route as
+  `--file` (upload, ZotMoov's auto-move, SHA-256 check of the final file); `--no-local-api` now
+  applies to `--url` too. The result adds `via`, `local_api_error` and `upload_seconds`.
+- `zotero-write apply` links PDFs through the local API (Z5, #135): `link_pdf` and
+  `create_item_with_linked_pdf` rows now take the local API path too, as a `linked_file`
+  attachment at the plan's `pdf_path` with the script's title and skip rules (`LINKED`, `SKIP
+  existing attachment`, `MISSING parent`). Plans with `find_pdf_for_item`,
+  `create_item_and_find_pdf` or `zotero_identifier` still run through debug-bridge.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 

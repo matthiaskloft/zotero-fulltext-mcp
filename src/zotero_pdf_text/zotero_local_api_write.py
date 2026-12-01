@@ -24,6 +24,7 @@ import socket
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -161,13 +162,16 @@ def _send(
 ) -> tuple[int, Message, bytes]:
     """Send one request and classify transport failures by whether it may have applied.
 
+    ``body`` is sent as JSON, or as is when it is bytes (then ``headers`` names the content type).
+
     Only a refused connection proves nothing reached Zotero. A timeout, a reset or any other
     error after connecting leaves the outcome unknown.
     """
-    data = json.dumps(body).encode("utf-8") if body is not None else None
+    raw = isinstance(body, (bytes, bytearray))
+    data = bytes(body) if raw else (json.dumps(body).encode("utf-8") if body is not None else None)
     request = urllib.request.Request(url, data=data, method=method)
     request.add_header("Zotero-API-Version", "3")
-    if data is not None:
+    if data is not None and not raw:
         request.add_header("Content-Type", "application/json")
     for name, value in headers.items():
         request.add_header(name, value)
@@ -426,6 +430,69 @@ class LocalApiWriter:
     def trash_item(self, key: str, version: int) -> int:
         """Move an item to Zotero's trash (``deleted: true``); recoverable, unlike DELETE."""
         return self.patch_item(key, {"deleted": True}, version)
+
+    def erase_item(self, key: str, version: int) -> None:
+        """Erase an item (DELETE: not recoverable from the trash).
+
+        Only for rolling back an item this program created moments before and that holds nothing
+        of the user's, such as an attachment whose upload failed. User-facing removals trash.
+        """
+        status, _, body = _send(
+            "DELETE", f"{self.endpoint}/users/0/items/{key}", None,
+            self._headers({"If-Unmodified-Since-Version": str(version)}), self.timeout, [key],
+        )
+        if status >= 500:
+            raise LocalApiWriteError(f"Zotero failed while erasing {key} (HTTP {status}); check Zotero.",
+                                     outcome=UNKNOWN, status=status, keys=[key])
+        if status != 204:
+            raise self._refusal(status, body, [key])
+
+    def upload_attachment_file(
+        self, key: str, data: bytes, filename: str, *, md5: str, mtime_ms: int, content_type: str
+    ) -> None:
+        """Give a new stored attachment (no file yet) its file, in Zotero's three upload steps.
+
+        1. `POST items/<key>/file` (form: md5, filename, filesize, mtime in ms; `If-None-Match: *`)
+           returns an upload URL; ``exists: 1`` would mean the item already has this file.
+        2. The bytes go to that URL (`/api/local/uploads/<uploadKey>`), which checks the MD5: 201.
+        3. `POST items/<key>/file` with ``upload=<uploadKey>`` registers the file: 204.
+
+        Until step 3 nothing of the item changes, so a refusal there or earlier is
+        ``not_applied``; an unanswered step 3 is ``unknown``.
+        """
+        form_headers = self._headers({"Content-Type": "application/x-www-form-urlencoded", "If-None-Match": "*"})
+        url = f"{self.endpoint}/users/0/items/{key}/file"
+        form = urllib.parse.urlencode({
+            "md5": md5, "filename": filename, "filesize": str(len(data)), "mtime": str(mtime_ms),
+            "contentType": content_type,
+        }).encode("ascii")
+        status, _, body = _send("POST", url, form, form_headers, self.timeout, [key])
+        if status != 200:
+            raise self._refusal(status, body, [key])
+        try:
+            grant = json.loads(body.decode("utf-8"))
+        except ValueError as exc:
+            raise LocalApiWriteError("Zotero answered the upload request with invalid JSON",
+                                     outcome=NOT_APPLIED, keys=[key]) from exc
+        if not isinstance(grant, dict) or grant.get("exists") or not isinstance(grant.get("url"), str):
+            raise LocalApiWriteError(f"Zotero did not grant an upload for {key}: {_text(body)}",
+                                     outcome=NOT_APPLIED, keys=[key])
+        upload_url, upload_key = grant["url"], str(grant.get("uploadKey") or "")
+        if urllib.parse.urlsplit(upload_url).path != f"/api/local/uploads/{upload_key}":
+            raise LocalApiWriteError("Zotero granted an unexpected upload URL", outcome=NOT_APPLIED, keys=[key])
+        # The upload URL uses the request's Host; send the bytes to this writer's own Zotero.
+        bytes_url = f"{self.endpoint}/local/uploads/{urllib.parse.quote(upload_key, safe='')}"
+        status, _, body = _send("POST", bytes_url, data, {"Content-Type": content_type}, self.timeout, [key])
+        if status != 201:
+            raise LocalApiWriteError(f"Zotero refused the file bytes (HTTP {status}): {_text(body)}",
+                                     outcome=NOT_APPLIED, status=status, keys=[key])  # item untouched until step 3
+        register = urllib.parse.urlencode({"upload": upload_key}).encode("ascii")
+        status, _, body = _send("POST", url, register, form_headers, self.timeout, [key])
+        if status >= 500:
+            raise LocalApiWriteError(f"Zotero failed while registering the file for {key} (HTTP {status})",
+                                     outcome=UNKNOWN, status=status, keys=[key])
+        if status != 204:
+            raise self._refusal(status, body, [key])
 
 
 def _item_results(answer: object, batch: list[dict[str, Any]], offset: int) -> list[ItemWriteResult]:
