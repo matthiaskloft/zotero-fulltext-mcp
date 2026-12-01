@@ -44,6 +44,9 @@ All notable changes to this project are documented here. Format loosely follows
   `--no-local-api`. Files over 15 MB use debug-bridge first, since a longer upload can outlast
   ZotMoov's default 5 s delay. The live upload spike behind it is in
   `docs/zotero-local-api-spike.md`.
+- `link-pdf --url` through the local API (Z5, #135): the downloaded PDF takes the same route as
+  `--file` (upload, ZotMoov's auto-move, SHA-256 check of the final file); `--no-local-api` now
+  applies to `--url` too. The result adds `via`, `local_api_error` and `upload_seconds`.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 

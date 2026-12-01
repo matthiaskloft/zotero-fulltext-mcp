@@ -628,6 +628,7 @@ class LinkPdfResult:
     message: str = ""
     local_api_error: str = ""  # why the local API path was not taken
     upload_seconds: float = 0.0  # local API: attachment creation to registered upload
+    existing_pdfs: list[dict[str, str]] = field(default_factory=list)  # outcome refused_existing_pdf
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -983,6 +984,9 @@ class LinkPdfUrlResult:
     attachments: list[dict[str, str]] = field(default_factory=list)
     existing_pdfs: list[dict[str, str]] = field(default_factory=list)
     message: str = ""
+    via: str = ""  # "local_api" or "debug_bridge" once an import was attempted
+    local_api_error: str = ""  # why the local API path was not taken
+    upload_seconds: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -996,8 +1000,15 @@ def attach_pdf_from_url(
     max_bytes: int = DEFAULT_MAX_BYTES,
     debug_bridge_endpoint: str = DEFAULT_DEBUG_BRIDGE_ENDPOINT,
     debug_bridge_token: str = "",
+    local_api: bool = True,
 ) -> LinkPdfUrlResult:
     """Download a PDF from ``url`` and attach it to ``parent_key`` as a stored copy.
+
+    Step 4 goes through Zotero's local API when it can write (Zotero 10, access granted) and the
+    file is at most `link_pdf_local_api.LARGE_FILE_BYTES`: the downloaded file is uploaded as
+    `link-pdf --file` does, and ZotMoov's auto-move relocates it. Larger files, or no local API,
+    use debug-bridge's `importFromFile`; a large file goes to the local API only when debug-bridge
+    never ran the script.
 
     1. URL policy (https, no userinfo); the host checks run per redirect hop inside fetch_pdf.
     2. Live, read-only pre-check of the parent's file attachments: refuse when it already has a
@@ -1052,15 +1063,48 @@ def attach_pdf_from_url(
             return finish("error", str(exc), "Nothing was attached.")
         res.final_url, res.content_type = fetched.final_url, fetched.content_type
         res.size, res.sha256 = fetched.size, fetched.sha256
-        result = execute_javascript(
-            _import_file_js(parent_key, str(fetched.path), allow_additional),
-            endpoint=debug_bridge_endpoint, token=debug_bridge_token, timeout=FIND_PDF_TIMEOUT_SECONDS,
-        )
+        uploaded: LinkPdfResult | None = None
+        result: JavaScriptResult | None = None
+        if local_api:
+            from . import link_pdf_local_api
+
+            endpoint = zotero_local_api.endpoint_beside(debug_bridge_endpoint)
+            if fetched.size > link_pdf_local_api.LARGE_FILE_BYTES:
+                result = execute_javascript(
+                    _import_file_js(parent_key, str(fetched.path), allow_additional),
+                    endpoint=debug_bridge_endpoint, token=debug_bridge_token, timeout=FIND_PDF_TIMEOUT_SECONDS,
+                )
+                if not result.ok and not result.timed_out and _bridge_never_ran(result.error):
+                    res.local_api_error = f"debug-bridge did not run ({result.error}); uploaded instead"
+                    result = None
+                else:
+                    res.local_api_error = "file larger than ZotMoov's auto-move window allows; used debug-bridge"
+            if result is None:
+                # The parent's PDFs are checked again after the download, as debug-bridge's import does.
+                attempt = link_pdf_local_api.link_via_local_api(
+                    parent_key, str(fetched.path), endpoint, refuse_existing_pdf=not allow_additional,
+                )
+                if isinstance(attempt, str):
+                    res.local_api_error = attempt
+                else:
+                    uploaded = attempt
+        if uploaded is None and result is None:
+            result = execute_javascript(
+                _import_file_js(parent_key, str(fetched.path), allow_additional),
+                endpoint=debug_bridge_endpoint, token=debug_bridge_token, timeout=FIND_PDF_TIMEOUT_SECONDS,
+            )
     finally:
         shutil.rmtree(staging, ignore_errors=True)
         if staging.exists():
             res.warning = f"the temporary download folder could not be removed: {staging}"
 
+    if uploaded is not None:
+        if uploaded.outcome == "refused_existing_pdf":
+            res.via = "local_api"
+            return refuse(uploaded.existing_pdfs, downloaded=True)
+        return _finish_uploaded(res, uploaded, fetched.sha256, finish)
+    assert result is not None
+    res.via = "debug_bridge"
     if result.timed_out:
         return finish(
             "unknown", result.error,
@@ -1099,6 +1143,31 @@ def attach_pdf_from_url(
             "and do not rerun link-pdf, which would attach a second copy.",
         )
     return finish("attached", "", _moved_message(settled))
+
+
+def _finish_uploaded(
+    res: LinkPdfUrlResult, uploaded: LinkPdfResult, sha256: str, finish: Any
+) -> LinkPdfUrlResult:
+    """Fill a `link-pdf --url` result from the local API upload of the downloaded file."""
+    res.via, res.upload_seconds = "local_api", uploaded.upload_seconds
+    res.warning = " ".join(filter(None, [res.warning, uploaded.warning]))
+    if uploaded.outcome == "attached":
+        res.key = res.attachment_key = uploaded.key
+        res.path, res.moved, res.link_mode = uploaded.path, uploaded.moved, "linked_file"
+        verified, verify_error = _verify_hash(uploaded.path, sha256)
+        res.ok = res.verified_hash = verified
+        if not verified:
+            return finish(
+                "attached", verify_error,
+                f"{verify_error} The attachment exists in Zotero ({uploaded.key}); check it there "
+                "and do not rerun link-pdf, which would attach a second copy.",
+            )
+        return finish("attached", "", uploaded.message)
+    if uploaded.outcome == "unsettled":
+        res.ok, res.attachment_key = True, uploaded.key  # the stored copy; `key` stays empty until final
+        return finish("unsettled", "", uploaded.message)
+    res.attachment_key = uploaded.key
+    return finish(uploaded.outcome, uploaded.error, uploaded.message)
 
 
 def _verify_hash(path: str, expected: str) -> tuple[bool, str]:

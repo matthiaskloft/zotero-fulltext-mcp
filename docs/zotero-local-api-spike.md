@@ -132,6 +132,9 @@ Implement the `zotero_local_api.py` client from #135's plan, with three changes 
   attachment (link mode, folder, file name, title, content type) matches the debug-bridge path.
   A 10 MB file uploads in 1.7 s and is moved at ZotMoov's default delay; a 30 MB file goes to
   debug-bridge.
+- **`link-pdf --url` (done).** The downloaded file takes the `--file` route; the final file's
+  SHA-256 must still equal the download's. With the download mocked (the container has no
+  network), the live test on 10.0.8 ends identically through both routes.
 
 ## Stored-file upload and ZotMoov (spike, 2026-12-01)
 
@@ -187,7 +190,7 @@ through debug-bridge or the generated script run by hand.
 | `zotero-write apply`: `link_pdf`, `create_item_with_linked_pdf` | `POST` a `linked_file` attachment | debug-bridge | next, with `link_local_pdf` |
 | `zotero-write apply`: `find_pdf_for_item`, `create_item_and_find_pdf` | no local API route | debug-bridge | stays with find-pdf |
 | `link_local_pdf` (`link-pdf --file`) | upload a stored copy, then ZotMoov's auto-move | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
-| `attach_pdf_from_url` | download and hash-check here, then link | debug-bridge | after `link_local_pdf` |
+| `attach_pdf_from_url` (`link-pdf --url`) | download and hash-check here, then the `link-pdf --file` upload | debug-bridge (also first for files over 15 MB) | moved; large files still prefer debug-bridge |
 | `import_doi_via_connector` | resolve the DOI here, then `POST` the item | connector `saveItems` (no plugin) | after item creation |
 | `find_available_pdf_for_item` | no local API route | debug-bridge | stays; candidate for an optional feature |
 | live test harness (`run.py`, `agent_workflow.py`, live tests) | n/a | debug-bridge in the container only | stays as a test tool |

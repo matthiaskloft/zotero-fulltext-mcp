@@ -223,8 +223,9 @@ Zotero with `Zotero.Attachments.importFromFile` and waits for a ZotMoov auto-mov
 `find-pdf` does. Read `outcome`:
 
 - `refused_existing_pdf` -- the item already has a PDF attachment (checked live through
-  debug-bridge, listed in `existing_pdfs`); nothing was downloaded. Pass `--allow-additional` only
-  if you really want a second PDF.
+  debug-bridge, listed in `existing_pdfs`); nothing was downloaded. The check runs again after the
+  download, so a PDF added meanwhile is refused too (the message then says nothing was attached).
+  Pass `--allow-additional` only if you really want a second PDF.
 - `error` with a URL message -- the link was refused before anything was attached: it is not
   `https`, contains a user name or password, resolves (directly or after a redirect) to a
   loopback, private, link-local or otherwise non-public address, or needs more than 5 redirects.

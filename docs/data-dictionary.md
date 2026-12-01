@@ -874,7 +874,12 @@ The Zotero-writing CLI commands report results the assistant must not over-read:
   neither live Zotero nor a verified copy can be read, `found` is null (never false) with an
   `error`, and the exit code is 1. Trashed PDF attachments still count as found.
 - `link-pdf --url`: the same `outcome` rule as `find-pdf`, plus `refused_existing_pdf`; `ok` also
-  requires `verified_hash` (the attached file matches the download's `sha256`).
+  requires `verified_hash` (the attached file matches the download's `sha256`). `via`,
+  `local_api_error` and `upload_seconds` as for `--file`: the downloaded file takes the same
+  route. Both routes check the item's PDFs again after the download, so a PDF added meanwhile
+  also gives `refused_existing_pdf` (after the download; nothing attached). Through the local API a stored copy ZotMoov has not moved is always `unsettled`, since
+  the local API cannot read ZotMoov's settings; debug-bridge reads them and reports a stored copy
+  as `attached` when no move is expected.
 - `link-pdf --file`: `outcome` is `attached` (the linked file in ZotMoov's folder; `key` is final),
   `unsettled` (local API only: the uploaded copy was still a stored copy when the wait ended;
   ZotMoov may still move it and change the key; until then it is not converted), `unknown` (a
