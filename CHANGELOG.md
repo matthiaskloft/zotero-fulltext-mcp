@@ -7,6 +7,12 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- `check-setup` reports a `write_path` line (Z5, #135, deprecation stage 3): whether writes reach
+  Zotero through Zotero 10's local API with stored write access, through the optional debug-bridge
+  plugin (checked with a harmless `return true` when `ZOTERO_DEBUG_BRIDGE_TOKEN` is set), or neither,
+  and whether `find-pdf` works. Warning only. The README setup now leads with the local API and
+  `zotero-local-api authorize`; debug-bridge is described as optional, needed for `find-pdf`, writes
+  on Zotero 7 to 9 and `link-pdf` files over 15 MB.
 - Zotero annotations as read-only evidence (Z4, #139, part 1): `refresh-annotations` copies the
   highlights, underlines, notes and other annotations on PDF attachments from a verified copy of
   `zotero.sqlite` into `zotero_annotations.sqlite` beside the index (type, text, comment, colour,

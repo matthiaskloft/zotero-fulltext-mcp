@@ -274,7 +274,7 @@ class TestSetupCheck:
     @pytest.mark.parametrize("caps, ok, phrase", [
         ({}, True, "writes available"),
         ({"zotero_version": "9.0.6", "server_id": None, "writes_supported": False}, True, "read-only"),
-        ({"enabled": False, "error": "disabled; enable it"}, False, "fall back"),
+        ({"enabled": False, "error": "disabled; enable it"}, False, "pre-write checks use"),
         ({"reachable": False, "enabled": None, "zotero_version": None, "error": "refused"}, False, "not running"),
     ])
     def test_warns_never_fails(self, caps: dict[str, Any], ok: bool, phrase: str) -> None:
@@ -284,6 +284,64 @@ class TestSetupCheck:
             result = _check_zotero_local_api()
         assert (result.name, result.ok, result.required) == ("zotero_local_api", ok, False)
         assert phrase in result.detail
+
+
+class TestWritePathCheck:
+    """`check-setup`'s write_path line: local API key first, the optional plugin second, else none."""
+
+    @staticmethod
+    def _run(monkeypatch: pytest.MonkeyPatch, caps: dict[str, Any], *, key: object = None,
+             bridge: bool | None = None) -> Any:
+        from zotero_pdf_text import zotero_local_api_write as writes
+        from zotero_pdf_text.bibtex import JavaScriptResult
+        from zotero_pdf_text.cli import _check_write_path
+
+        if bridge is None:
+            monkeypatch.delenv("ZOTERO_DEBUG_BRIDGE_TOKEN", raising=False)
+        else:
+            monkeypatch.setenv("ZOTERO_DEBUG_BRIDGE_TOKEN", "t")
+        ping = JavaScriptResult(ok=bool(bridge), result=True if bridge else None,
+                                error="" if bridge else "debug-bridge unreachable: refused", endpoint="e")
+
+        def stored(_server_id: str) -> str | None:
+            if isinstance(key, Exception):
+                raise key
+            return key  # type: ignore[return-value]
+
+        with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=ping) as run,                 patch.object(writes, "stored_key", side_effect=stored):
+            result = _check_write_path(TestSetupCheck._caps(**caps))
+        assert (result.name, result.required) == ("write_path", False)
+        assert run.call_count == (0 if bridge is None or not caps.get("reachable", True) else 1)
+        if run.called:
+            assert run.call_args.args == ("return true",)
+        return result
+
+    ZOTERO_9 = {"zotero_version": "9.0.6", "server_id": None, "writes_supported": False}
+    OFF = {"enabled": False, "server_id": None, "writes_supported": False, "error": "disabled"}
+
+    @pytest.mark.parametrize("caps, key, bridge, ok, phrases", [
+        ({}, "k", None, True, ["local API with write access", "find-pdf needs debug-bridge"]),
+        ({}, "k", True, True, ["local API with write access", "find-pdf works", "over 15 MB"]),
+        ({}, None, True, True, ["debug-bridge answers, writes go through it", "zotero-local-api authorize"]),
+        ({}, None, None, False, ["no write access stored", "zotero-local-api authorize", "not configured"]),
+        ({}, None, False, False, ["not answering", "find-pdf needs debug-bridge"]),
+        (ZOTERO_9, None, True, True, ["writes go through it", "9.0.6 has no local API writes"]),
+        (ZOTERO_9, None, None, False, ["none:", "script to run in Zotero by hand"]),
+        (OFF, None, None, False, ["none:", "local API is off", "zotero-local-api authorize"]),
+        ({"reachable": False, "enabled": None}, None, True, False, ["start Zotero"]),
+    ])
+    def test_reports_the_write_path(self, monkeypatch: pytest.MonkeyPatch, caps: dict[str, Any], key: object,
+                                    bridge: bool | None, ok: bool, phrases: list[str]) -> None:
+        result = self._run(monkeypatch, caps, key=key, bridge=bridge)
+        assert result.ok is ok, result.detail
+        for phrase in phrases:
+            assert phrase in result.detail, result.detail
+
+    def test_an_unreadable_key_file_is_named(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from zotero_pdf_text.zotero_local_api_write import NOT_APPLIED, LocalApiWriteError
+
+        result = self._run(monkeypatch, {}, key=LocalApiWriteError("cannot read the local API key file x", outcome=NOT_APPLIED))
+        assert not result.ok and "cannot read the local API key file x" in result.detail
 
 
 @pytest.mark.parametrize("bridge, expected", [

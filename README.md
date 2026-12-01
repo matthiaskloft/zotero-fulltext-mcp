@@ -24,7 +24,7 @@ MCP server for clients such as Claude Code and Codex.
 - **Export BibTeX/BibLaTeX references** for the papers you use, with the optional Better BibTeX
   integration enabled and Zotero running.
 - **Add papers by DOI and attach PDFs** through explicit CLI commands, using Zotero's PDF
-  lookup, a direct PDF URL, or a local file with the recommended debug-bridge/ZotMoov setup.
+  lookup, a direct PDF URL, or a local file with the recommended ZotMoov setup.
 - **Keep a readable Markdown library** with extracted images, add newly linked PDFs to the
   index, and check for missing or outdated conversions.
 - **Search locally with Zotero closed** once the index is built. Your MCP client can give an
@@ -45,8 +45,8 @@ Supported Zotero releases: 7.0 through 10.0.9; see the
 `check-setup` and `library_status` report which Zotero last opened your database.
 
 Use a **personal Zotero library with linked PDF attachments**, managed by ZotMoov, plus
-Better BibTeX and its separate debug-bridge plugin. This gives you an everyday workflow for
-adding papers, organizing PDFs, searching their text, and exporting citations.
+Better BibTeX and Zotero's local API. This gives you an everyday workflow for adding papers,
+organizing PDFs, searching their text, and exporting citations.
 
 1. **Install [ZotMoov](https://github.com/wileyyugioh/zotmoov/releases/latest).** In its settings,
    set **Directory to Move Files To** to a dedicated PDF folder, choose **Move** as the file
@@ -59,25 +59,33 @@ adding papers, organizing PDFs, searching their text, and exporting citations.
    back up your library first, then use ZotMoov's **Move Selected to Directory** action.
 3. **Install [Better BibTeX](https://retorque.re/zotero-better-bibtex/installation/)** for citation
    keys and BibTeX/BibLaTeX export.
-4. **Install the [debug-bridge XPI](https://github.com/retorquere/zotero-better-bibtex/releases/tag/debug-bridge)**
-   separately. It is a development plugin from the Better BibTeX project, not part of the
-   regular Better BibTeX installation. It lets the CLI check live attachments and ask Zotero
-   to import a DOI or find a PDF.
+4. **Turn on Zotero's local API**: Settings → Advanced → "Allow other applications on this
+   computer to communicate with Zotero". The duplicate and existing-PDF checks then read live
+   from Zotero without a plugin. On Zotero 10, also run `zotero-local-api authorize` once: it
+   asks Zotero for write access through Zotero's own dialog (choose "Always Allow"). With that
+   access, `zotero-write apply` and `link-pdf` change your library without any plugin;
+   `import-doi` needs neither the key nor a plugin. `zotero-local-api status` shows what the running Zotero supports, and
+   `zotero-local-api forget` deletes the stored key. See
+   [local API write access](docs/operations.md#local-api-write-access-zotero-10).
 
 Install each XPI in Zotero through Tools → Plugins → gear menu → Install Plugin From File.
-For the bridge, generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`,
+`check-setup` reports, on its `write_path` line, how writes reach Zotero on your machine.
+
+**Optional: the debug-bridge plugin.** A development plugin from the Better BibTeX project,
+separate from the regular Better BibTeX installation. You need it only for:
+
+- `find-pdf` (Zotero's "Find Available PDF") and `import-doi --with-pdf` without `--pdf-url`;
+- writes on Zotero 7 to 9, which have no local API writes;
+- `link-pdf` with files over 15 MB, which it prefers over the local API.
+
+To use it, install the [debug-bridge XPI](https://github.com/retorquere/zotero-better-bibtex/releases/tag/debug-bridge),
+generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`,
 set it as the String preference `extensions.zotero.debug-bridge.token` in Zotero's Config Editor,
 and set the same value in the `ZOTERO_DEBUG_BRIDGE_TOKEN` environment variable. Restart Zotero.
 Follow the [bridge setup guide](docs/debug-bridge-setup.md) for exact commands and a read-only
 verification. The bridge can execute JavaScript inside Zotero; keep its token private.
-
-Optionally, also turn on Zotero's local API (Settings → Advanced → "Allow other applications on
-this computer to communicate with Zotero"). The duplicate and existing-PDF checks then read
-through it first, without a plugin. On Zotero 10 it can also take writes, which will replace
-debug-bridge step by step. `zotero-local-api status` shows what the running Zotero supports;
-`zotero-local-api authorize` asks Zotero for write access through its own dialog (choose
-"Always Allow"); `zotero-local-api forget` deletes the stored key. With access granted, `zotero-write apply`
-creates, updates, trashes and links PDFs through it, and `link-pdf` attaches through it. See [local API write access](docs/operations.md#local-api-write-access-zotero-10).
+Without the local API writes or the bridge, `zotero-write apply` writes a script for you to run in
+Zotero by hand.
 
 For multiple computers, use this split:
 
@@ -96,8 +104,8 @@ For multiple computers, use this split:
 Linked files are not supported in group libraries or Zotero's mobile apps; see
 [Zotero's linked-file documentation](https://www.zotero.org/support/attaching_files#linked_files).
 
-ZotMoov, Better BibTeX, and debug-bridge are recommended for this workflow. If you already
-have linked PDFs and only want conversion and search, those plugins are optional.
+ZotMoov and Better BibTeX are recommended for this workflow. If you already have linked PDFs
+and only want conversion and search, those plugins are optional.
 
 ## Install
 
@@ -281,8 +289,8 @@ After adding PDFs in Zotero and letting ZotMoov finish moving them, update the i
 & $python -m zotero_pdf_text convert-new --config $config
 ```
 
-With Zotero running and the debug bridge configured, you can also import a paper by DOI
-and ask Zotero to find an available PDF:
+With Zotero running, you can also import a paper by DOI. `--with-pdf` then asks Zotero to
+find an available PDF, which needs the optional debug-bridge plugin:
 
 ```powershell
 & $python -m zotero_pdf_text import-doi --doi "<DOI>" --with-pdf --config $config
