@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import importlib.util
 import os
+import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 import pymupdf
@@ -62,6 +64,9 @@ if (ids.length) {
     item.setField('DOI', p.doi);
     item.setField('date', p.year);
     item.setField('abstractNote', 'Synthetic abstract for retrieval evaluation.');
+    // Better BibTeX 9 on Zotero 8+ keeps its keys in Zotero's own citationKey field and generates
+    // one there, ignoring a `Citation Key:` line in Extra. Pin through the field it reads.
+    item.setField('citationKey', p.citation_key);
     item.setField('extra', 'Citation Key: ' + p.citation_key);
     item.setCreators([{firstName: 'Jane', lastName: p.author, creatorType: 'author'}]);
     item.addTag('synthetic-test');
@@ -135,6 +140,59 @@ def test_conversion_filters_citations_and_repeat_run(live: dict, seeded: list[di
     _, (unchanged,) = _call_server(command, [_fetch(hit)])
     assert not unchanged.isError, unchanged
     assert unchanged.structuredContent["text"] == passage.structuredContent["text"]
+
+
+def _pinned_better_bibtex() -> str:
+    with zipfile.ZipFile("/opt/plugins/better-bibtex.xpi") as archive:
+        return json.loads(archive.read("manifest.json"))["version"]
+
+
+def _bibtex_cli(*args: str) -> tuple[int, dict, str]:
+    """The bibtex-* commands talk to Zotero's port only; they take no --config, unlike _cli."""
+    completed = subprocess.run(
+        [sys.executable, "-m", "zotero_pdf_text", *args],
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
+    )
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        payload = {}
+    return completed.returncode, payload, completed.stdout + completed.stderr
+
+
+def test_better_bibtex_ready_reports_pinned_release(live: dict) -> None:
+    rc, ready, output = _bibtex_cli("bibtex-check")
+    assert rc == 0, output
+    assert ready.get("betterbibtex") == _pinned_better_bibtex(), ready
+    running = execute_javascript("return Zotero.version;", timeout=10)
+    assert running.ok, running.error
+    assert ready.get("zotero") == running.result, ready
+
+
+def test_better_bibtex_export_and_citation_key_round_trip(live: dict, seeded: list[dict]) -> None:
+    """A key from the index resolves in Better BibTeX, through the CLI and the MCP tool alike."""
+    paper = seeded[0]
+    rc, export, output = _bibtex_cli("bibtex-export", "--citation-key", paper["citation_key"], "--json")
+    assert rc == 0, output
+    assert export["citation_keys"] == [paper["citation_key"]], export
+    assert export["entry"].startswith("@article{" + paper["citation_key"] + ","), export
+    assert paper["title"] in export["entry"] and paper["doi"] in export["entry"], export
+    rc, _, output = _bibtex_cli("bibtex-export", "--citation-key", "noSuchKey1999", "--json")
+    assert rc != 0 and "not found" in output, output
+
+    config = load_config(live["config_path"])
+    command = [sys.executable, "-m", "zotero_pdf_text.mcp_server", "--db",
+               str(config.output_root / "index" / "zotero_text_index.sqlite"), "--config",
+               str(live["config_path"]), "--enable-bibtex"]
+    tools, (lookup,) = _call_server(command, [("lookup_citation_key", {"citation_key": paper["citation_key"]})])
+    assert "export_bibtex_entries_by_key" in tools
+    assert not lookup.isError, lookup
+    records = lookup.structuredContent["records"]
+    assert [record["attachment_key"] for record in records] == [paper["attachment_key"]], records
+    _, (exported,) = _call_server(command, [("export_bibtex_entries_by_key", {"citation_keys": [records[0]["citation_key"]]})])
+    assert not exported.isError, exported
+    assert exported.structuredContent["citation_keys"] == [paper["citation_key"]]
+    assert exported.structuredContent["entry"] == export["entry"]
 
 
 def test_manual_agent_harness_reads_live_state_and_refuses_nonempty_baseline(live: dict, seeded: list[dict], tmp_path, monkeypatch) -> None:

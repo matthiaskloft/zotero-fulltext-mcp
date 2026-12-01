@@ -7,6 +7,14 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Better BibTeX version matrix (Z1 follow-up, #198): the live-test container pins Better BibTeX
+  9.0.77 by checksum, waits for it before tests start and disables add-on updates. New container
+  tests cover `api.ready`, `bibtex-export`, the MCP `export_bibtex_entries_by_key` tool and a
+  round trip from `lookup_citation_key` to an export. They pass offline on Zotero 9.0.6 and 10.0.8.
+  `docs/zotero-compatibility.md` records the release picked per Zotero major (7.0.76 for Zotero 7,
+  9.0.77 for 8 to 10) and that Better BibTeX 9 keeps keys in Zotero's `citationKey` field,
+  ignoring a `Citation Key:` line in Extra.
+
 - Zotero annotations as read-only evidence (Z4, #139, part 1): `refresh-annotations` copies the
   highlights, underlines, notes and other annotations on PDF attachments from a verified copy of
   `zotero.sqlite` into `zotero_annotations.sqlite` beside the index (type, text, comment, colour,

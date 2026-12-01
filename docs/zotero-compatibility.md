@@ -12,7 +12,7 @@ levels, and the matrix below says which one each release has reached:
   database with that release's table shapes. These tests run in CI on every pull request, on
   Windows, macOS and Linux.
 - **Live-tested:** the [live Zotero test](live-zotero-test.md) passed against that release in a
-  container, including the plugin-dependent paths (debug-bridge, ZotMoov).
+  container, including the plugin-dependent paths (debug-bridge, ZotMoov, Better BibTeX).
 
 Releases older than 7.0 are not supported. A newer release is not refused: its reads usually keep
 working, and the version check reports it as `newer_than_verified` instead of failing.
@@ -45,9 +45,35 @@ database Zotero 10.0.8 created reported `last opened by 10.0.8 (userdata schema 
 compatibility 9): supported`. 10.0.9 is tagged in Zotero's repository but was not yet offered for
 download (the Linux tarball returned 403), so it is schema-verified only.
 
-Plugins, as pinned in the live-test container: debug-bridge 3.0.1 (declares Zotero 7 to 12.\*) and
-ZotMoov 1.2.32 (declares Zotero 7 to 10.\*), live-tested with both 9.0.6 and 10.0.8. Better
-BibTeX is installed by the user and not pinned.
+Plugins, as pinned in the live-test container: debug-bridge 3.0.1 (declares Zotero 7 to 12.\*),
+ZotMoov 1.2.32 (declares Zotero 7 to 10.\*) and Better BibTeX 9.0.77 (declares Zotero 8.0.1 to
+11.\*), live-tested with both 9.0.6 and 10.0.8.
+
+### Better BibTeX
+
+Better BibTeX is installed by the user. The `bibtex-*` commands and the
+`export_bibtex_entries_by_key` MCP tool use its JSON-RPC (`api.ready`, `item.export`). The
+releases picked per Zotero major are the newest whose manifest declares that major; there is no
+Better BibTeX 8.x or 10.x line.
+
+| Zotero | Better BibTeX | declares | Live-tested |
+|---|---|---|---|
+| 7.0.x | 7.0.76 | Zotero 7.0.15 to 8.\* | no |
+| 8.0.x | 9.0.77 | Zotero 8.0.1 to 11.\* | no |
+| 9.0.x | 9.0.77 | Zotero 8.0.1 to 11.\* | yes, with 9.0.6 (in CI) |
+| 10.0.x | 9.0.77 | Zotero 8.0.1 to 11.\* | yes, with 10.0.8 (in CI) |
+
+The live tests check `api.ready` (which must report the pinned release and the running Zotero),
+a BibLaTeX export by citation key through `bibtex-export` and through the MCP tool, a refused
+unknown key, and a round trip from `lookup_citation_key` in the index to an export of the same
+entry. All of them passed offline on 9.0.6 and 10.0.8 (2026-12-01).
+
+Where the key lives matters for `lookup_citation_key`, which reads Zotero's own `citationKey`
+field first and a `Citation Key:` line in Extra second. With Better BibTeX 9.0.77 on Zotero 9.0.6
+and 10.0.8, Better BibTeX keeps its keys in that `citationKey` field, generating one for every
+item, and honours a key set there. It ignores a `Citation Key:` line in Extra. On those releases
+the field therefore holds the same key Better BibTeX exports, and an Extra line no longer pins one.
+Where Better BibTeX 7 keeps keys on Zotero 7 was not checked.
 
 ## Runtime detection
 
@@ -87,4 +113,5 @@ never fails.
    ```
 
    Add the pair to the matrix in `.github/workflows/live-zotero.yml`, check that the pinned
-   plugins' `strict_max_version` still covers it, and record the result in the matrix above.
+   plugins' `strict_max_version` still covers it (Better BibTeX's included), and record the
+   result in both matrices above.

@@ -40,7 +40,9 @@ CASES = [
     ("10.2788/14231", "csl_10.2788_14231.json"),
 ]
 # Differ by construction: identity, timestamps, where the item is filed.
-IGNORED = {"key", "version", "dateAdded", "dateModified", "libraryCatalog", "collections", "relations"}
+# citationKey: Better BibTeX assigns each item a unique key, so the reference copy of a paper gets a
+# disambiguated one ("...2015a"). It is per-item bookkeeping, not translator output.
+IGNORED = {"key", "version", "dateAdded", "dateModified", "libraryCatalog", "collections", "relations", "citationKey"}
 
 
 def _js(script: str) -> Any:
