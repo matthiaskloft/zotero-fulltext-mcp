@@ -311,7 +311,12 @@ class LegacySectionIndexTests(unittest.TestCase):
 
 class SharedHeadingTests(unittest.TestCase):
     def test_extraction_observer_uses_the_same_heading_rule(self):
-        from benchmarks.extraction import observe
+        import pytest
+
+        pytest.importorskip("pymupdf4llm")
+        pytest.importorskip("jsonschema")
+        # benchmarks/ is on sys.path (see conftest), as in test_extraction_observe.
+        from extraction import observe
 
         self.assertIs(observe._REFERENCES_HEADING, REFERENCES_HEADING_RE)
 
