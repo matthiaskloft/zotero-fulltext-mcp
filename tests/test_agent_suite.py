@@ -145,6 +145,21 @@ def test_verified_passage_accepts_a_read_without_hash_as_lookup_identifier_sugge
     assert checks.retrieved_verified_passage(trace_of(events), "SUITEA01", index_text()).passed
 
 
+@pytest.mark.parametrize("index, text", [(9999, "Invented passage text."), (1, "")])
+def test_verified_passage_fails_for_a_chunk_missing_from_the_index_or_empty(index, text):
+    events = [init(), call(1, "get_fulltext_chunk", {"attachment_key": "SUITEA01", "chunk_index": index}),
+              result(1, chunk(index=index, text=text)), final("x")]
+    assert not checks.retrieved_verified_passage(trace_of(events), "SUITEA01", index_text()).passed
+
+
+@pytest.mark.parametrize("extra", [["--scenario", "s1-topic-quote"], ["--regrade", "somewhere"]])
+def test_baseline_is_refused_before_any_run_for_subsets_and_regrades(monkeypatch, extra):
+    monkeypatch.setattr(run.fixture, "build", lambda *a, **k: pytest.fail("must refuse before building"))
+    with pytest.raises(SystemExit) as exc:
+        run.main(["--write-baseline", "vX", *extra])
+    assert exc.value.code == 2
+
+
 def test_verified_passage_fails_when_served_for_another_hash():
     events = good_events()
     events[3] = call(1, "get_fulltext_chunk", {"attachment_key": "SUITEA01", "chunk_index": 1, "chunk_sha256": "0" * 64})

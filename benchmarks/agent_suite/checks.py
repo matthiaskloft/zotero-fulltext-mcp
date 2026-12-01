@@ -186,8 +186,10 @@ def retrieved_verified_passage(trace: Trace, attachment: str, index_chunk: Index
         stored = index_chunk(attachment, index)
         text = call.result.get("text") or ""
         truncated = bool((call.result.get("source_locator") or {}).get("truncated"))
-        if stored is None or not text:
-            continue
+        if stored is None:
+            return Check("retrieved_verified_passage", False, f"chunk {index} is not in the index")
+        if not text:
+            return Check("retrieved_verified_passage", False, f"chunk {index} returned no text")
         stored_text, stored_digest = stored
         if not (text == stored_text or (truncated and stored_text.startswith(text))):
             return Check("retrieved_verified_passage", False, f"chunk {index} text differs from the index")

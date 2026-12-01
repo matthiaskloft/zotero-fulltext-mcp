@@ -260,6 +260,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--regrade", type=Path, metavar="RUN_DIR",
                         help="grade the transcripts of an earlier run again (after a grader change); no model calls")
     args = parser.parse_args(argv)
+    if args.write_baseline and (args.regrade or args.scenario):
+        # Checked before any model call. The newest baseline is the default comparison, so a partial
+        # or regraded one would silently drop or loosen the bar for the other scenarios.
+        parser.error("--write-baseline needs a fresh run of the full suite (no --scenario, no --regrade)")
 
     claude = shutil.which("claude")
     if claude is None and not args.regrade:
@@ -331,9 +335,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Transcripts and results: {out}")
 
     if args.write_baseline:
-        if args.regrade:
-            print("Baselines come from fresh runs, not regrades.", file=sys.stderr)
-            return 1
         if not meta["passed"]:
             # A regression must be explained, and the suite rerun, before the bar is lowered.
             print("Not writing a baseline: some verdict is not ok.", file=sys.stderr)

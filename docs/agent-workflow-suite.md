@@ -111,7 +111,8 @@ tool descriptions, and the summary says when they changed since the baseline.
 
 Baselines are committed in `benchmarks/agent_suite/baselines/<name>.json` (pass counts, metrics,
 model, hashes; no transcripts). The newest one by `created` is the default comparison. Write a new
-one from a release-candidate run with `--write-baseline vX.Y.Z`. It is written only when every
+one from a release-candidate run with `--write-baseline vX.Y.Z`. It needs a fresh run of the full
+suite (`--scenario` and `--regrade` are refused before anything runs) and is written only when every
 verdict is `ok`, so a regression never lowers the bar by itself: explain it, fix it or rerun,
 and pass `--baseline` to compare with a specific file.
 
