@@ -570,8 +570,9 @@ are not in its database and so not in the store.
 | `external` | `isExternal`: imported from the PDF file rather than made in Zotero |
 
 `annotation_tags` holds each annotation's tags (`display` as in Zotero, `tag` casefolded for
-matching). `annotations_fts` is an FTS5 table (`unicode61`, as `chunks_fts`) over `text` and
-`comment`; queries go through the same term parsing and quoting as `search_fts`. `store_info`
+matching). `annotations_fts` is an FTS5 table over `normalize_for_search()` of `text` and `comment`, with
+the same tokenizer as `chunks_fts`; queries go through the same term parsing, normalization and
+quoting as `search_fts`. `store_info`
 holds `schema_version` (1), `refreshed_at` (UTC), the `annotations` and `attachments` counts and
 the `zotero_version` stamps of the database copy. A store with another schema version is refused
 (`annotations_store_unsupported`) until it is refreshed.

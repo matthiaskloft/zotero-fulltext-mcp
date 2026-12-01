@@ -27,7 +27,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ._atomic import replace_with_retry
-from .fts import DEFAULT_NEAR_DISTANCE, _match_query, parse_query_terms
+from .fts import DEFAULT_NEAR_DISTANCE, FTS_TOKENIZER, _match_query, _normalized_terms, parse_query_terms
+from .search_text import normalize_for_search
 from .zotero_db import _load_fields, read_only_uri, snapshot_for_reading
 from .zotero_version import read_zotero_db_version_at
 
@@ -350,7 +351,7 @@ def search_annotations(
     order = "a.library_id, a.attachment_key, a.sort_index, a.annotation_id"
     source = "annotations a"
     if query is not None:
-        terms = parse_query_terms(query, search_mode)
+        terms, _ = _normalized_terms(parse_query_terms(query, search_mode), search_mode, {})
         source = "annotations_fts f JOIN annotations a ON a.annotation_id = f.rowid"
         where.insert(0, "annotations_fts MATCH ?")
         params.insert(0, _match_query(terms, search_mode, near_distance=DEFAULT_NEAR_DISTANCE))
@@ -403,9 +404,10 @@ def _write_store(con: sqlite3.Connection, records: list[AnnotationRecord]) -> No
             display TEXT NOT NULL
         );
         CREATE INDEX annotation_tags_idx ON annotation_tags(tag, annotation_id);
-        CREATE VIRTUAL TABLE annotations_fts USING fts5(text, comment, tokenize='unicode61');
         """
     )
+    # Same tokenizer and normalization as chunks_fts, so a query matches here as it does there.
+    con.execute(f"CREATE VIRTUAL TABLE annotations_fts USING fts5(text, comment, tokenize='{FTS_TOKENIZER}')")
     for annotation_id, record in enumerate(records, start=1):
         con.execute(
             "INSERT INTO annotations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -437,7 +439,7 @@ def _write_store(con: sqlite3.Connection, records: list[AnnotationRecord]) -> No
         )
         con.execute(
             "INSERT INTO annotations_fts (rowid, text, comment) VALUES (?, ?, ?)",
-            (annotation_id, record.text, record.comment),
+            (annotation_id, normalize_for_search(record.text), normalize_for_search(record.comment)),
         )
 
 

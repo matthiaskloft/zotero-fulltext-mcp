@@ -92,7 +92,7 @@ def add_annotations(db: Path) -> None:
         )
         rows = [
             # itemID, parent, type, authorName, text, comment, color, pageLabel, sortIndex, position, external
-            (11, 2, 1, None, "Latent growth models converge quickly", "key finding", "#ffd400", "17",
+            (11, 2, 1, None, "Latent growth models converge quickly", "key ﬁnding", "#ffd400", "17",
              "00004|000100|00200", _position(4), 0),
             (12, 2, 5, None, "The estimator is biased in small samples", "", "#FF6666", "18",
              "00005|000900|00700", _position(5, next_page=True), 0),
@@ -250,6 +250,9 @@ class AnnotationStoreTests(unittest.TestCase):
     def test_query_matches_text_and_comment_through_the_index_term_rules(self):
         self.assertEqual(set(self.keys(query="estimat*")), {"ANNO0012", "ANNO0018"})
         self.assertEqual(self.keys(query="sample size"), ["ANNO0013"])
+        # The comment holds the ligature "ﬁ"; normalized as in the full-text index, plain
+        # "finding" matches it.
+        self.assertEqual(self.keys(query="finding"), ["ANNO0011"])
         self.assertEqual(self.keys(query="growth converge", search_mode="phrase"), [])
         self.assertEqual(self.keys(query="models converge", search_mode="phrase"), ["ANNO0011"])
         self.assertEqual(self.keys(query="biased", colors=("#ffd400",)), [])
