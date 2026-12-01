@@ -119,6 +119,43 @@ Implement the `zotero_local_api.py` client from #135's plan, with three changes 
   401), Always Allow, creation, retry, trash and a stale-version PATCH. No call site uses the
   writer yet.
 
+## Stored-file upload and ZotMoov (spike, 2026-12-01)
+
+`link-pdf --file` depends on ZotMoov: it links the file and calls ZotMoov's `move()`, which
+copies and renames it into ZotMoov's folder. The local API cannot call a plugin or read
+preferences. The question was whether a stored copy uploaded through the local API is moved by
+ZotMoov's own auto-move. `tests/test_live_zotero_local_api_upload.py` measured it on 10.0.8
+with ZotMoov 1.2.32 (auto-move on, delay 1000 ms as `run.py` sets it):
+
+| Steps | Result |
+|---|---|
+| `POST` an `imported_file` attachment, then the upload right away (3 runs) | moved: a linked file `/work/linked/<title>.pdf` replaces the stored copy within about 1.2 s |
+| the same, upload after half of ZotMoov's delay | moved |
+| the same, upload after ZotMoov's delay has passed | not moved: the stored copy stays in Zotero's storage |
+
+The upload has three steps: `POST items/<key>/file` with `md5`, `filename`, `filesize`, `mtime`
+(milliseconds) and `If-None-Match: *` returns an upload URL; the bytes go to
+`/api/local/uploads/<uploadKey>` (no key or server ID; Zotero checks the MD5) and get 201; a
+second `POST items/<key>/file` with `upload=<uploadKey>` registers the file and gets 204. A small
+PDF took about 40 ms for all three.
+
+Why the timing matters, from ZotMoov's `src/01-zotmoov-notify-callback.js`: an item's "add"
+event queues it for a move after `auto_process_delay` (default 5000 ms), and every "modify"
+event restarts that timer. Registering the upload saves the attachment, a "modify", so the move
+runs after the file exists, provided the upload finishes before the timer first fires. If it does
+not, ZotMoov handles the attachment while it has no file, drops it from its queue, and never
+moves it. One read of `/children` during a move answered HTTP 500 once; reads must retry.
+
+What this means for `link-pdf --file` on the local API path:
+
+- It can work without debug-bridge: compute the MD5 first, create the attachment and upload at
+  once, then watch through reads until a linked file replaces the stored copy.
+- The end state depends on ZotMoov settings the local API cannot read (auto-move on, file
+  behaviour, allowed extensions). When no move is observed, the PDF is attached as a stored
+  copy: a successful write, but not the linked file the command promises. It must be reported
+  as such (like `link-pdf --url`'s `unsettled`), never retried through debug-bridge.
+- Unlike the current command, the source file stays where it is: the upload copies it.
+
 ## Debug-bridge deprecation plan
 
 Debug-bridge goes only when nothing needs it (ROADMAP Z5). Two facts set the pace: local API

@@ -31,6 +31,8 @@ All notable changes to this project are documented here. Format loosely follows
   trash; each failure says whether the write certainly did not apply or might have. No command
   writes through it yet. `docs/zotero-local-api-spike.md` now carries the debug-bridge
   deprecation plan.
+- Z5 upload spike (#135): a live test of the local API's stored-file upload and ZotMoov's
+  auto-move, recorded in `docs/zotero-local-api-spike.md`. Test-only; no runtime change.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 
