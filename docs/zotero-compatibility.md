@@ -59,7 +59,7 @@ Better BibTeX 8.x or 10.x line.
 | Zotero | Better BibTeX | declares | Live-tested |
 |---|---|---|---|
 | 7.0.x | 7.0.76 | Zotero 7.0.15 to 8.\* | no |
-| 8.0.x | 9.0.77 | Zotero 8.0.1 to 11.\* | no |
+| 8.0.x | 9.0.77 (7.0.76 on 8.0.0) | Zotero 8.0.1 to 11.\* | no |
 | 9.0.x | 9.0.77 | Zotero 8.0.1 to 11.\* | yes, with 9.0.6 (in CI) |
 | 10.0.x | 9.0.77 | Zotero 8.0.1 to 11.\* | yes, with 10.0.8 (in CI) |
 

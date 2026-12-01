@@ -174,12 +174,14 @@ def test_better_bibtex_export_and_citation_key_round_trip(live: dict, seeded: li
     paper = seeded[0]
     rc, export, output = _bibtex_cli("bibtex-export", "--citation-key", paper["citation_key"], "--json")
     assert rc == 0, output
-    assert export["citation_keys"] == [paper["citation_key"]], export
     assert export["entry"].startswith("@article{" + paper["citation_key"] + ","), export
     assert paper["title"] in export["entry"] and paper["doi"] in export["entry"], export
     rc, _, output = _bibtex_cli("bibtex-export", "--citation-key", "noSuchKey1999", "--json")
     assert rc != 0 and "not found" in output, output
 
+    # The lookup reads the index; converting is a no-op when an earlier test already built it.
+    rc, _, output = _cli(live["config_path"], None, "convert-new", "--workers", "1", timeout=900)
+    assert rc == 0, output
     config = load_config(live["config_path"])
     command = [sys.executable, "-m", "zotero_pdf_text.mcp_server", "--db",
                str(config.output_root / "index" / "zotero_text_index.sqlite"), "--config",

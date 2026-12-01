@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import secrets
@@ -120,7 +121,8 @@ def main() -> int:
             try:
                 bbt = check_better_bibtex()
                 break
-            except RuntimeError:
+            # A starting server can also time out, drop the connection or answer with non-JSON.
+            except (RuntimeError, OSError, ValueError, http.client.HTTPException):
                 if time.monotonic() > deadline:
                     raise RuntimeError("Better BibTeX was not ready within 120 seconds; inspect /work/zotero.log")
                 time.sleep(1)
