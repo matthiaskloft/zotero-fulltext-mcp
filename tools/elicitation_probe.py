@@ -156,6 +156,16 @@ def create_probe(log_path: Path, form_timeout: float) -> FastMCP:
                         result.data.model_dump() if result.action == "accept" else None
                     )
                     action = result.action
+        except anyio.get_cancelled_exc_class():
+            # The client cancelled the tool call (for example its tool timeout) or disconnected:
+            # record that before letting the cancellation propagate.
+            record(
+                "form",
+                outcome="client_cancelled_call",
+                elapsed_s=round(time.monotonic() - started, 1),
+                **common,
+            )
+            raise
         except TimeoutError:
             return record(
                 "form",

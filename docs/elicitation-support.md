@@ -90,7 +90,8 @@ scratch log path.
    - press Decline;
    - press Cancel or Escape;
    - leave the form open for 3 minutes to see whether the client times out the tool call (Codex's
-     `tool_timeout_sec` defaults to 60 s; `install-mcp` sets 120 s).
+     `tool_timeout_sec` defaults to 60 s; `install-mcp` sets 120 s). A client that cancels the
+     tool call is logged as `client_cancelled_call`, with the elapsed time.
 4. Read the log. Each run adds one line with `outcome`, `data` and `elapsed_s`. That line is the
    result. The agent's summary is not.
 

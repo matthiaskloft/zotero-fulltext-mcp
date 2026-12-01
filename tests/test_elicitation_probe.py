@@ -151,3 +151,25 @@ def test_unanswered_form_times_out_on_the_server(tmp_path: Path) -> None:
     entry, _ = run_form(tmp_path, never, form_timeout=0.2)
 
     assert entry["outcome"] == "server_timeout"
+
+
+def test_client_cancelled_call_is_recorded(tmp_path: Path) -> None:
+    probe = load_probe()
+    log = tmp_path / "probe.jsonl"
+
+    async def never(context, params):
+        await anyio.sleep(2)
+
+    async def scenario() -> None:
+        async with create_connected_server_and_client_session(
+            probe.create_probe(log, 30.0), elicitation_callback=never
+        ) as client:
+            with anyio.move_on_after(0.3):
+                await client.call_tool("probe_approval_form", {"rows": 1})
+            await anyio.sleep(0.5)
+
+    anyio.run(scenario)
+    entries = [
+        json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [entry["outcome"] for entry in entries] == ["client_cancelled_call"]
