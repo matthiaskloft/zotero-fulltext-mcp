@@ -337,10 +337,14 @@ records.
 
 ## Zotero Metadata Lookup Or PDF Search Fails
 
-`metadata_strategy: "zotero_identifier"` uses a guarded Zotero internal
-identifier-import call from the generated JavaScript. If that API is unavailable
-or fails, the script falls back to the supplied candidate metadata and reports a
-warning.
+`metadata_strategy: "zotero_identifier"` imports the DOI with Zotero's own translators. On
+Zotero 10 with write access, `apply` does this through Zotero's connector, as `import-doi` does:
+a DOI doi.org does not know falls back to the supplied metadata with a `WARN` line; when doi.org
+cannot be reached the row gets an `ERROR` and nothing is created, so apply the plan again once
+the network is back; a group library selected in Zotero's window stops the plan before any write
+(select My Library). Otherwise the generated JavaScript uses a guarded Zotero internal
+identifier-import call; if that API is unavailable or fails, the script falls back to the
+supplied candidate metadata and reports a warning.
 
 `pdf_strategy: "find_available_pdf"` uses a guarded
 `Zotero.Attachments.addAvailablePDF` call. If Zotero does not expose that

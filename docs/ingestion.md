@@ -108,7 +108,7 @@ PDF strategies:
 
 Metadata strategies:
 
-- `zotero_identifier`: prefer Zotero's identifier lookup from DOI before falling back to supplied metadata.
+- `zotero_identifier`: prefer Zotero's identifier lookup from DOI (Zotero's own translators) before falling back to supplied metadata when doi.org has no record.
 - `supplied_metadata`: create the item from the candidate fields as provided.
 
 ZotMoov is optional but recommended. `zotero-write` does not configure or call

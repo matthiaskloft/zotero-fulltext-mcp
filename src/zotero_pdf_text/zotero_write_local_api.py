@@ -1,15 +1,26 @@
 """Apply a write plan through Zotero's local API, with the generated script's semantics.
 
 `zotero_write.apply_write_plan` uses this path only when every write record is one of
-`LOCAL_API_OPERATIONS` (and creates use supplied metadata), Zotero 10 granted write access, and
-auto-run is on. Everything else keeps using the generated JavaScript (debug-bridge or by hand).
+`LOCAL_API_OPERATIONS`, Zotero 10 granted write access, and auto-run is on. Everything else keeps
+using the generated JavaScript (debug-bridge or by hand).
 
 Each step mirrors a function of the script in `zotero_write.generate_zotero_javascript`:
 
-- `_duplicate` mirrors `findDuplicate`: exact, trimmed, lower-cased DOI or title against the
-  user library's top-level items, not counting trashed ones and attachments, and also against
-  items created earlier in the same run. One deliberate difference: the script compares a
-  standalone note's derived title too; here notes (and annotations) are never duplicates.
+- `duplicate` mirrors `findDuplicate`: DOI or trimmed, lower-cased title against the user
+  library's top-level items, not counting trashed ones and attachments, and also against items
+  created earlier in the same run. Deliberate differences, each finding more duplicates: DOIs
+  are compared as DOIs (URL and ``doi:`` forms, case ignored), a ``DOI:`` line in Extra counts
+  (item types without a DOI field), and standalone notes (and annotations) are never duplicates
+  where the script compares a note's derived title.
+- `_import` mirrors `createItemFromIdentifier` for ``metadata_strategy: zotero_identifier``:
+  `doi_import.import_doi` runs Zotero's own translators through the connector, and the item is
+  then taken out of the collection selected in Zotero's window (a local API PATCH), so it sits
+  in the library root as the script's item does. As in the script, a lookup with nothing to
+  import falls back to the supplied metadata. Unlike the script, a lookup that fails for a
+  passing reason (doi.org unreachable or busy, the selection in Zotero's window) gives an
+  ``ERROR`` and creates nothing, so an offline run never files rows with the supplied metadata
+  instead; rerunning the plan later is safe. A selection outside My Library is also checked
+  once before any write.
 - `_metadata_json` mirrors `applyMetadata`, with field validity, venue fields and primary creator
   types taken from Zotero's own schema (`GET /api/schema`).
 - `_split_creators` mirrors `splitCreators`.
@@ -31,7 +42,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import zotero_local_api
+from . import doi_import, zotero_local_api
 from .zotero_local_api_write import (
     UNKNOWN,
     LocalApiWriteError,
@@ -46,6 +57,7 @@ _VENUE_FIELDS = {"book": "publisher", "bookSection": "bookTitle"}
 _NOT_DUPLICATES = {"attachment", "note", "annotation"}
 _SCHEMA_TIMEOUT_SECONDS = 30
 _LIBRARY_TIMEOUT_SECONDS = 120
+Known = dict[str, tuple[frozenset[str], str]]  # key -> (DOIs as `doi_key`, normalized title)
 
 
 def unsupported_reason(specs: list[dict[str, Any]]) -> str:
@@ -54,9 +66,19 @@ def unsupported_reason(specs: list[dict[str, Any]]) -> str:
         operation = spec["operation"]
         if operation not in LOCAL_API_OPERATIONS:
             return f"operation {operation} is not available through the local API yet"
-        if operation in CREATE_OPERATIONS and spec.get("metadata_strategy") == "zotero_identifier":
-            return "metadata_strategy zotero_identifier needs Zotero's translators (debug-bridge)"
     return ""
+
+
+def _identifier_doi(spec: dict[str, Any]) -> str:
+    """The DOI a create row imports through Zotero's translators, or "" (as `createItem` decides)."""
+    if spec["operation"] in CREATE_OPERATIONS and spec.get("metadata_strategy") == "zotero_identifier":
+        return str(spec["metadata"].get("DOI") or "").strip()
+    return ""
+
+
+def _identity(data: dict[str, Any]) -> tuple[frozenset[str], str]:
+    """What the duplicate check compares: the item's DOIs as DOIs, and its normalized title."""
+    return frozenset(doi_import.doi_key(d) for d in doi_import.item_dois(data)), _norm(data.get("title"))
 
 
 @dataclass
@@ -179,17 +201,23 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
     except (zotero_local_api.LocalApiUnavailable, LocalApiWriteError, AttributeError, TypeError) as exc:
         out.error = f"could not read Zotero before writing: {exc}"
         return out
-    # key -> (normalized DOI, normalized title) of every item that counts for duplicates.
-    known: dict[str, tuple[str, str]] = {}
+    if any(_identifier_doi(spec) for spec in specs):
+        problem = doi_import.save_target_problem(endpoint.removesuffix("/api"))
+        if problem:
+            out.error = f"could not import by identifier: {problem}"
+            return out
+    # Every item that counts for duplicates.
+    known: Known = {}
     for entry in library if isinstance(library, list) else []:
         data = entry.get("data") if isinstance(entry, dict) else None
         if isinstance(data, dict) and data.get("itemType") not in _NOT_DUPLICATES and data.get("key"):
-            known[str(data["key"])] = (_norm(data.get("DOI")), _norm(data.get("title")))
+            known[str(data["key"])] = _identity(data)
 
     def duplicate(metadata: dict[str, Any]) -> str | None:
-        doi, title = _norm(metadata.get("DOI")), _norm(metadata.get("title"))
-        for key, (item_doi, item_title) in known.items():
-            if (doi and item_doi == doi) or (title and item_title == title):
+        doi = doi_import.doi_key(str(metadata.get("DOI") or ""))
+        title = _norm(metadata.get("title"))
+        for key, (item_dois, item_title) in known.items():
+            if (doi and doi in item_dois) or (title and item_title == title):
                 return key
         return None
 
@@ -218,7 +246,7 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
 
 def _create(
     spec: dict[str, Any], schema: _Schema, writer: LocalApiWriter, lines: list[str],
-    known: dict[str, tuple[str, str]], duplicate: Any,
+    known: Known, duplicate: Any,
 ) -> str | None:
     """Create the row's item; return its key, or the duplicate's key (as `createItem`), or None."""
     operation, metadata = spec["operation"], spec["metadata"]
@@ -226,6 +254,11 @@ def _create(
     if existing:
         lines.append(f"{operation}: SKIP existing item {existing}")
         return str(existing)
+    doi = _identifier_doi(spec)
+    if doi:
+        fall_back, key = _import(operation, doi, writer, lines, known)
+        if not fall_back:
+            return key
     item_type = str(metadata.get("itemType") or "journalArticle")
     label = str(metadata.get("title") or "(new item)")
     item = {"itemType": item_type, **_metadata_json(schema, item_type, metadata, label, [], lines)}
@@ -240,9 +273,69 @@ def _create(
         lines.append(f"ERROR {operation}: Zotero refused item {result.key} ({result.code}: {result.message})")
         return None
     # Only what Zotero stored counts for later rows (an invalid field was never written).
-    known[result.key] = (_norm(item.get("DOI")), _norm(item.get("title")))
+    known[result.key] = _identity(item)
     lines.append(f"{operation}: CREATED item {result.key}")
     return result.key
+
+
+def _import(
+    operation: str, doi: str, writer: LocalApiWriter, lines: list[str], known: Known
+) -> tuple[bool, str | None]:
+    """`createItemFromIdentifier` through the connector. Returns (fall back to supplied metadata, key)."""
+    endpoint = writer.endpoint
+    result = doi_import.import_doi(doi, connector_endpoint=endpoint.removesuffix("/api"), local_api_endpoint=endpoint)
+    if result.outcome == "unknown":
+        raise LocalApiWriteError(f"identifier lookup for {doi}: {result.error}. {result.message}", outcome=UNKNOWN)
+    if result.outcome == "refused":
+        if result.no_record:
+            lines.append(f"WARN identifier lookup returned no item for {doi} ({result.error}); "
+                         "falling back to supplied metadata")
+            return True, None
+        lines.append(f"ERROR {operation}: identifier lookup for {doi} failed ({result.error}); nothing was created")
+        return False, None
+    if result.outcome == "error":
+        for key in result.item_keys:  # they exist: later rows must not create them again
+            _remember(key, writer, known, lines)
+        lines.append(f"ERROR {operation}: {result.error} Keys involved: {', '.join(result.item_keys) or 'none'}")
+        return False, None
+    key = result.item_key or result.item_keys[0]
+    lines.append(f"{operation}: CREATED item {key} from Zotero identifier lookup")
+    if result.outcome == "ambiguous":
+        lines.append(f"WARN identifier lookup created several items for {doi}: {', '.join(result.item_keys)}")
+    lines.extend(f"WARN {warning}" for warning in result.warnings)
+    for created in result.item_keys:
+        data = _remember(created, writer, known, lines)
+        if data is None:
+            known.setdefault(created, (frozenset({doi_import.doi_key(doi)}), _norm(result.title)))
+        elif data.get("collections"):
+            _to_library_root(created, data, result.save_target.get("collection"), writer, lines)
+    return False, key
+
+
+def _remember(key: str, writer: LocalApiWriter, known: Known, lines: list[str]) -> dict[str, Any] | None:
+    """Read the item back from Zotero and add it to the duplicate check; its data and version, or None."""
+    try:
+        entry = _get_item(writer.endpoint, key)
+    except zotero_local_api.LocalApiUnavailable as exc:
+        lines.append(f"WARN could not read {key} back from Zotero ({exc})")
+        return None
+    if entry is None:
+        return None
+    known[key] = _identity(entry["data"])
+    return {**entry["data"], "version": entry.get("version") or entry["data"].get("version")}
+
+
+def _to_library_root(key: str, data: dict[str, Any], where: object, writer: LocalApiWriter, lines: list[str]) -> None:
+    """Take an imported item out of the collection the selection in Zotero's window put it in."""
+    where = where or ", ".join(map(str, data.get("collections") or []))
+    try:
+        writer.patch_item(key, {"collections": []}, int(data.get("version") or 0))
+    except LocalApiWriteError as exc:
+        if exc.outcome == UNKNOWN:
+            lines.append(f"WARN {key} may still be in the collection {where}: {exc}")
+        else:
+            lines.append(f"WARN {key} was saved in the collection {where} and could not be moved to the "
+                         f"library root: {exc}")
 
 
 def _same_path(a: str, b: str) -> bool:
@@ -318,8 +411,7 @@ def _link(spec: dict[str, Any], parent_key: str, writer: LocalApiWriter, lines: 
 
 
 def _update(
-    spec: dict[str, Any], schema: _Schema, writer: LocalApiWriter, lines: list[str],
-    known: dict[str, tuple[str, str]],
+    spec: dict[str, Any], schema: _Schema, writer: LocalApiWriter, lines: list[str], known: Known,
 ) -> None:
     key = spec["target"].get("zotero_parent_key", "")
     try:
@@ -343,14 +435,11 @@ def _update(
             lines.append(f"ERROR update_metadata: {exc}")
             return
     if key in known:
-        merged = {**data, **changes}
-        known[key] = (_norm(merged.get("DOI")), _norm(merged.get("title")))
+        known[key] = _identity({**data, **changes})
     lines.append(f"UPDATED {key}")
 
 
-def _trash(
-    spec: dict[str, Any], writer: LocalApiWriter, lines: list[str], known: dict[str, tuple[str, str]]
-) -> None:
+def _trash(spec: dict[str, Any], writer: LocalApiWriter, lines: list[str], known: Known) -> None:
     target = spec["target"]
     key = target.get("zotero_parent_key") or target.get("zotero_attachment_key") or ""
     try:

@@ -870,22 +870,33 @@ Validate and generate a Zotero JavaScript script:
 ```
 
 On Zotero 10 with write access granted (`zotero-local-api authorize`, below), `apply` writes
-through Zotero's local API when every approved row is `create_item` or
-`create_item_with_linked_pdf` with supplied metadata, `link_pdf`, `update_metadata` or
-`trash_item`. It then reports `via: "local_api"` and one line per row in
+through Zotero's local API when every approved row is `create_item`,
+`create_item_with_linked_pdf`, `link_pdf`, `update_metadata` or `trash_item`. It then reports
+`via: "local_api"` and one line per row in
 `results`, in the script's wording (`create_item: CREATED item <key>`, `SKIP existing item`,
 `UPDATED`, `TRASHED`, `LINKED <parent> -> <title>`, `SKIP existing attachment`, `MISSING`, `WARN`,
 `ERROR`, plus `UNKNOWN` and `NOT RUN` when a write got no
 answer and the run stopped). Rows run one at a time in plan order, as in the script. The script
 file is only an audit copy, and
 running it would apply the plan again. A linked PDF stays where the plan's `pdf_path` points, as
-with the script; it must still exist when the row runs. Any other plan (`find_pdf_for_item`,
-`create_item_and_find_pdf`, `metadata_strategy: "zotero_identifier"`, which need Zotero's
-translators) runs through debug-bridge as before,
-and `local_api_error` says why. `--no-local-api` forces debug-bridge; `--no-auto-run` writes
-nothing either way. Two differences from the script: a standalone note whose first line matches
-a candidate's title does not count as a duplicate, and an existing attachment's file path is
-compared with `pdf_path` ignoring case and separator differences on Windows.
+with the script; it must still exist when the row runs.
+
+A create row with `metadata_strategy: "zotero_identifier"` and a DOI imports the DOI as
+`import-doi` does: the record comes from doi.org and Zotero's own translators build the item
+through its connector (`create_item: CREATED item <key> from Zotero identifier lookup`). The item
+goes to the library root even when a collection is selected in Zotero's window; My Library (or
+one of its collections) must be selected, which `apply` checks before writing anything. When
+doi.org has no record for the DOI, the row falls back to the supplied metadata with a `WARN`
+line, as in the script. When doi.org cannot be reached, the row gets an `ERROR` and nothing is
+created (the script would fall back), so the plan can simply be applied again later.
+
+Any other plan (`find_pdf_for_item`, `create_item_and_find_pdf`) runs through debug-bridge as
+before, and `local_api_error` says why. `--no-local-api` forces debug-bridge; `--no-auto-run`
+writes nothing either way. Other differences from the script, each finding more duplicates or
+comparing more carefully: DOIs are compared as DOIs (URL and `doi:` forms, case ignored) and a
+`DOI:` line in Extra counts; a standalone note whose first line matches a candidate's title does
+not count as a duplicate; and an existing attachment's file path is compared with `pdf_path`
+ignoring case and separator differences on Windows.
 
 If the CLI reports that auto-run is unavailable, open Zotero and run the script
 with `Tools -> Developer -> Run JavaScript`.
