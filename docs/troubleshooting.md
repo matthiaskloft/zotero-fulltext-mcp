@@ -341,8 +341,9 @@ records.
 Zotero 10 with write access, `apply` does this through Zotero's connector, as `import-doi` does:
 a DOI doi.org does not know falls back to the supplied metadata with a `WARN` line; when doi.org
 cannot be reached the row gets an `ERROR` and nothing is created, so apply the plan again once
-the network is back; a group library selected in Zotero's window stops the plan before any write
-(select My Library). Otherwise the generated JavaScript uses a guarded Zotero internal
+the network is back; a group library selected in Zotero's window keeps the plan off the local API path before any
+write (select My Library and apply again; with debug-bridge installed the script applies it
+instead, into My Library). Otherwise the generated JavaScript uses a guarded Zotero internal
 identifier-import call; if that API is unavailable or fails, the script falls back to the
 supplied candidate metadata and reports a warning.
 

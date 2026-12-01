@@ -884,8 +884,10 @@ with the script; it must still exist when the row runs.
 A create row with `metadata_strategy: "zotero_identifier"` and a DOI imports the DOI as
 `import-doi` does: the record comes from doi.org and Zotero's own translators build the item
 through its connector (`create_item: CREATED item <key> from Zotero identifier lookup`). The item
-goes to the library root even when a collection is selected in Zotero's window; My Library (or
-one of its collections) must be selected, which `apply` checks before writing anything. When
+goes to the library root even when a collection is selected in Zotero's window. My Library (or
+one of its collections) must be selected: otherwise the local API path is not taken (nothing
+written through it, `local_api_error` says why) and the plan goes to debug-bridge, whose script
+writes to My Library regardless, or is left for running by hand. When
 doi.org has no record for the DOI, the row falls back to the supplied metadata with a `WARN`
 line, as in the script. When doi.org cannot be reached, the row gets an `ERROR` and nothing is
 created (the script would fall back), so the plan can simply be applied again later.

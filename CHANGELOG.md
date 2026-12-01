@@ -99,7 +99,10 @@ All notable changes to this project are documented here. Format loosely follows
   metadata (`WARN`), as in the script; when doi.org cannot be reached the row gets an `ERROR` and
   nothing is created, where the script would fall back, so the plan can be applied again later.
   The local API path's duplicate check now compares DOIs as DOIs (URL and `doi:` forms, case) and
-  counts a `DOI:` line in Extra.
+  counts a `DOI:` line in Extra. `import-doi` itself: an import that creates several items with
+  the DOI now also checks they are in My Library (`error` otherwise), its JSON gains
+  `no_record` (refused because there is nothing to import), and an indented `DOI:` line in Extra
+  counts as the DOI.
 - Roadmap rows for #147 (E5), #155 (M6) and #163 (M7).
 - Dead PDF links in `dry-run` (#134 WP1, part 1). `link_report.csv` and `link_report.jsonl` list
   Zotero PDF links that point at no file:

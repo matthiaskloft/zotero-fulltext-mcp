@@ -296,7 +296,8 @@ def _import(
     if result.outcome == "error":
         for key in result.item_keys:  # they exist: later rows must not create them again
             _remember(key, writer, known, lines)
-        lines.append(f"ERROR {operation}: {result.error} Keys involved: {', '.join(result.item_keys) or 'none'}")
+        lines.append(f"ERROR {operation}: {result.error}. Keys involved: {', '.join(result.item_keys) or 'none'}. "
+                     f"Check these items in Zotero before applying this plan again: it would import {doi} again.")
         return False, None
     key = result.item_key or result.item_keys[0]
     lines.append(f"{operation}: CREATED item {key} from Zotero identifier lookup")
@@ -307,6 +308,9 @@ def _import(
         data = _remember(created, writer, known, lines)
         if data is None:
             known.setdefault(created, (frozenset({doi_import.doi_key(doi)}), _norm(result.title)))
+            if result.save_target.get("collection"):
+                lines.append(f"WARN {created} may still be in the collection {result.save_target['collection']}: "
+                             "it could not be read back to move it to the library root")
         elif data.get("collections"):
             _to_library_root(created, data, result.save_target.get("collection"), writer, lines)
     return False, key
@@ -322,14 +326,15 @@ def _remember(key: str, writer: LocalApiWriter, known: Known, lines: list[str]) 
     if entry is None:
         return None
     known[key] = _identity(entry["data"])
-    return {**entry["data"], "version": entry.get("version") or entry["data"].get("version")}
+    version = str(entry.get("version") or entry["data"].get("version") or "")
+    return {**entry["data"], "version": int(version) if version.isdigit() else 0}
 
 
 def _to_library_root(key: str, data: dict[str, Any], where: object, writer: LocalApiWriter, lines: list[str]) -> None:
     """Take an imported item out of the collection the selection in Zotero's window put it in."""
     where = where or ", ".join(map(str, data.get("collections") or []))
     try:
-        writer.patch_item(key, {"collections": []}, int(data.get("version") or 0))
+        writer.patch_item(key, {"collections": []}, data["version"])
     except LocalApiWriteError as exc:
         if exc.outcome == UNKNOWN:
             lines.append(f"WARN {key} may still be in the collection {where}: {exc}")

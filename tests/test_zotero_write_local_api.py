@@ -645,7 +645,7 @@ class TestIdentifier:
         result, _ = _apply(tmp_path, origin, [self._row("10.1000/abc"), _record("create_item", title="Twin")])
         [key] = list(fake.items)
         assert result.results[0].startswith("ERROR create_item: Zotero imported 1 item(s)")
-        assert result.results[0].endswith(f"Keys involved: {key}")
+        assert f"Keys involved: {key}. Check these items in Zotero before applying this plan again" in result.results[0]
         assert result.results[1] == f"create_item: SKIP existing item {key}"
 
     @pytest.mark.parametrize("status,warning", [(412, "could not be moved to the library root"),
