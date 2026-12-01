@@ -1,6 +1,6 @@
 # Development Roadmap
 
-What to work on next, and why. Reviewed against local code on **2026-11-24**;
+What to work on next, and why. Reviewed against local code on **2026-12-01**;
 latest published release: **0.16.1**; **0.17.0** prepared. Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
@@ -104,7 +104,7 @@ Live collection/tag/note browsing belongs to the companion Zotero MCP server.
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
-| **M3** | Opt-in curation group on the existing server: state, jobs, review/approval and guarded apply; default remains read-only | Planned; #34 superseded | #134 WP0–WP6; coordinate Z5 before write implementation where practical | [#134](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/134) |
+| **M3** | Opt-in curation group on the existing server: state, jobs, review/approval and guarded apply; default remains read-only | Partial: WP0 probe and headless/hook [support matrix](docs/elicitation-support.md) done (no headless mode approves; a Claude Code hook can, so elicitation is not proof of a human); interactive client rows pending an owner run; WP1 next; #34 superseded | #134 WP0–WP6; coordinate Z5 before write implementation where practical | [#134](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/134) |
 | **M4** | Reader comments in a sidecar, linked to verified source passages | Planned | Stable locators/lifecycle across S4-structure; embeddings optional | [#2](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/2), [#3](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/3) |
 | **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 
