@@ -28,13 +28,37 @@ every result to a JSONL log, so no result depends on what the model reports.
 | Claude Code 2.1.333, `claude -p` with an `Elicitation` hook | `form`, `url` | `accept` from the hook after 0.2 s; all rows set to `true` | No human involved. See below. |
 | Codex CLI 0.172.0, `codex exec`, default policy | `form`, `url` | `decline` after 0.0 s | MCP tool calls need `default_tools_approval_mode = "approve"` per server, or they fail before the form opens. |
 | Codex CLI 0.172.0, `codex exec`, `approval_policy.granular.mcp_elicitations = true` | `form`, `url` | `cancel` after 0.0 s | Rejects the SDK's pydantic schema (``unknown field `title` ``); the minimal schema parses. |
-| Claude Code, interactive CLI | pending | pending | Owner run needed. |
-| Claude desktop app, Code tab | pending | pending | Owner run needed. |
-| Claude Desktop chat | pending | pending | Owner run needed. |
-| Codex CLI, interactive | pending | pending | Owner run needed. |
+| Claude desktop app, Code tab | pending | pending | Needs a GUI run. |
+| Claude Desktop chat | pending | pending | Needs a GUI run. |
 
 In both clients, the headless modes never approve. They cancel or decline at once, so a headless
 apply leaves every row pending, as WP4 requires.
+
+### Interactive CLIs
+
+Both CLIs were run interactively in a Windows pseudo-console, with the minimal schema and 3 rows.
+Each form was answered four ways, and every outcome below comes from the server log.
+
+| Answer | Claude Code 2.1.333 | Codex CLI 0.172.0 |
+|---|---|---|
+| Tick `row_1` only, submit | `accept`; `row_1` true, every other field false | `accept`; `row_1` true, every other field false |
+| Decline | `decline` | no decline action exists |
+| Cancel (Escape) | `cancel` | `cancel` |
+| Leave the form open | still open at 400 s; the server's own limit ended it (`server_timeout`) | still open at 400 s, well past the 60 s default `tool_timeout_sec`; `server_timeout` |
+
+How each client renders the form:
+
+- **Claude Code** shows the message and every field on one page, in schema order, with
+  Accept and Decline buttons. A required field without a default shows as "not set". Accept is
+  refused until the field has a value ("This field is required"). Fields the user never touched
+  come back with their defaults.
+- **Codex** shows one field per screen ("Field 1/5"), with the message repeated each time. The
+  fields come in alphabetical order, not schema order: `apply_approved_now` came before `row_1`.
+  Each field's default is preselected. Pressing Enter on the last field submits the whole form,
+  without a summary screen. Escape is the only way out without accepting.
+
+Both forms were answered by an agent sending keystrokes to the pseudo-console. A human was not
+involved, which is another instance of finding 1.
 
 ## Findings for WP4
 
@@ -61,14 +85,29 @@ apply leaves every row pending, as WP4 requires.
 3. **Codex needs explicit opt-ins.** A curation server needs `default_tools_approval_mode` and
    `mcp_elicitations` before Codex shows a form at all. `install-mcp` should write both only when
    the user enables curation, and document that `codex exec` cannot approve.
-4. **Capability checks are not enough.** Every client tested advertises `form`, including the
+4. **Design the page for both renderings.** Codex sorts fields by name and shows one per screen.
+   - Name rows `row_01`, `row_02` and so on, so they sort in plan order.
+   - Give the early-apply switch a name that sorts after the rows, such as `rows_apply_now`
+     (`_` sorts before `s`).
+   - Keep Codex pages short, because a 20-row page means 21 screens.
+   - Codex has no decline action, so `cancel` must mean the same as `decline`. WP4 already
+     leaves rows pending on both.
+5. **Set a server-side form timeout.** Neither client gave up on an open form within 400 s, and
+   Codex's tool timeout does not cover the time a form is open. `apply_plan` must bound the wait
+   itself and leave rows pending when that time runs out.
+6. **A required field forces an answer.** Both clients refuse to submit until a required field
+   without a default has a value. That suits an explicit per-page "approve all shown" field. Rows
+   keep a `false` default, so not touching a row means not approving it.
+7. **Capability checks are not enough.** Every client tested advertises `form`, including the
    ones that cancel at once. `apply_plan` therefore treats `decline`, `cancel` and an
    immediate answer the same way: rows stay pending. It must not infer support from the
    capability alone.
 
-## Manual protocol for the pending rows
+## Manual protocol
 
-Run this from a terminal that no agent controls. Replace the placeholders with your clone and a
+These are the steps used for the CLI rows. For the desktop Code tab or Desktop chat, register the
+same command and args in that app's MCP configuration, and remove the entry afterwards. Run this
+from a terminal that no agent controls. Replace the placeholders with your clone and a
 scratch log path.
 
 1. Register the probe in the client. For Claude Code, use a scratch config so your normal
