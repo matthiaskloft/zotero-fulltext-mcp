@@ -392,6 +392,21 @@ class TestLinkPdf:
         assert result.results == ["SKIP existing attachment PARENT23 -> paper.pdf"]
         assert len(self._attachments(fake, "PARENT23")) == 1
 
+    def test_an_unresolvable_base_relative_link_stops_the_row(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path
+    ) -> None:
+        fake, origin = zotero
+        fake.add("PARENT23", itemType="journalArticle", title="Paper")
+        fake.add("OLD23456", itemType="attachment", parentItem="PARENT23", title="Other",
+                 linkMode="linked_file", path="attachments:papers/paper.pdf")
+        with patch("zotero_pdf_text.link_pdf_local_api._local_path", return_value=None):
+            result, _ = _apply(tmp_path, origin, [
+                _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
+                        pdf_path=str(pdf)),
+            ])
+        assert result.results[0].startswith("ERROR link_pdf: could not resolve the file of attachment OLD23456")
+        assert len(self._attachments(fake, "PARENT23")) == 1 and fake.posts == []
+
     def test_a_trashed_attachment_does_not_count(
         self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path
     ) -> None:

@@ -17,7 +17,8 @@ Each step mirrors a function of the script in `zotero_write.generate_zotero_java
   `linked_file` attachment with the same path, title and content type. The skip check looks at
   the parent's attachments that are not in the trash, by title or by file path. Paths are
   compared after `os.path.normcase` and `os.path.normpath` (the script compares the strings
-  exactly), and a PDF file that no longer exists gives an `ERROR` line instead of a link.
+  exactly). A PDF file that no longer exists, or an existing base-relative link whose file
+  Zotero cannot resolve (so the check is incomplete), gives an `ERROR` line instead of a link.
 
 Result lines use the script's wording, so readers of `results` need not know which path ran.
 """
@@ -258,7 +259,16 @@ def _attachment_file(endpoint: str, child: dict[str, Any]) -> str | None:
     if child.get("linkMode") not in {"linked_file", "imported_file", "imported_url"}:
         return None
     # A base-relative link (`attachments:…`) or a stored file: Zotero resolves it.
-    return _local_path(endpoint, str(child.get("key")))
+    resolved = _local_path(endpoint, str(child.get("key")))
+    if resolved is None and child.get("linkMode") == "linked_file" and path:
+        # A base-relative link may be the very file this row would link: without its path the
+        # duplicate check is incomplete. (A stored file lives in Zotero's storage, never at a
+        # plan's pdf_path.)
+        raise zotero_local_api.LocalApiUnavailable(
+            f"could not resolve the file of attachment {child.get('key')} ({path}), so the check for "
+            "an existing link is incomplete; nothing was linked"
+        )
+    return resolved
 
 
 def _link(spec: dict[str, Any], parent_key: str, writer: LocalApiWriter, lines: list[str]) -> None:
@@ -276,13 +286,17 @@ def _link(spec: dict[str, Any], parent_key: str, writer: LocalApiWriter, lines: 
     if children is None:
         lines.append(f"MISSING parent {parent_key} for {title}")
         return
-    for child in children:
-        if child.get("deleted"):
-            continue  # parent.getAttachments() leaves trashed attachments out
-        existing = _attachment_file(writer.endpoint, child) if child.get("title") != title else None
-        if child.get("title") == title or (existing and _same_path(existing, pdf_path)):
-            lines.append(f"SKIP existing attachment {parent_key} -> {title}")
-            return
+    try:
+        for child in children:
+            if child.get("deleted"):
+                continue  # parent.getAttachments() leaves trashed attachments out
+            existing = _attachment_file(writer.endpoint, child) if child.get("title") != title else None
+            if child.get("title") == title or (existing and _same_path(existing, pdf_path)):
+                lines.append(f"SKIP existing attachment {parent_key} -> {title}")
+                return
+    except zotero_local_api.LocalApiUnavailable as exc:
+        lines.append(f"ERROR {operation}: {exc}")
+        return
     if not os.path.isabs(pdf_path) or not os.path.isfile(pdf_path):
         lines.append(f"ERROR {operation}: the PDF is not an existing file with an absolute path: {pdf_path}")
         return
