@@ -16,12 +16,9 @@ output; ``tests/test_live_zotero.py`` (``ZOTERO_LIVE_RECORD=1``) replaces the re
 
 from __future__ import annotations
 
-import copy
-import io
 import json
 import shutil
 import subprocess
-from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -34,9 +31,7 @@ from zotero_pdf_text.bibtex import (
     FIND_PDF_TIMEOUT_SECONDS,
     JavaScriptResult,
     find_available_pdf_for_item,
-    import_doi_via_connector,
 )
-from zotero_pdf_text.cli import main
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "zotero_bridge"
 HARNESS = FIXTURES / "fake_zotero.js"
@@ -64,44 +59,6 @@ def test_every_fixture_states_its_provenance() -> None:
     for path in sorted(FIXTURES.glob("*.json")):
         provenance = json.loads(path.read_text(encoding="utf-8")).get("_provenance", "")
         assert provenance.startswith(("probe, captured", "reconstructed", "raw capture")), path.name
-
-
-def test_import_doi_parses_the_recorded_payload() -> None:
-    fixture = _fixture("import_doi_created_item.json")
-    with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=_bridge(fixture["payload"])):
-        result = import_doi_via_connector(fixture["doi"])
-
-    assert _subset(result.to_dict(), fixture["expected"]) == fixture["expected"]
-    assert not result.item_type.isdigit(), "item_type must be a type name, not an itemTypeID"
-
-
-def test_import_doi_cli_reports_the_recorded_payload(tmp_path: Path) -> None:
-    fixture = _fixture("import_doi_created_item.json")
-    (tmp_path / "data").mkdir()
-    (tmp_path / "data" / "zotero.sqlite").write_bytes(b"")
-    config_path = tmp_path / "config.json"
-    config_path.write_text(
-        json.dumps({
-            "zotero_root": str(tmp_path),
-            "zotero_data_directory": str(tmp_path / "data"),
-            "linked_attachments": str(tmp_path),
-            "output_root": str(tmp_path / "out"),
-        }),
-        encoding="utf-8",
-    )
-    output = io.StringIO()
-    with (
-        patch("zotero_pdf_text.cli.check_doi_duplicate", return_value={"key": None, "source": "debug_bridge", "live": True}),
-        patch("zotero_pdf_text.bibtex.execute_javascript", return_value=_bridge(fixture["payload"])),
-        patch("zotero_pdf_text.cli.find_item_key_via_connector") as lookup,
-        redirect_stdout(output),
-    ):
-        rc = main(["import-doi", "--doi", fixture["doi"], "--config", str(config_path)])
-
-    assert rc == 0
-    lookup.assert_not_called()
-    reported = json.loads(output.getvalue())
-    assert _subset(reported, fixture["expected_cli"]) == fixture["expected_cli"]
 
 
 def test_find_pdf_parses_the_recorded_payload() -> None:
@@ -263,35 +220,6 @@ def test_node_no_file_found_is_not_found(tmp_path: Path) -> None:
     assert result.found is False
     assert result.ok is True
     assert [c["key"] for c in run["children"]] == [OTHER]
-
-
-@needs_node
-def test_node_generated_import_js_reports_the_item_type_name(tmp_path: Path) -> None:
-    captured: dict[str, str] = {}
-
-    def capture(code: str, **_: object) -> JavaScriptResult:
-        captured["code"] = code
-        return JavaScriptResult(ok=False, result=None, error="captured", endpoint="http://x")
-
-    with (
-        patch("zotero_pdf_text.bibtex.execute_javascript", side_effect=capture),
-        patch("zotero_pdf_text.bibtex._fetch_doi_metadata", side_effect=RuntimeError("offline")),
-    ):
-        import_doi_via_connector("10.48550/arXiv.1810.04805")
-
-    scenario = copy.deepcopy(_scenario(parent=None, existingAttachments=[]))
-    scenario["translate"] = {
-        "translators": [{"label": "fake"}],
-        "items": [{"key": PARENT, "itemTypeID": 11, "title": "<title withheld>"}],
-    }
-    run = _run_in_node(tmp_path, scenario, captured["code"])
-    with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=_bridge(run["response"])):
-        result = import_doi_via_connector("10.48550/arXiv.1810.04805")
-
-    assert result.ok is True
-    assert result.item_type == scenario["env"]["itemTypeNames"]["11"]
-    assert result.item_key == PARENT
-    assert result.item_keys == [PARENT]
 
 
 # ---------------------------------------------------------------------------

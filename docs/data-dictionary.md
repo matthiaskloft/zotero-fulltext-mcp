@@ -450,11 +450,36 @@ and null for an unscored index), `library_status` counts records by label under
 `by_extraction_quality`, and `list-degraded-records` lists the `degraded` and `unusable` records
 without any paths. A degraded record may be missing from search because extraction failed.
 
-Chunks follow document structure (`chunking_strategy: "structure-v1"` in the generation
+Chunks follow document structure (`chunking_strategy: "structure-v2"` in the generation
 manifest): the text is split at Markdown headings, each section's paragraphs are packed whole up to
 `chunk_chars` (default 1,500), and a paragraph longer than that is split at sentence ends with up to
 `overlap_chars` (default 150) of overlap. A chunk never crosses a heading, except that a section
-shorter than `chunk_chars / 4` (a heading followed directly by a subheading) is merged into the next.
+shorter than `chunk_chars / 4` (a heading followed directly by a subheading) is merged into the next,
+and never crosses a section-role boundary (below), not even by that merge. `structure-v1` was the
+same without role boundaries; a library built with custom `chunk_chars`/`overlap_chars` under v1
+keeps them on rebuild.
+
+Each chunk has a `section_role` and `section_confidence` (#81, `sections.py`):
+
+| Role | What it covers | How it is found |
+|---|---|---|
+| `front_matter` | Text before the first heading, a short title section, abstract and keyword sections | Only with evidence: an abstract/keywords heading in the opening, or an introduction-like heading ending it; at most 30% of the text |
+| `references` | Reference lists and bibliographies | A reference heading (English or German: References, Bibliography, Literature, Works Cited, Literatur, Literaturverzeichnis, Zitierte/Weiterführende Literatur, Further Reading, ...) over a section where at least 30% of paragraphs read as entries (a year plus an author pattern, an entry number or a DOI). The list continues over following headings whose sections are at least 50% entries (page-number and other junk headings). Without a heading: a run of at least 8 entry paragraphs starting in the last 60% of the text, searched back from the end or from the first appendix |
+| `appendix` | Appendices, supplementary material and back-of-book indexes (Appendix, Anhang, Supplementary Material, Supporting Information, Index, Stichwortverzeichnis, ...) | The heading, plus deeper subheadings |
+| `body` | Everything else, including acknowledgements, notes and glossaries | |
+
+Confidence is `high` (a reference heading over entries; an abstract heading) or `medium` (other
+detected roles). A candidate that failed its check -- a reference heading over prose, an annotated
+reading list, an unheaded list of 5-7 entries -- stays `body` with confidence `low`, so a wrong
+exclusion is visible: `index-stats` and `library_status` count such records under
+`records_with_low_confidence_sections`. Plain body text has an empty confidence. An index built
+before section roles has neither column; search reports an empty `section_role` and a `sections`
+filter answers `sections_unavailable` until a plain `rebuild-index`.
+
+Measured on the maintainer's library (2,166 records, 2026-12-01): 1,881 records have a detected
+reference list and 116 a low-confidence candidate; by chunks, 89% are body, 7.6% references, 2.8%
+appendix and 0.4% front matter, and role boundaries add 0.35% chunks. Detection works per heading
+section, so a section mixing prose with a short reading list takes the label of its majority.
 Each chunk stores `heading_path` (enclosing headings joined by ` > `) and `page_start`/`page_end`,
 the physical, 1-based PDF pages its characters fall on, computed from the record's `page_map`; both
 page columns are null when the record has no page map. The `pages` table holds each mapped page's
@@ -477,7 +502,10 @@ Search normalizes query text into at most 20 word terms. `all_terms` is the defa
 `any_terms` matches any normalized term, `phrase` requires the normalized terms in order, and
 `near` requires at least two terms within `near_distance` tokens (FTS5 `NEAR`). A query term
 ending in `*` (at least three characters first) is an FTS5 prefix query. With `stemming=true` the
-same MATCH expression (query and filters) runs against `chunks_fts_stemmed` instead.
+same MATCH expression (query and filters) runs against `chunks_fts_stemmed` instead. A `sections`
+filter adds `chunks.section_role IN (...)`; when it includes `references`, the query is also
+restricted to the `text` column, because every chunk's row repeats the paper's own title and
+creators.
 
 Optional filters (no schema change; they read existing columns) narrow the search before ranking
 and the result limit:
@@ -942,11 +970,20 @@ The Zotero-writing CLI commands report results the assistant must not over-read:
 - `find-pdf`: only `outcome == "attached"` means `attachment_key` is usable; `found: true` alone
   is not enough (`unsettled` also has it). `unsettled` and `unknown` (a debug-bridge timeout)
   mean a file may have been attached: check Zotero, never rerun.
-- `import-doi`: `key_source` is `created_item`, `connector_lookup`, `ambiguous` (the translator
-  created several items; `key` is null and `keys` lists them all) or null. A debug-bridge timeout
-  fails with `outcome: "unknown"` and no connector fallback: check Zotero before importing again.
+- `import-doi`: `key_source` is `created_item` (the key Zotero returned for the item with this
+  DOI) or `ambiguous` (several items with the DOI; `key` is null and `keys` lists them all).
+  `translator` names the Zotero import translator that read the doi.org record; `save_target`
+  gives `library`, `collection` (path, or null for the library root), `collection_applied` with
+  `--collection`, and `library_confirmed` when the local API confirmed My Library. Failures go to
+  stderr with `outcome`: `refused` (nothing written: no DOI, a selection outside My Library, an
+  unknown or ambiguous `--collection`, doi.org without a record, a record Zotero would read with
+  another translator than its DOI lookup, or Zotero refusing the import), `error` (Zotero saved
+  items, but none with the DOI, or the local API found the new item outside My Library) or `unknown` (no answer: check Zotero, never rerun; `found_key` is
+  what a read afterwards found). A failed `--collection` move prints the imported item and exits 1 (`collection_applied`
+  false, or null when Zotero did not answer and the move may have happened). For an item already
+  in the library `--collection` is not applied (`collection_note`).
   With `--with-pdf`, `pdf_outcome` and `steps` report the PDF steps; the PDF steps run only for
-  `created_item`, `connector_lookup` or an item already in the library (`key_source:
+  `created_item` or an item already in the library (`key_source:
   "already_in_library"`), and stop at `unsettled` or `unknown`. Both `imported` and
   `already_in_library` reports carry `duplicate_check`: `source` (`local_api`, `debug_bridge` or
   `zotero_db_copy`, tried in that order), `live` (false means a verified copy of `zotero.sqlite`

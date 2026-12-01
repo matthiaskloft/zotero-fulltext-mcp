@@ -390,77 +390,101 @@ class ImportDoiAndFindPdfCliTests(unittest.TestCase):
         )
         return config_path
 
-    def _import(self, import_result, lookup_key):
+    def _import(self, import_result, duplicate_after=None, extra_args=()):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = self._config(Path(tmp))
-            output = io.StringIO()
+            out, err = io.StringIO(), io.StringIO()
+            checks = [{"key": None, "source": "local_api", "live": True}]
+            if duplicate_after is not None:
+                checks.append(duplicate_after)
             with (
-                patch("zotero_pdf_text.cli.check_doi_duplicate", return_value={"key": None, "source": "debug_bridge", "live": True}),
-                patch("zotero_pdf_text.cli.import_doi_via_connector", return_value=import_result),
-                patch("zotero_pdf_text.cli.find_item_key_via_connector", return_value=lookup_key) as lookup,
-                patch("time.sleep"),
-                redirect_stdout(output),
+                patch("zotero_pdf_text.cli.check_doi_duplicate", side_effect=checks) as check,
+                patch("zotero_pdf_text.cli.import_doi", return_value=import_result) as importer,
+                redirect_stdout(out),
+                redirect_stderr(err),
             ):
-                rc = main(["import-doi", "--doi", "10.1000/example", "--config", str(config_path)])
-        return rc, json.loads(output.getvalue()), lookup
+                rc = main(["import-doi", "--doi", "10.1000/example", "--config", str(config_path), *extra_args])
+        return rc, out.getvalue(), err.getvalue(), importer, check
 
-    def test_import_doi_uses_created_item_key_without_polling(self):
-        from zotero_pdf_text.bibtex import ConnectorImportResult
+    @staticmethod
+    def _result(**kwargs):
+        from zotero_pdf_text.doi_import import DoiImportResult
 
-        import_result = ConnectorImportResult(
-            ok=True, doi="10.1000/example", item_type="journalArticle", title="A Paper", error="",
-            connector_endpoint="http://x", item_key="NEWITEM1",
-        )
-        rc, result, lookup = self._import(import_result, lookup_key="OTHER001")
+        defaults = dict(ok=True, doi="10.1000/example", outcome="imported", item_key="NEWITEM1",
+                        item_keys=["NEWITEM1"], item_type="journalArticle", title="A Paper",
+                        translator="Crossref Unixref XML",
+                        save_target={"library": "My Library", "collection": None})
+        defaults.update(kwargs)
+        return DoiImportResult(**defaults)
 
-        self.assertEqual(rc, 0)
-        lookup.assert_not_called()
-        self.assertEqual(result["key"], "NEWITEM1")
-        self.assertEqual(result["key_source"], "created_item")
-        self.assertEqual(result["item_type"], "journalArticle")
-
-    def test_import_doi_marks_connector_lookup_key(self):
-        from zotero_pdf_text.bibtex import ConnectorImportResult
-
-        import_result = ConnectorImportResult(
-            ok=True, doi="10.1000/example", item_type="journalArticle", title="A Paper", error="",
-            connector_endpoint="http://x",
-        )
-        rc, result, lookup = self._import(import_result, lookup_key="FOUND001")
+    def test_import_doi_reports_created_key_target_and_translator(self):
+        rc, out, _, importer, _ = self._import(self._result(), extra_args=("--collection", "A/B"))
 
         self.assertEqual(rc, 0)
-        lookup.assert_called_once()
-        self.assertEqual(result["key"], "FOUND001")
-        self.assertEqual(result["key_source"], "connector_lookup")
-
-    def test_import_doi_reports_missing_key_source_when_lookup_fails(self):
-        from zotero_pdf_text.bibtex import ConnectorImportResult
-
-        import_result = ConnectorImportResult(
-            ok=True, doi="10.1000/example", item_type="journalArticle", title="A Paper", error="",
-            connector_endpoint="http://x",
-        )
-        rc, result, lookup = self._import(import_result, lookup_key=None)
-
-        self.assertEqual(rc, 0)
-        self.assertEqual(lookup.call_count, 5)
-        self.assertIsNone(result["key"])
-        self.assertIsNone(result["key_source"])
+        result = json.loads(out)
+        self.assertEqual((result["key"], result["key_source"]), ("NEWITEM1", "created_item"))
+        self.assertEqual(result["translator"], "Crossref Unixref XML")
+        self.assertEqual(result["save_target"], {"library": "My Library", "collection": None})
+        self.assertEqual(importer.call_args.kwargs["collection"], "A/B")
 
     def test_import_doi_reports_every_key_as_ambiguous_when_translator_creates_several(self):
-        from zotero_pdf_text.bibtex import ConnectorImportResult
-
-        import_result = ConnectorImportResult(
-            ok=True, doi="10.1000/example", item_type="journalArticle", title="A Paper", error="",
-            connector_endpoint="http://x", item_keys=["NEWITEM1", "NEWITEM2"],
+        rc, out, _, _, _ = self._import(
+            self._result(outcome="ambiguous", item_key="", item_keys=["NEWITEM1", "NEWITEM2"])
         )
-        rc, result, lookup = self._import(import_result, lookup_key="FOUND001")
 
         self.assertEqual(rc, 0)
-        lookup.assert_not_called()
+        result = json.loads(out)
         self.assertIsNone(result["key"])
         self.assertEqual(result["key_source"], "ambiguous")
         self.assertEqual(result["keys"], ["NEWITEM1", "NEWITEM2"])
+
+    def test_import_doi_exits_1_when_the_collection_move_failed(self):
+        rc, out, _, _, _ = self._import(self._result(
+            ok=False, error="moving it into 'A/B' failed", message="Move it in Zotero",
+            save_target={"library": "My Library", "collection": "A/B", "collection_applied": False},
+        ))
+
+        self.assertEqual(rc, 1)
+        result = json.loads(out)
+        self.assertEqual(result["key"], "NEWITEM1")
+        self.assertIn("failed", result["error"])
+
+    def test_import_doi_refusal_is_printed_to_stderr(self):
+        rc, out, err, _, check = self._import(self._result(ok=False, outcome="refused", item_key="", item_keys=[],
+                                                             error="a group library is selected"))
+
+        self.assertEqual((rc, out), (1, ""))
+        self.assertEqual(json.loads(err)["outcome"], "refused")
+        check.assert_called_once()
+
+    def test_import_doi_says_collection_was_not_applied_to_an_existing_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = self._config(Path(tmp))
+            out = io.StringIO()
+            with (
+                patch("zotero_pdf_text.cli.check_doi_duplicate",
+                      return_value={"key": "OLDITEM1", "source": "local_api", "live": True}),
+                patch("zotero_pdf_text.cli.import_doi") as importer,
+                redirect_stdout(out),
+            ):
+                rc = main(["import-doi", "--doi", "10.1000/example", "--config", str(config_path),
+                           "--collection", "A/B"])
+        report = json.loads(out.getvalue())
+        self.assertEqual((rc, report["status"]), (0, "already_in_library"))
+        self.assertIn("not applied", report["collection_note"])
+        importer.assert_not_called()
+
+    def test_import_doi_unknown_reads_once_and_never_imports_again(self):
+        rc, out, err, importer, check = self._import(
+            self._result(ok=False, outcome="unknown", item_key="", item_keys=[], error="no answer"),
+            duplicate_after={"key": "FOUND001", "source": "local_api", "live": True},
+        )
+
+        self.assertEqual((rc, out), (1, ""))
+        importer.assert_called_once()
+        self.assertEqual(check.call_count, 2)
+        report = json.loads(err)
+        self.assertEqual((report["outcome"], report["found_key"], report["found_live"]), ("unknown", "FOUND001", True))
 
     def test_find_pdf_bridge_timeout_prints_unknown_outcome(self):
         from zotero_pdf_text.bibtex import JavaScriptResult
@@ -555,13 +579,9 @@ class ImportDoiAndFindPdfCliTests(unittest.TestCase):
         self.assertNotIn("No PDF attachment found", out + err)
 
     def _import_with_duplicate_check(self, duplicate=None, error=None):
-        from zotero_pdf_text.bibtex import ConnectorImportResult
         from zotero_pdf_text.pre_write_checks import PreWriteCheckUnavailable
 
-        import_result = ConnectorImportResult(
-            ok=True, doi="10.1000/example", item_type="journalArticle", title="A Paper", error="",
-            connector_endpoint="http://x", item_key="NEWITEM1",
-        )
+        import_result = self._result()
         out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
             config_path = self._config(Path(tmp))
@@ -571,7 +591,7 @@ class ImportDoiAndFindPdfCliTests(unittest.TestCase):
                     return_value=duplicate,
                     side_effect=PreWriteCheckUnavailable(error) if error else None,
                 ),
-                patch("zotero_pdf_text.cli.import_doi_via_connector", return_value=import_result) as importer,
+                patch("zotero_pdf_text.cli.import_doi", return_value=import_result) as importer,
                 redirect_stdout(out),
                 redirect_stderr(err),
             ):
@@ -1376,6 +1396,7 @@ class SearchCliTests(unittest.TestCase):
             Path("unused.sqlite"), "topic", limit=10, search_mode="any_terms",
             author=None, title=None, citation_key=None, year_from=None, year_to=None, near_distance=None,
             stemming=False,
+            sections=None,
         )
         self.assertEqual(json.loads(output.getvalue()), {"search_mode": "any_terms", "no_results": True, "results": []})
 

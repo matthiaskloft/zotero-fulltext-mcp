@@ -26,12 +26,11 @@ from .bibtex import (
     check_better_bibtex,
     export_bibtex_entries,
     find_available_pdf_for_item,
-    find_item_key_via_connector,
-    import_doi_via_connector,
     link_local_pdf,
     list_file_attachments,
 )
 from .pre_write_checks import PreWriteCheckUnavailable, check_doi_duplicate, check_existing_pdf
+from .doi_import import import_doi
 from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
 from .artifacts import (
     ArtifactError,
@@ -59,8 +58,10 @@ from .fts import (
     index_statistics,
     get_fulltext,
     StemmingUnavailableError,
+    SectionsUnavailableError,
     search_fts,
 )
+from .sections import SECTION_ROLES
 from .ingestion import dry_run_ingest, ingest_approved
 from .zotero_db import SnapshotUnsafeError, SnapshotUnstableError, snapshot_for_reading
 from .zotero_metadata import with_zotero_metadata
@@ -429,6 +430,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Match English word forms (model, models, modeling) using the stemmed index.",
     )
+    search.add_argument(
+        "--sections",
+        nargs="+",
+        choices=SECTION_ROLES,
+        default=None,
+        help=(
+            "Only hits in these section roles; with references, the query matches body text only. "
+            "'--sections references' finds papers citing a work; "
+            "'--sections front_matter body appendix' leaves reference lists out."
+        ),
+    )
     search.add_argument("--limit", type=int, default=10, help="Maximum results.")
     search.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
     fulltext = subparsers.add_parser("get-fulltext", help="Fetch bounded converted full text for one attachment.")
@@ -735,9 +747,11 @@ def build_parser() -> argparse.ArgumentParser:
     import_doi = subparsers.add_parser(
         "import-doi",
         help=(
-            "Add a reference to Zotero by DOI via the Zotero connector (no plugins required). "
-            "Checks for an existing item first, live through debug-bridge when available, else "
-            "a verified copy of zotero.sqlite; refuses to import if neither can be read."
+            "Add a reference to Zotero by DOI: fetches the record from doi.org and has Zotero's own "
+            "import translators save it through the connector (no plugins required). The item goes "
+            "into the collection selected in Zotero's window (My Library only), or into --collection. "
+            "Checks for an existing item first, live when possible, else a verified copy of "
+            "zotero.sqlite; refuses to import if none can be read."
         ),
     )
     import_doi.add_argument("--doi", required=True, help="DOI to import (e.g. 10.1037/xge0001375).")
@@ -756,6 +770,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--debug-bridge-token",
         default="",
         help="debug-bridge Bearer token (overrides ZOTERO_DEBUG_BRIDGE_TOKEN env var).",
+    )
+    import_doi.add_argument(
+        "--collection",
+        default=None,
+        help=(
+            "Put the new item into this collection of My Library: its path as Parent/Child, or its "
+            "name if unique. Checked before anything is written. Zotero's window then shows it."
+        ),
     )
     import_doi.add_argument(
         "--with-pdf",
@@ -1094,7 +1116,7 @@ def _print_provenance_apply(payload: dict[str, object]) -> None:
 
 # Keys certain enough to attach a PDF to: the created item itself, the item the duplicate check
 # found by DOI, or a connector lookup filtered by the same DOI. Not "ambiguous", never null.
-_PDF_CHAIN_KEY_SOURCES = {"created_item", "already_in_library", "connector_lookup"}
+_PDF_CHAIN_KEY_SOURCES = {"created_item", "already_in_library"}
 
 
 def _import_doi_attach_pdf(args: argparse.Namespace, report: dict[str, object]) -> int:
@@ -1439,8 +1461,11 @@ def main(argv: list[str] | None = None) -> int:
                 year_to=args.year_to,
                 near_distance=args.near_distance,
                 stemming=args.stemming,
+                sections=args.sections,
             )
-        except (ArtifactError, IndexSchemaUnsupportedError, StemmingUnavailableError, ValueError) as exc:
+        except (
+            ArtifactError, IndexSchemaUnsupportedError, StemmingUnavailableError, SectionsUnavailableError, ValueError
+        ) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         if args.json:
@@ -1463,6 +1488,7 @@ def main(argv: list[str] | None = None) -> int:
                         ("citation_key", args.citation_key),
                         ("year_from", args.year_from),
                         ("year_to", args.year_to),
+                        ("sections", ",".join(args.sections) if args.sections else None),
                     )
                     if value is not None and str(value).strip()
                 },
@@ -1760,7 +1786,6 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(write_plan_status(args.plan), ensure_ascii=False, indent=2))
             return 0
     if args.command == "import-doi":
-        import time
         if args.pdf_url and not args.with_pdf:
             parser.error("--pdf-url requires --with-pdf")
         config = load_config(args.config)
@@ -1807,50 +1832,63 @@ def main(argv: list[str] | None = None) -> int:
                 "key": existing_key,
                 "duplicate_check": duplicate_check,
             }
+            if args.collection:
+                existing_report["collection_note"] = (
+                    "--collection was not applied: the item was already in the library, so nothing was imported."
+                )
             if not args.with_pdf:
                 print(json.dumps(existing_report, ensure_ascii=False, indent=2))
                 return 0
             existing_report.update({"key_source": "already_in_library", "item_type": None, "title": None})
             return _import_doi_attach_pdf(args, existing_report)
 
-        import_result = import_doi_via_connector(
+        import_result = import_doi(
             doi,
             connector_endpoint=args.connector_endpoint,
-            debug_bridge_endpoint=args.debug_bridge_endpoint,
-            debug_bridge_token=args.debug_bridge_token,
+            collection=args.collection,
+            local_api_endpoint=args.connector_endpoint.rstrip("/") + "/api",
         )
-        if not import_result.ok:
+        if import_result.outcome == "unknown":
+            # A read, never a second import: did Zotero save the item after all?
+            failed_report = import_result.to_dict()
+            try:
+                found = check_doi_duplicate(
+                    doi, config.zotero_sqlite,
+                    debug_bridge_endpoint=args.debug_bridge_endpoint,
+                    debug_bridge_token=args.debug_bridge_token,
+                )
+            except PreWriteCheckUnavailable as exc:
+                failed_report["lookup_error"] = str(exc)
+            else:
+                failed_report["found_key"] = found["key"]
+                failed_report["found_live"] = found["live"]
+            print(json.dumps(failed_report, ensure_ascii=False, indent=2), file=sys.stderr)
+            return 1
+        if import_result.outcome not in {"imported", "ambiguous"}:
             print(json.dumps(import_result.to_dict(), ensure_ascii=False, indent=2), file=sys.stderr)
             return 1
 
-        # The debug-bridge path reports the created item's key. The connector fallback returns 201
-        # with no body, so poll the connector REST API (live in-process data, no SQLite WAL lag) for
-        # an item whose DOI matches -- weaker evidence than the created item itself, hence key_source.
-        # A translator that created several items leaves the key ambiguous: report them all instead.
         new_key: str | None = import_result.item_key or None
-        key_source: str | None = "created_item" if new_key else None
-        if len(import_result.item_keys) > 1:
-            key_source = "ambiguous"
-        elif not new_key:
-            for _ in range(5):
-                time.sleep(1)
-                new_key = find_item_key_via_connector(
-                    doi, title_hint=import_result.title, connector_endpoint=args.connector_endpoint
-                )
-                if new_key:
-                    key_source = "connector_lookup"
-                    break
-
+        key_source: str | None = "created_item" if new_key else "ambiguous"
         imported_report: dict[str, object] = {
             "status": "imported",
-            "doi": doi,
+            "doi": import_result.doi,
             "title": import_result.title,
             "item_type": import_result.item_type,
             "key": new_key,
             "key_source": key_source,
             "keys": import_result.item_keys,
+            "translator": import_result.translator,
+            "save_target": import_result.save_target,
             "duplicate_check": duplicate_check,
         }
+        if import_result.warnings:
+            imported_report["warnings"] = import_result.warnings
+        if not import_result.ok:
+            imported_report["error"] = import_result.error
+            imported_report["message"] = import_result.message
+            print(json.dumps(imported_report, ensure_ascii=False, indent=2))
+            return 1
         if args.with_pdf:
             return _import_doi_attach_pdf(args, imported_report)
         print(json.dumps(imported_report, ensure_ascii=False, indent=2))
@@ -2514,6 +2552,8 @@ def _print_search_results(
         print(f"   keys: parent={data['zotero_parent_key']} attachment={data['zotero_attachment_key']}")
         print(f"   citation_key: {data['citation_key']}")
         print(f"   score: {data['score']} chunk={data['chunk_index']} chars={data['start_char']}-{data['end_char']}")
+        if data.get("section_role"):
+            print(f"   section: {data['section_role']}")
         print(f"   extraction: {data['extraction_tool']} confidence={data['classification']}/{data['identity_status']}")
         print(f"   snippet: {data['snippet']}")
         print(f"   markdown: {data['markdown_path']}")
@@ -2568,22 +2608,34 @@ def _print_index_statistics(report: IndexStatistics) -> None:
     print("")
     print(str(report["scope_note"]))
     print(f"Records with Zotero fields: {report['zotero_metadata_populated']} of {report['records']}")
-    # schema_current also covers the stemmed search table and search normalization, which a plain
-    # rebuild adds without touching Zotero; only missing fields or scores need the metadata refresh.
+    section_roles = bool(report.get("section_roles", True))
+    if section_roles:
+        print("chunks_by_section_role:")
+        for key, count in sorted(dict(report.get("chunks_by_section_role") or {}).items()):
+            print(f"- {key}: {count}")
+        print(f"Records with a detected reference list: {report.get('records_with_references', 0)}")
+        print(
+            "Records with a low-confidence section candidate kept as body: "
+            f"{report.get('records_with_low_confidence_sections', 0)}"
+        )
+    # schema_current also covers the stemmed search table, chunk section roles and search
+    # normalization, which a plain rebuild adds without touching Zotero; only missing fields or
+    # scores need the metadata refresh.
     stemmed_search = bool(report.get("stemmed_search", True))
     search_normalization = bool(report.get("search_normalization", True))
+    plain_rebuild = not stemmed_search or not section_roles or not search_normalization
     fields_stale = report["zotero_metadata_populated"] < report["records"] or (
-        not report["schema_current"] and stemmed_search and search_normalization
+        not report["schema_current"] and not plain_rebuild
     )
     if fields_stale:
         print(
             "Some records lack stored Zotero fields or extraction-quality scores; run "
             "'zotero-pdf-text rebuild-index --refresh-zotero-metadata' to add them."
         )
-    elif not stemmed_search:
+    elif missing := [name for name, ok in (("--stemming", stemmed_search), ("--sections", section_roles)) if not ok]:
         print(
-            "This index predates stemmed search; run 'zotero-pdf-text rebuild-index' to enable "
-            "--stemming (no Zotero metadata refresh needed)."
+            "This index predates stemmed search or section roles; run 'zotero-pdf-text "
+            f"rebuild-index' to enable {' and '.join(missing)} (no Zotero metadata refresh needed)."
         )
     if not fields_stale and not search_normalization:
         print(

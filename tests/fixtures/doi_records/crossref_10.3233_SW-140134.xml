@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doi_records>
+  <doi_record owner="10.1177" timestamp="2026-05-01 05:22:35">
+    <crossref>
+      <journal>
+        <journal_metadata>
+          <full_title>Semantic Web</full_title>
+          <issn media_type="print">15700844</issn>
+        </journal_metadata>
+        <journal_issue>
+          <publication_date media_type="print">
+            <year>2015</year>
+          </publication_date>
+          <journal_volume>
+            <volume>6</volume>
+          </journal_volume>
+          <issue>2</issue>
+        </journal_issue>
+        <journal_article>
+          <titles>
+            <title>DBpedia – A large-scale, multilingual knowledge base extracted from Wikipedia</title>
+          </titles>
+          <contributors>
+            <person_name contributor_role="author" sequence="first">
+              <given_name>Jens</given_name>
+              <surname>Lehmann</surname>
+              <affiliation>University of Leipzig, Institute of Computer Science, AKSW Group, Augustusplatz 10, D-04009 Leipzig, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Robert</given_name>
+              <surname>Isele</surname>
+              <affiliation>Brox IT-Solutions GmbH, An der Breiten Wiese 9, D-30625 Hannover, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Max</given_name>
+              <surname>Jakob</surname>
+              <affiliation>Neofonie GmbH, Robert-Koch-Platz 4, D-10115 Berlin, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Anja</given_name>
+              <surname>Jentzsch</surname>
+              <affiliation>Hasso-Plattner-Institute for IT-Systems Engineering, Prof.-Dr.-Helmert-Str. 2-3, D-14482 Potsdam, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Dimitris</given_name>
+              <surname>Kontokostas</surname>
+              <affiliation>University of Leipzig, Institute of Computer Science, AKSW Group, Augustusplatz 10, D-04009 Leipzig, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Pablo N.</given_name>
+              <surname>Mendes</surname>
+              <affiliation>Kno.e.sis – Ohio Center of Excellence in Knowledge-enabled Computing, Wright State University, Dayton, USA. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Sebastian</given_name>
+              <surname>Hellmann</surname>
+              <affiliation>University of Leipzig, Institute of Computer Science, AKSW Group, Augustusplatz 10, D-04009 Leipzig, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Mohamed</given_name>
+              <surname>Morsey</surname>
+              <affiliation>University of Leipzig, Institute of Computer Science, AKSW Group, Augustusplatz 10, D-04009 Leipzig, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Patrick</given_name>
+              <surname>van Kleef</surname>
+              <affiliation>OpenLink Software, 10 Burlington Mall Road, Suite 265, Burlington, MA 01803, USA. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Sören</given_name>
+              <surname>Auer</surname>
+              <affiliation>University of Leipzig, Institute of Computer Science, AKSW Group, Augustusplatz 10, D-04009 Leipzig, Germany. E-mail: author@example.org</affiliation>
+              <affiliation>Enterprise Information Systems, Universität Bonn &amp; Fraunhofer IAIS, Römerstraße 164, D-53117 Bonn, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+            <person_name contributor_role="author" sequence="additional">
+              <given_name>Christian</given_name>
+              <surname>Bizer</surname>
+              <affiliation>University of Mannheim, Research Group Data and Web Science, B6-26, D-68159 Mannheim, Germany. E-mail: author@example.org</affiliation>
+            </person_name>
+          </contributors>
+          <publication_date media_type="print">
+            <year>2015</year>
+          </publication_date>
+          <pages>
+            <first_page>167</first_page>
+            <last_page>195</last_page>
+          </pages>
+          <doi_data>
+            <doi>10.3233/SW-140134</doi>
+            <resource>https://journals.sagepub.com/doi/full/10.3233/SW-140134</resource>
+            <collection property="country-based">
+              <item country="CN">
+                <resource>https://sage.cnpereading.com/doi/10.3233/SW-140134</resource>
+              </item>
+            </collection>
+            <collection property="crawler-based">
+              <item crawler="iParadigms">
+                <resource>https://content.iospress.com/download?id=10.3233/SW-140134</resource>
+              </item>
+            </collection>
+          </doi_data>
+        </journal_article>
+      </journal>
+    </crossref>
+  </doi_record>
+</doi_records>
