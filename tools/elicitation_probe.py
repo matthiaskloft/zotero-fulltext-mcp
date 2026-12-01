@@ -124,8 +124,12 @@ def create_probe(log_path: Path, form_timeout: float) -> FastMCP:
     ) -> dict[str, Any]:
         """Open one approval form with a boolean per row and record how the client answers.
 
-        ``minimal`` sends the hand-reduced schema instead of the SDK's pydantic one.
+        ``minimal`` sends the hand-reduced schema instead of the SDK's pydantic one. It cannot be
+        combined with ``optional_field``: the reduced schema has no way to express ``bool | None``,
+        so the field would go out untyped and the result would not measure optional support.
         """
+        if minimal and optional_field:
+            raise ValueError("optional_field cannot be combined with minimal")
         rows = max(1, min(rows, MAX_ROWS))
         common = {
             "client": client_info(ctx),
