@@ -1,3 +1,5 @@
+import json
+import os
 import logging
 import tempfile
 import unittest
@@ -174,3 +176,130 @@ class DryRunTests(unittest.TestCase):
                 self.assertIn("Finished dry-run mapper", log)
                 # Deleting the log fails on Windows while a handler still holds it open.
                 (run_dir / "run.log").unlink()
+
+
+def _record(key: str, zotero_path: str | None, *, content_type: str = "application/pdf", link_mode: int = 2):
+    return AttachmentRecord(
+        attachment_item_id=hash(key) % 10_000,
+        attachment_key=key,
+        parent_item_id=1,
+        parent_key=f"P{key}",
+        link_mode=link_mode,
+        content_type=content_type,
+        zotero_path=zotero_path,
+        item_type="journalArticle",
+        title=f"Title {key}",
+        doi="",
+        citation_key="",
+        year="2024",
+        venue="",
+        creators=[],
+        creator_surnames=[],
+    )
+
+
+class LinkReportTests(unittest.TestCase):
+    """build_link_rows: PDF links with no file behind them, kept out of mapping_report (#134 WP1)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / "lib"
+        self.root.mkdir()
+        self.config = ProjectConfig(self.root, self.root, self.root, self.base / "out")
+
+    def classify(self, *records, mapping_rows=()):
+        from zotero_pdf_text.mapper import build_link_rows
+
+        return {row.zotero_attachment_key: row.classification for row in build_link_rows(self.config, list(records), list(mapping_rows))}
+
+    def test_path_kind_is_decided_from_the_string_alone(self):
+        from zotero_pdf_text.mapper import link_path_kind
+
+        self.assertEqual(link_path_kind("attachments:sub/a.pdf"), "attachments_relative")
+        self.assertEqual(link_path_kind(r"C:\Users\someone\a.pdf"), "windows_absolute")
+        self.assertEqual(link_path_kind("D:/papers/a.pdf"), "windows_absolute")
+        self.assertEqual(link_path_kind("/home/someone/a.pdf"), "posix_absolute")
+        for out_of_scope in ("storage:a.pdf", "", "a.pdf", "https://example.com/a.pdf"):
+            self.assertIsNone(link_path_kind(out_of_scope))
+
+    def test_missing_and_foreign_links_are_classified(self):
+        (self.root / "present.pdf").write_bytes(b"%PDF")
+        outside = self.base / "elsewhere"
+        rows = self.classify(
+            _record("REL", "attachments:gone/paper.pdf"),
+            _record("INSIDE", str(self.root / "sub" / "gone.pdf")),
+            _record("OUTSIDE", str(outside / "gone.pdf")),
+            _record("PRESENT", "attachments:present.pdf"),
+        )
+        self.assertEqual(rows, {"REL": "missing_link", "INSIDE": "missing_link", "OUTSIDE": "foreign_path"})
+
+    def test_root_prefix_is_not_inside(self):
+        sibling = self.base / "lib2" / "gone.pdf"
+        self.assertEqual(self.classify(_record("SIB", str(sibling))), {"SIB": "foreign_path"})
+
+    def test_other_os_family_paths_are_foreign_without_a_lookup(self):
+        other = "/home/someone/paper.pdf" if os.name == "nt" else r"C:\Users\someone\paper.pdf"
+        with patch("zotero_pdf_text.mapper.Path.is_file", side_effect=AssertionError("looked up")):
+            self.assertEqual(self.classify(_record("OTHER", other)), {"OTHER": "foreign_path"})
+
+    def test_storage_url_empty_and_non_pdf_links_are_out_of_scope(self):
+        rows = self.classify(
+            _record("STORED", "storage:paper.pdf", link_mode=0),
+            _record("URL", None, link_mode=3),
+            _record("EMPTY", ""),
+            _record("EPUB", "attachments:book.epub", content_type="application/epub+zip"),
+        )
+        self.assertEqual(rows, {})
+
+    def test_record_matched_by_basename_fallback_is_not_reported(self):
+        moved = self.root / "moved" / "paper.pdf"
+        moved.parent.mkdir()
+        moved.write_bytes(b"%PDF")
+        source = SourceFile(path=moved, suffix=".pdf", size=4, modified="2026-12-01T12:00:00", sha256="abc")
+        record = _record("MOVED", "attachments:old/paper.pdf")
+        with patch("zotero_pdf_text.mapper.extract_early_text", return_value=("", 1)):
+            mapping_rows = build_mapping_rows(self.config, [record], [source], [])
+        self.assertEqual(mapping_rows[0].mapping_method, "basename_fallback")
+        self.assertEqual(self.classify(record, mapping_rows=mapping_rows), {})
+
+
+class LinkReportDryRunTests(unittest.TestCase):
+    def test_dead_links_leave_the_mapping_report_unchanged(self):
+        import contextlib
+        import sqlite3
+
+        from test_end_to_end import FIRST, Library
+
+        from zotero_pdf_text.config import load_config
+        from zotero_pdf_text.mapper import run_dry_run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Library(Path(tmp))
+            library.add(FIRST)
+            config = load_config(library.config_path)
+            before = run_dry_run(config)
+
+            foreign = "/home/someone/gone.pdf" if os.name == "nt" else r"C:\Users\someone\gone.pdf"
+            with contextlib.closing(sqlite3.connect(library.root / "zotero.sqlite")) as con, con:
+                for item_id, key, path in (
+                    (101, "DEADREL1", "attachments:gone.pdf"),
+                    (102, "FOREIGN1", foreign),
+                ):
+                    con.execute("INSERT INTO items VALUES (?, ?, 2)", (item_id, key))
+                    con.execute("INSERT INTO itemAttachments VALUES (?, 1, 2, 'application/pdf', ?)", (item_id, path))
+            after = run_dry_run(config)
+
+            for name in ("mapping_report.jsonl", "mapping_report.csv"):
+                self.assertEqual((before / name).read_bytes(), (after / name).read_bytes(), name)
+            links = [json.loads(line) for line in (after / "link_report.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(
+                [(row["zotero_attachment_key"], row["classification"]) for row in links],
+                [("FOREIGN1", "foreign_path"), ("DEADREL1", "missing_link")],
+            )
+            summary = (after / "summary.md").read_text(encoding="utf-8")
+            self.assertIn("- `missing_link`: 1", summary)
+            self.assertIn("- `foreign_path`: 1", summary)
+            self.assertEqual((before / "link_report.jsonl").read_text(encoding="utf-8"), "")
+            self.assertTrue((before / "link_report.csv").read_text(encoding="utf-8-sig").startswith("classification,"))

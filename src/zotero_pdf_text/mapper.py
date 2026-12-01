@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -71,6 +72,31 @@ class MappingRow:
     error: str
 
 
+LINK_CLASSIFICATIONS = ("missing_link", "foreign_path")
+
+
+@dataclass
+class LinkRow:
+    """A Zotero PDF link that points at no file on this machine.
+
+    Kept out of ``mapping_report``: every row there stands for a file on disk, and several readers
+    of that report act on any row with an attachment key.
+    """
+
+    classification: str
+    path_kind: str
+    link_basename: str
+    zotero_attachment_key: str
+    zotero_parent_key: str
+    link_mode: int | None
+    item_type: str
+    title: str
+    year: str
+    doi: str
+    citation_key: str
+    zotero_path: str
+
+
 def run_dry_run(config: ProjectConfig) -> Path:
     run_dir = new_run_dir(config.output_root, "dry-run")
     with _run_log(run_dir / "run.log"):
@@ -85,7 +111,8 @@ def run_dry_run(config: ProjectConfig) -> Path:
         logger.info("Found %s PDFs and %s EPUBs", len(pdf_sources), len(epub_sources))
 
         rows = build_mapping_rows(config, records, pdf_sources, epub_sources)
-        _write_reports(run_dir, rows, config, records)
+        link_rows = build_link_rows(config, records, rows)
+        _write_reports(run_dir, rows, config, records, link_rows)
         logger.info("Finished dry-run mapper")
     return run_dir
 
@@ -134,6 +161,86 @@ def build_mapping_rows(
         rows.append(_unsupported_row(source))
 
     return rows
+
+
+def build_link_rows(
+    config: ProjectConfig,
+    records: list[AttachmentRecord],
+    mapping_rows: list[MappingRow],
+) -> list[LinkRow]:
+    """Report PDF links that resolve to no file and were not matched to a file by any method.
+
+    ``missing_link``: an ``attachments:`` path, or an absolute path inside ``linked_attachments``,
+    with no file behind it. ``foreign_path``: an absolute path outside ``linked_attachments`` with
+    no file behind it, including any path written for the other OS family, which is never looked
+    up. A readable absolute path outside the root is a normal source and maps as before. Records
+    matched by basename or filename metadata are not reported. ``storage:`` paths, linked URLs,
+    empty paths and EPUB links are out of scope.
+    """
+    matched = {row.zotero_attachment_key for row in mapping_rows if row.zotero_attachment_key}
+    link_rows: list[LinkRow] = []
+    for record in records:
+        if not _is_pdf_record(record) or record.attachment_key in matched:
+            continue
+        zotero_path = record.zotero_path or ""
+        kind = link_path_kind(zotero_path)
+        if kind is None:
+            continue
+        classification = _link_problem(zotero_path, kind, config.linked_attachments)
+        if classification is None:
+            continue
+        link_rows.append(
+            LinkRow(
+                classification=classification,
+                path_kind=kind,
+                link_basename=_record_basename(record),
+                zotero_attachment_key=record.attachment_key,
+                zotero_parent_key=record.parent_key or "",
+                link_mode=record.link_mode,
+                item_type=record.item_type or "",
+                title=record.title or "",
+                year=record.year or "",
+                doi=record.doi or "",
+                citation_key=record.citation_key or "",
+                zotero_path=zotero_path,
+            )
+        )
+    return sorted(link_rows, key=lambda row: (row.classification, row.zotero_attachment_key))
+
+
+def link_path_kind(zotero_path: str) -> str | None:
+    """Classify a stored Zotero path by its form alone, without touching the filesystem."""
+    if zotero_path.startswith("attachments:"):
+        return "attachments_relative"
+    if re.match(r"^[A-Za-z]:[\\/]", zotero_path):
+        return "windows_absolute"
+    if zotero_path.startswith("/"):
+        return "posix_absolute"
+    return None
+
+
+_NATIVE_ABSOLUTE_KIND = "windows_absolute" if os.name == "nt" else "posix_absolute"
+
+
+def _link_problem(zotero_path: str, kind: str, linked_root: Path) -> str | None:
+    if kind not in {"attachments_relative", _NATIVE_ABSOLUTE_KIND}:
+        # Written on the other OS family: on Windows a POSIX path would resolve against the
+        # current drive, and on POSIX a drive-letter path is a relative filename.
+        return "foreign_path"
+    path = resolve_attachment_paths(zotero_path, linked_root)[0]
+    try:
+        if path.is_file():
+            return None
+    except OSError:
+        return None
+    if kind == "attachments_relative" or _is_inside(path, linked_root):
+        return "missing_link"
+    return "foreign_path"
+
+
+def _is_inside(path: Path, root: Path) -> bool:
+    candidate, base = _norm_path(path), _norm_path(root).rstrip("\\/")
+    return candidate == base or candidate.startswith(base + os.sep)
 
 
 def _list_sources(root: Path, suffix: str) -> list[SourceFile]:
@@ -489,7 +596,9 @@ def _write_reports(
     rows: list[MappingRow],
     config: ProjectConfig,
     records: list[AttachmentRecord],
+    link_rows: list[LinkRow] | None = None,
 ) -> None:
+    link_rows = link_rows or []
     csv_path = run_dir / "mapping_report.csv"
     jsonl_path = run_dir / "mapping_report.jsonl"
     fieldnames = list(asdict(rows[0]).keys()) if rows else [field.name for field in MappingRow.__dataclass_fields__.values()]
@@ -501,10 +610,29 @@ def _write_reports(
     with jsonl_path.open("w", encoding="utf-8", newline="\n") as handle:
         for row in rows:
             handle.write(json.dumps(asdict(row), ensure_ascii=False) + "\n")
-    _write_summary(run_dir / "summary.md", rows, config, records)
+    _write_link_report(run_dir, link_rows)
+    _write_summary(run_dir / "summary.md", rows, config, records, link_rows)
 
 
-def _write_summary(path: Path, rows: list[MappingRow], config: ProjectConfig, records: list[AttachmentRecord]) -> None:
+def _write_link_report(run_dir: Path, link_rows: list[LinkRow]) -> None:
+    fieldnames = [field.name for field in LinkRow.__dataclass_fields__.values()]
+    with (run_dir / "link_report.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in link_rows:
+            writer.writerow(asdict(row))
+    with (run_dir / "link_report.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
+        for row in link_rows:
+            handle.write(json.dumps(asdict(row), ensure_ascii=False) + "\n")
+
+
+def _write_summary(
+    path: Path,
+    rows: list[MappingRow],
+    config: ProjectConfig,
+    records: list[AttachmentRecord],
+    link_rows: list[LinkRow] | None = None,
+) -> None:
     counts: dict[str, int] = {}
     for row in rows:
         counts[row.classification] = counts.get(row.classification, 0) + 1
@@ -525,6 +653,11 @@ def _write_summary(path: Path, rows: list[MappingRow], config: ProjectConfig, re
     ]
     for name in sorted(counts):
         lines.append(f"- `{name}`: {counts[name]}")
+    link_counts = dict.fromkeys(LINK_CLASSIFICATIONS, 0)
+    for link_row in link_rows or []:
+        link_counts[link_row.classification] += 1
+    lines.extend(["", "## Link Problems", "", "Zotero PDF links with no file behind them (`link_report.csv`):", ""])
+    lines.extend(f"- `{name}`: {link_counts[name]}" for name in LINK_CLASSIFICATIONS)
     lines.extend(
         [
             "",
