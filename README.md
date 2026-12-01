@@ -241,6 +241,18 @@ assistant open Zotero itself (the `start_zotero` tool) instead of asking you to;
 `--zotero-exe PATH` if Zotero is not installed in the default location. The debug bridge is
 used by the CLI and does not need to be registered as an MCP server.
 
+Add `--enable-annotations` to let your assistant search your own highlights, underlines and
+notes from Zotero's PDF reader (the `search_annotations` and `get_annotations` tools). They are
+copied from a read-only copy of your Zotero database into a store beside the index, so run this
+first and again whenever you want new annotations to show up:
+
+```powershell
+& $python -m zotero_pdf_text refresh-annotations --config $config
+```
+
+`rebuild-index` and `update-index` take `--refresh-annotations` to do the same after publishing.
+Your comments are private notes: the assistant reads them only when this flag is on.
+
 For registration updates, optional OCR tools, and client configuration details, see
 [Advanced setup](docs/advanced-setup.md).
 
@@ -253,6 +265,7 @@ Try asking your assistant:
 - “Read the methods section of the paper with citation key `smith2024`.”
 - “Do I have the paper with DOI 10.1000/xyz123 indexed? Summarize its sample.”
 - “Export the BibTeX entries for the papers we used.”
+- “Which passages did I highlight in yellow about attrition?” (needs `--enable-annotations`)
 
 Read the retrieved passages before relying on an answer. PDF extraction can lose equations
 or misread scanned pages; equations that converted as images stay viewable through
@@ -281,8 +294,9 @@ check Zotero before retrying: it may already have made the change. See
 [Adding papers and attaching PDFs](docs/debug-bridge-setup.md#adding-papers-and-attaching-pdfs)
 for local-file and direct-PDF-URL workflows.
 
-This server focuses on full-text search. For live collections, notes, and metadata editing,
-you can pair it with a separate Zotero metadata MCP server; that is optional for this setup.
+This server focuses on full-text search, plus your PDF annotations when enabled. For live
+collections, notes, and metadata editing, you can pair it with a separate Zotero metadata MCP
+server; that is optional for this setup.
 
 Marker-based whole-paper reconversion has been removed, including the `[marker]` extra,
 `reconvert-math` and `--enable-reconvert`. Existing conversions remain readable. If an older MCP

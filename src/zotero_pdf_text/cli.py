@@ -32,6 +32,7 @@ from .bibtex import (
 from .pre_write_checks import PreWriteCheckUnavailable, check_doi_duplicate, check_existing_pdf
 from .doi_import import import_doi
 from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
+from .annotations import refresh_annotation_store
 from .artifacts import (
     ArtifactError,
     ManagedIndexMissingError,
@@ -86,6 +87,7 @@ from .output_status import output_status
 from . import index_repair, provenance_reconvert
 from .mapper import run_dry_run
 from .mcp_contract import (
+    ANNOTATION_MCP_TOOL_NAMES,
     BIBTEX_MCP_TOOL_NAME,
     DEFAULT_MCP_TOOL_NAMES,
     RETRY_TIMEOUT_MCP_TOOL_NAMES,
@@ -158,6 +160,25 @@ REFRESH_METADATA_HELP = (
     "from a read-only copy of the Zotero database into the staged records. No reconversion; "
     "Zotero and PDFs are not modified. Needs a config that resolves the Zotero data directory."
 )
+REFRESH_ANNOTATIONS_FLAG_HELP = (
+    "After publishing, also run refresh-annotations: copy Zotero's PDF highlights and notes into "
+    "the annotation store beside the index. A failure here is reported but does not undo the "
+    "publication. Needs a config that resolves the Zotero data directory."
+)
+
+
+def _refresh_annotations(args: argparse.Namespace, index_root: Path) -> dict[str, object]:
+    """Refresh the annotation store; on failure, a reason instead of an exception.
+
+    The config is loaded only here, so rebuild-index and update-index without the flag keep
+    working with --output-root alone and no Zotero installed.
+    """
+    try:
+        config_path = args.config if args.config is not None else resolve_config_path()
+        summary = refresh_annotation_store(load_config(config_path).zotero_sqlite, index_root)
+    except (OSError, ValueError) + REFRESH_ERRORS as exc:
+        return {"error": f"Annotations were not refreshed: {exc}"}
+    return summary.to_dict()
 
 
 # What a metadata refresh can raise from the Zotero snapshot, the database copy or the config.
@@ -365,6 +386,22 @@ def build_parser() -> argparse.ArgumentParser:
     rebuild_index.add_argument("--chunk-chars", type=int, default=None, help="Maximum characters per searchable chunk.")
     rebuild_index.add_argument("--overlap-chars", type=int, default=None, help="Characters of overlap between chunks.")
     rebuild_index.add_argument("--refresh-zotero-metadata", action="store_true", help=REFRESH_METADATA_HELP)
+    rebuild_index.add_argument("--refresh-annotations", action="store_true", help=REFRESH_ANNOTATIONS_FLAG_HELP)
+    refresh_annotations = subparsers.add_parser(
+        "refresh-annotations",
+        help=(
+            "Read Zotero's PDF annotations (highlights, underlines, notes) from a read-only copy "
+            "of the Zotero database into the annotation store beside the index. Writes nothing "
+            "to Zotero or PDFs."
+        ),
+    )
+    refresh_annotations.add_argument("--config", type=Path, default=None, help="Path to project config JSON. Default: resolved for this machine.")
+    refresh_annotations.add_argument(
+        "--output-root",
+        type=Path,
+        default=None,
+        help="Explicit output root whose index folder receives the store, instead of the config's output_root.",
+    )
     update_index = subparsers.add_parser(
         "update-index",
         help=(
@@ -374,6 +411,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     update_index.add_argument("--config", type=Path, default=None, help="Path to project config JSON. Default: resolved for this machine.")
     update_index.add_argument("--refresh-zotero-metadata", action="store_true", help=REFRESH_METADATA_HELP)
+    update_index.add_argument("--refresh-annotations", action="store_true", help=REFRESH_ANNOTATIONS_FLAG_HELP)
     update_index.add_argument(
         "--output-root",
         type=Path,
@@ -1023,6 +1061,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable the MCP start_zotero tool, so an assistant can open Zotero instead of asking you to.",
     )
     install_mcp.add_argument(
+        "--enable-annotations",
+        action="store_true",
+        help=(
+            "Enable the MCP search_annotations and get_annotations tools, which read your Zotero "
+            "highlights and notes from the store refresh-annotations writes."
+        ),
+    )
+    install_mcp.add_argument(
         "--zotero-exe",
         type=Path,
         default=None,
@@ -1353,7 +1399,21 @@ def main(argv: list[str] | None = None) -> int:
             result["kept_from_current"] = kept
         if merge_stats is not None:
             result["zotero_metadata"] = {"matched": merge_stats.matched, "unmatched": merge_stats.unmatched}
+        if args.refresh_annotations:
+            result["annotations"] = _refresh_annotations(args, index_root)
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "refresh-annotations":
+        try:
+            _, index_root = _resolve_managed_root(args)
+        except (FileNotFoundError, KeyError, TypeError, ValueError, OSError) as exc:
+            print(f"Could not resolve an output root: {exc}", file=sys.stderr)
+            return 2
+        refreshed = _refresh_annotations(args, index_root)
+        if "error" in refreshed:
+            print(refreshed["error"], file=sys.stderr)
+            return 2
+        print(json.dumps(refreshed, ensure_ascii=False, indent=2))
         return 0
     if args.command == "update-index":
         try:
@@ -1396,6 +1456,8 @@ def main(argv: list[str] | None = None) -> int:
         result["skipped_records"] = skipped
         if merge_stats is not None:
             result["zotero_metadata"] = {"matched": merge_stats.matched, "unmatched": merge_stats.unmatched}
+        if args.refresh_annotations:
+            result["annotations"] = _refresh_annotations(args, index_root)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.command == "output-status":
@@ -2176,6 +2238,8 @@ def _install_mcp(args: argparse.Namespace) -> int:
         server_args.extend(["--bibtex-endpoint", args.bibtex_endpoint])
     if args.enable_zotero_launch:
         server_args.append("--enable-zotero-launch")
+    if args.enable_annotations:
+        server_args.append("--enable-annotations")
     if args.zotero_exe is not None:
         if not args.enable_zotero_launch:
             print("--zotero-exe requires --enable-zotero-launch.", file=sys.stderr)
@@ -2195,6 +2259,8 @@ def _install_mcp(args: argparse.Namespace) -> int:
         enabled_tools.extend(RETRY_TIMEOUT_MCP_TOOL_NAMES)
     if args.enable_zotero_launch:
         enabled_tools.append(ZOTERO_LAUNCH_MCP_TOOL_NAME)
+    if args.enable_annotations:
+        enabled_tools.extend(ANNOTATION_MCP_TOOL_NAMES)
     # Use json.dumps for every embedded string, not Python repr(): repr() renders a backslash
     # as two characters, but TOML single-quoted (literal) strings treat backslashes literally,
     # so repr() output silently doubles every backslash in a Windows path once TOML parses it.
