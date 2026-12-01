@@ -200,7 +200,57 @@ class TestCreate:
         result, script = _apply(tmp_path, origin, [_record("create_item", title="Maybe")])
         script.assert_not_called()
         assert result.via == "local_api" and result.auto_run_timed_out
-        assert "do not rerun" in result.instructions and result.results[-1].startswith("UNKNOWN:")
+        assert "do not rerun" in result.instructions and result.results[-1].startswith("UNKNOWN create_item:")
+
+    def test_unknown_outcome_marks_later_rows_not_run(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
+        fake, origin = zotero
+        fake.post_status = 500
+        result, _ = _apply(tmp_path, origin, [_record("create_item", title="Maybe"),
+                                              _record("create_item", title="Later"),
+                                              _record("trash_item", target={"zotero_parent_key": "ABCD2345"},
+                                                      risk="destructive")])
+        assert result.results[0].startswith("UNKNOWN create_item:")
+        assert result.results[1:] == ["NOT RUN create_item (row 2)", "NOT RUN trash_item (row 3)"]
+        assert len(fake.posts) == 1
+
+    def test_a_refused_create_is_an_error_row_and_the_run_goes_on(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+        fake.post_status = 401
+        fake.add("BINME234", itemType="book", title="Bin me")
+        result, _ = _apply(tmp_path, origin, [
+            _record("create_item", title="Refused"), _record("create_item", title="Refused"),
+            _record("trash_item", target={"zotero_parent_key": "BINME234"}, risk="destructive"),
+        ])
+        assert result.results[0].startswith("ERROR create_item:") and result.results[1].startswith("ERROR create_item:")
+        assert result.results[2] == "TRASHED BINME234" and not result.auto_run_timed_out
+
+    def test_only_stored_fields_count_for_later_rows(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
+        """DOI is invalid for book, so two books sharing a DOI are both created, as by the script."""
+        fake, origin = zotero
+        result, _ = _apply(tmp_path, origin, [
+            _record("create_item", title="Book one", doi="10.1007/978-1-4613-8643-8"),
+            _record("create_item", title="Book two", doi="10.1007/978-1-4613-8643-8"),
+        ])
+        assert sum(line.startswith("create_item: CREATED item ") for line in result.results) == 2
+
+    def test_rows_run_in_plan_order(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
+        """A rename by an earlier row makes a later create of that title a duplicate."""
+        fake, origin = zotero
+        fake.add("RENAMEME", itemType="journalArticle", title="Old")
+        fake.add("BINME234", itemType="journalArticle", title="Binned title")
+        result, _ = _apply(tmp_path, origin, [
+            _record("update_metadata", target={"zotero_parent_key": "RENAMEME"}, risk="medium", title="New"),
+            _record("create_item", title="New"),
+            _record("create_item", title="Old"),
+            _record("trash_item", target={"zotero_parent_key": "BINME234"}, risk="destructive"),
+            _record("create_item", title="Binned title"),
+        ])
+        assert result.results[:2] == ["UPDATED RENAMEME", "create_item: SKIP existing item RENAMEME"]
+        assert result.results[2].startswith("create_item: CREATED item ")
+        assert result.results[3] == "TRASHED BINME234"
+        assert result.results[4].startswith("create_item: CREATED item ")
 
 
 class TestUpdateAndTrash:

@@ -873,7 +873,9 @@ On Zotero 10 with write access granted (`zotero-local-api authorize`, below), `a
 through Zotero's local API when every approved row is `create_item` with supplied metadata,
 `update_metadata` or `trash_item`. It then reports `via: "local_api"` and one line per row in
 `results`, in the script's wording (`create_item: CREATED item <key>`, `SKIP existing item`,
-`UPDATED`, `TRASHED`, `MISSING`, `WARN`, `ERROR`); the script file is only an audit copy, and
+`UPDATED`, `TRASHED`, `MISSING`, `WARN`, `ERROR`, plus `UNKNOWN` and `NOT RUN` when a write got no
+answer and the run stopped). Rows run one at a time in plan order, as in the script. The script
+file is only an audit copy, and
 running it would apply the plan again. Any other plan (PDF operations, `metadata_strategy:
 "zotero_identifier"`, which needs Zotero's translators) runs through debug-bridge as before,
 and `local_api_error` says why. `--no-local-api` forces debug-bridge; `--no-auto-run` writes

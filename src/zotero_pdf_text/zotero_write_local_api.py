@@ -155,11 +155,13 @@ def _get_item(endpoint: str, key: str) -> dict[str, Any] | None:
 
 
 def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter) -> LocalApiApplyResult:
-    """Apply the plan's write specs (`zotero_write._js_spec`) in order; never raises for a row.
+    """Apply the plan's write specs (`zotero_write._js_spec`) one row at a time, in plan order.
 
-    Reads that fail before any write leave the plan unapplied (``error``). Once writing has
-    started, a row's refusal is an ``ERROR`` line and the run goes on; an ``unknown`` outcome
-    stops the run with ``outcome_unknown``.
+    As in the script, each row sees the library as the earlier rows left it: the duplicate check
+    knows items created, renamed or trashed by earlier rows, by the fields Zotero stored. Reads
+    that fail before any write leave the plan unapplied (``error``, no ``results``). A row Zotero
+    refuses gets an ``ERROR`` line and the run goes on. An ``unknown`` outcome stops the run with
+    ``outcome_unknown``; every later row gets a ``NOT RUN`` line.
     """
     out = LocalApiApplyResult()
     endpoint = writer.endpoint
@@ -169,76 +171,70 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
     except (zotero_local_api.LocalApiUnavailable, LocalApiWriteError, AttributeError, TypeError) as exc:
         out.error = f"could not read Zotero before writing: {exc}"
         return out
-    by_doi: dict[str, str] = {}
-    by_title: dict[str, str] = {}
+    # key -> (normalized DOI, normalized title) of every item that counts for duplicates.
+    known: dict[str, tuple[str, str]] = {}
     for entry in library if isinstance(library, list) else []:
         data = entry.get("data") if isinstance(entry, dict) else None
-        if not isinstance(data, dict) or data.get("itemType") in _NOT_DUPLICATES:
-            continue
-        key = str(data.get("key") or "")
-        if _norm(data.get("DOI")):
-            by_doi.setdefault(_norm(data.get("DOI")), key)
-        if _norm(data.get("title")):
-            by_title.setdefault(_norm(data.get("title")), key)
+        if isinstance(data, dict) and data.get("itemType") not in _NOT_DUPLICATES and data.get("key"):
+            known[str(data["key"])] = (_norm(data.get("DOI")), _norm(data.get("title")))
 
     def duplicate(metadata: dict[str, Any]) -> str | None:
         doi, title = _norm(metadata.get("DOI")), _norm(metadata.get("title"))
-        return (by_doi.get(doi) if doi else None) or (by_title.get(title) if title else None)
+        for key, (item_doi, item_title) in known.items():
+            if (doi and item_doi == doi) or (title and item_title == title):
+                return key
+        return None
 
-    # Rows in plan order: each line list is filled when its row is decided or written.
-    lines: list[list[str]] = [[] for _ in specs]
-    creates: list[tuple[int, dict[str, Any]]] = []
     for index, spec in enumerate(specs):
-        if spec["operation"] not in CREATE_OPERATIONS:
-            continue
-        metadata = spec["metadata"]
-        existing = duplicate(metadata)
-        if existing:
-            lines[index].append(f"{spec['operation']}: SKIP existing item {existing}")
-            continue
-        item_type = str(metadata.get("itemType") or "journalArticle")
-        label = str(metadata.get("title") or "(new item)")
-        item = {"itemType": item_type,
-                **_metadata_json(schema, item_type, metadata, label, [], lines[index])}
-        [keyed] = assign_item_keys([item])
-        creates.append((index, keyed))
-        # Later rows of this run see it, as the script's findDuplicate would.
-        if _norm(metadata.get("DOI")):
-            by_doi.setdefault(_norm(metadata.get("DOI")), keyed["key"])
-        if _norm(metadata.get("title")):
-            by_title.setdefault(_norm(metadata.get("title")), keyed["key"])
-
-    try:
-        if creates:
-            created = writer.create_items([item for _, item in creates])
-            for (index, _), result in zip(creates, created.items):
-                operation = specs[index]["operation"]
-                if result.status == "created":
-                    lines[index].append(f"{operation}: CREATED item {result.key}")
-                else:
-                    lines[index].append(f"ERROR {operation}: Zotero refused item {result.key} "
-                                        f"({result.code}: {result.message})")
-        for index, spec in enumerate(specs):
-            if spec["operation"] == "update_metadata":
-                _update(spec, schema, writer, lines[index])
-            elif spec["operation"] == "trash_item":
-                _trash(spec, writer, lines[index])
-    except LocalApiWriteError as exc:
-        if exc.outcome == UNKNOWN:
+        operation = spec["operation"]
+        try:
+            if operation in CREATE_OPERATIONS:
+                _create(spec, schema, writer, out.results, known, duplicate)
+            elif operation == "update_metadata":
+                _update(spec, schema, writer, out.results, known)
+            elif operation == "trash_item":
+                _trash(spec, writer, out.results, known)
+        except LocalApiWriteError as exc:  # only an unknown outcome gets here
             out.outcome_unknown = True
             out.error = str(exc)
-            out.results = [line for row in lines for line in row]
-            out.results.append(f"UNKNOWN: {exc} Keys involved: {', '.join(exc.keys) or 'none'}")
+            out.results.append(f"UNKNOWN {operation}: {exc} Keys involved: {', '.join(exc.keys) or 'none'}")
+            out.results.extend(f"NOT RUN {later['operation']} (row {later_index + 1})"
+                               for later_index, later in enumerate(specs) if later_index > index)
             return out
-        out.error = str(exc)
-        out.results = [line for row in lines for line in row]
-        out.results.append(f"ERROR: {exc}")
-        return out
-    out.results = [line for row in lines for line in row]
     return out
 
 
-def _update(spec: dict[str, Any], schema: _Schema, writer: LocalApiWriter, lines: list[str]) -> None:
+def _create(
+    spec: dict[str, Any], schema: _Schema, writer: LocalApiWriter, lines: list[str],
+    known: dict[str, tuple[str, str]], duplicate: Any,
+) -> None:
+    operation, metadata = spec["operation"], spec["metadata"]
+    existing = duplicate(metadata)
+    if existing:
+        lines.append(f"{operation}: SKIP existing item {existing}")
+        return
+    item_type = str(metadata.get("itemType") or "journalArticle")
+    label = str(metadata.get("title") or "(new item)")
+    item = {"itemType": item_type, **_metadata_json(schema, item_type, metadata, label, [], lines)}
+    try:
+        [result] = writer.create_items(assign_item_keys([item])).items
+    except LocalApiWriteError as exc:
+        if exc.outcome == UNKNOWN:
+            raise
+        lines.append(f"ERROR {operation}: {exc}")
+        return
+    if result.status != "created":
+        lines.append(f"ERROR {operation}: Zotero refused item {result.key} ({result.code}: {result.message})")
+        return
+    # Only what Zotero stored counts for later rows (an invalid field was never written).
+    known[result.key] = (_norm(item.get("DOI")), _norm(item.get("title")))
+    lines.append(f"{operation}: CREATED item {result.key}")
+
+
+def _update(
+    spec: dict[str, Any], schema: _Schema, writer: LocalApiWriter, lines: list[str],
+    known: dict[str, tuple[str, str]],
+) -> None:
     key = spec["target"].get("zotero_parent_key", "")
     try:
         entry = _get_item(writer.endpoint, key)
@@ -252,20 +248,23 @@ def _update(spec: dict[str, Any], schema: _Schema, writer: LocalApiWriter, lines
     changes = _metadata_json(
         schema, str(data.get("itemType")), spec["metadata"], key, list(data.get("creators") or []), lines
     )
-    if not changes:
-        lines.append(f"UPDATED {key}")
-        return
-    try:
-        writer.patch_item(key, changes, int(entry.get("version") or data.get("version") or 0))
-    except LocalApiWriteError as exc:
-        if exc.outcome == UNKNOWN:
-            raise
-        lines.append(f"ERROR update_metadata: {exc}")
-        return
+    if changes:
+        try:
+            writer.patch_item(key, changes, int(entry.get("version") or data.get("version") or 0))
+        except LocalApiWriteError as exc:
+            if exc.outcome == UNKNOWN:
+                raise
+            lines.append(f"ERROR update_metadata: {exc}")
+            return
+    if key in known:
+        merged = {**data, **changes}
+        known[key] = (_norm(merged.get("DOI")), _norm(merged.get("title")))
     lines.append(f"UPDATED {key}")
 
 
-def _trash(spec: dict[str, Any], writer: LocalApiWriter, lines: list[str]) -> None:
+def _trash(
+    spec: dict[str, Any], writer: LocalApiWriter, lines: list[str], known: dict[str, tuple[str, str]]
+) -> None:
     target = spec["target"]
     key = target.get("zotero_parent_key") or target.get("zotero_attachment_key") or ""
     try:
@@ -284,4 +283,5 @@ def _trash(spec: dict[str, Any], writer: LocalApiWriter, lines: list[str]) -> No
             raise
         lines.append(f"ERROR trash_item: {exc}")
         return
+    known.pop(key, None)  # trashed items are not duplicates
     lines.append(f"TRASHED {key}")
