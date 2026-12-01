@@ -77,7 +77,10 @@ does not support required reviewers, resolve the production approval policy befo
 ## Each release
 
 1. Prepare the changelog, `pyproject.toml` version, `uv.lock` (`uv lock`), `CITATION.cff`
-   version/date and README's pinned install examples in a PR.
+   version/date and README's pinned install examples in a PR. On that branch, run the
+   [agent workflow suite](agent-workflow-suite.md) (`python tools/dev_tests.py agent-suite
+   --write-baseline vX.Y.Z`), paste its `summary.md` into the PR and commit the baseline. A
+   regression or hard failure blocks the release until it is explained.
 2. Merge after review and green CI, then wait for green `master` CI.
 3. Tag that merged commit and push the tag: `git tag vX.Y.Z <merged-commit>` then
    `git push origin vX.Y.Z`. A human/normal Git credential tag push triggers the workflow;

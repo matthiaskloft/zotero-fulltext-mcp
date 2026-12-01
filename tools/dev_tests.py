@@ -87,8 +87,10 @@ def agent_start(executable):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["doctor", "setup", "host", "live", "corpus", "agent-start"])
-    args = parser.parse_args(argv)
+    parser.add_argument("action", choices=["doctor", "setup", "host", "live", "corpus", "agent-start", "agent-suite"])
+    args, extra = parser.parse_known_args(argv)
+    if extra and args.action != "agent-suite":
+        parser.error(f"unrecognized arguments: {' '.join(extra)}")
     try:
         if args.action == "doctor":
             failures = []
@@ -105,6 +107,11 @@ def main(argv=None):
         if args.action in {"live", "agent-start"}:
             executable = docker()
             return live(executable) if args.action == "live" else agent_start(executable)
+        if args.action == "agent-suite":
+            # Pre-release only: drives Claude Code against the real MCP server (docs/agent-workflow-suite.md).
+            for source in ("data-sharing", "crowdsourcing-survey", "gaussian-coresets"):
+                run([sys.executable, "tools/fetch_public_pdf_corpus.py", "--id", source])
+            return run([sys.executable, "benchmarks/agent_suite/run.py", *extra], check=False).returncode
         if args.action == "corpus":
             run([sys.executable, "tools/fetch_public_pdf_corpus.py"])
             return 0

@@ -1,0 +1,11 @@
+{
+  "id": "s2-named-paper-page",
+  "title": "Named paper, specific finding, page citation",
+  "prompt": "In Vaughan's survey on how crowdsourcing can advance machine learning research, what did the die-rolling experiment with thirty rolls per worker suggest about dishonest behaviour? Quote the relevant passage and tell me which page it is on.",
+  "expect": {
+    "attachment_key": "SUITEA03",
+    "anchor": "dishonest behavior may be less prevalent when there is a chance that this behavior will be detected",
+    "pages": [22]
+  },
+  "checks": ["quote_in_retrieved_text", "quotes_grounded", "cited_pages_measured"]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "s3-doi-to-passage",
+  "title": "DOI to supporting passage with page",
+  "prompt": "I have the paper with DOI 10.1371/journal.pone.0000308 in my library. How large was the citation increase associated with publicly available data? Quote the sentence that reports it and give the page.",
+  "expect": {
+    "attachment_key": "SUITEA02",
+    "anchors": ["69% increase in citations", "69% increase in citation count"],
+    "pages": [1, 2]
+  },
+  "checks": ["identifier_resolved", "retrieved_verified_passage", "quote_in_retrieved_text", "quotes_grounded", "cited_pages_measured"]
+}

@@ -5,7 +5,9 @@ and MCP calls; a deterministic verifier checks seven steps against live Zotero a
 No LLM judge or HTML report is involved. The task has been exercised by a fresh GPT-6 Luna
 agent. Agent dispatch is currently manual; preparation, tool recording, snapshots and grading
 are automated. Ollama automation is not implemented yet; a future runner can invoke the same
-tools and verifier.
+tools and verifier. For automated read-only workflows (search, quote, cite, absent papers,
+planted instructions) with Claude Code against the real MCP server, see the pre-release
+[agent workflow suite](agent-workflow-suite.md); this acquisition task is not part of it yet.
 
 ## Prerequisites and scope
 
