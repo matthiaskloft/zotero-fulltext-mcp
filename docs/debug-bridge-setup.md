@@ -124,8 +124,8 @@ attach an open-access copy with `link-pdf --key <key> --url <direct-pdf-url>`, o
 `--file <pdf>` for a local copy), `unsettled` (a file
 was added but its final key was not observed in time), or `unknown` (the bridge timed out). A
 debug-bridge timeout never means "failed": `import-doi` does not fall back to the connector and
-`zotero-write apply` reports `auto_run_timed_out`, because Zotero may already have made the
-change. After `unsettled`, `unknown` or a timeout, check Zotero; do not rerun.
+`zotero-write apply` reports `auto_run_timed_out` (also when its local API path got no
+answer), because Zotero may already have made the change. After `unsettled`, `unknown` or a timeout, check Zotero; do not rerun.
 
 `link-pdf --key <key> --url <direct-pdf-url>` downloads the PDF itself and stores it in Zotero
 as a copy (`Zotero.Attachments.importFromFile`); with ZotMoov's auto-move on, it waits for the

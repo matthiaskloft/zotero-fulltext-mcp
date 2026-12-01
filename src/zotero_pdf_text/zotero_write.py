@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +70,10 @@ class WriteApplyResult:
     records: int
     write_records: int
     auto_run_timed_out: bool = False  # script sent but outcome unknown: check Zotero, never rerun blindly
+    # How the plan was applied: "local_api", "debug_bridge", or "manual" (the script, by hand).
+    via: str = "manual"
+    results: list[str] = field(default_factory=list)  # per-row lines (local API path)
+    local_api_error: str = ""  # why the local API path was not taken, or why it stopped
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -253,7 +257,15 @@ def apply_write_plan(
     approve: bool = False,
     auto_run: bool = True,
     bbt_endpoint: str = DEFAULT_DEBUG_BRIDGE_ENDPOINT,
+    local_api: bool = True,
 ) -> WriteApplyResult:
+    """Write the plan's script to ``out_script`` and, with ``auto_run``, apply it in Zotero.
+
+    The local API is tried first when every write row can go through it (`zotero_write_local_api`)
+    and this Zotero granted write access; the script is then only an audit copy. Otherwise the
+    script runs through debug-bridge, or is left for the user to run by hand. The local API path
+    never hands over to debug-bridge once it has started writing.
+    """
     if not approve:
         raise PermissionError("zotero-write apply requires --approve")
     validation = validate_write_plan(path, require_approved=True)
@@ -267,16 +279,26 @@ def apply_write_plan(
 
     auto_run_available = False
     auto_run_timed_out = False
+    via = "manual"
     instructions = (
         f"Open Zotero, then run the generated script via "
         f"Tools -> Developer -> Run JavaScript. Keep 'Run as async function' enabled. "
         f"Script: {out_script}"
     )
 
+    local_api_error = ""
+    if auto_run and local_api:
+        attempt = _apply_via_local_api(write_records, bbt_endpoint, out_script)
+        if isinstance(attempt, str):
+            local_api_error = attempt
+        else:
+            return replace(attempt, records=len(records), write_records=len(write_records))
+
     if auto_run:
         js_result = execute_javascript(script, endpoint=bbt_endpoint)
         if js_result.ok:
             auto_run_available = True
+            via = "debug_bridge"
             instructions = (
                 f"Script executed automatically via debug-bridge. "
                 f"Result: {js_result.result}"
@@ -284,6 +306,7 @@ def apply_write_plan(
         elif js_result.timed_out:
             # The script was sent and may have run: rerunning it could create duplicates.
             auto_run_timed_out = True
+            via = "debug_bridge"
             instructions = (
                 f"debug-bridge auto-run did not finish ({js_result.error}). The outcome is unknown: "
                 f"check Zotero for the planned items and attachments; do not rerun the script "
@@ -306,6 +329,45 @@ def apply_write_plan(
         records=len(records),
         write_records=len(write_records),
         auto_run_timed_out=auto_run_timed_out,
+        via=via,
+        local_api_error=local_api_error,
+    )
+
+
+def _apply_via_local_api(
+    write_records: list[WritePlanRecord], bbt_endpoint: str, out_script: Path
+) -> WriteApplyResult | str:
+    """The local API outcome, or why the local API path was not taken (nothing written then)."""
+    from . import zotero_local_api, zotero_write_local_api
+    from .zotero_local_api_write import LocalApiWriteError, LocalApiWriter
+
+    specs = [_js_spec(record) for record in write_records]
+    reason = zotero_write_local_api.unsupported_reason(specs)
+    if reason:
+        return reason
+    try:
+        writer = LocalApiWriter.connect(zotero_local_api.endpoint_beside(bbt_endpoint))
+    except LocalApiWriteError as exc:
+        return str(exc)
+    applied = zotero_write_local_api.apply_through_local_api(specs, writer)
+    if applied.error and not applied.results and not applied.outcome_unknown:
+        return applied.error  # failed while reading, before any write
+    audit = (
+        f"The script ({out_script}) is an audit copy only: do not run it, it would apply the plan again."
+    )
+    if applied.outcome_unknown:
+        instructions = (
+            f"Applied through Zotero's local API, but Zotero did not confirm the last write "
+            f"({applied.error}). The outcome is unknown: check Zotero for the planned items before "
+            f"doing anything else; do not rerun this apply. {audit}"
+        )
+    else:
+        instructions = "Applied through Zotero's local API. Check `results` for each row. " + audit
+    return WriteApplyResult(
+        ok=True, script_path=str(out_script), auto_run_attempted=True, auto_run_available=True,
+        instructions=instructions, records=0, write_records=0,
+        auto_run_timed_out=applied.outcome_unknown, via="local_api", results=applied.results,
+        local_api_error=applied.error,
     )
 
 

@@ -31,6 +31,12 @@ All notable changes to this project are documented here. Format loosely follows
   trash; each failure says whether the write certainly did not apply or might have. No command
   writes through it yet. `docs/zotero-local-api-spike.md` now carries the debug-bridge
   deprecation plan.
+- `zotero-write apply` through the local API (Z5, #135): on Zotero 10 with write access, a plan
+  whose rows are all `create_item` (supplied metadata), `update_metadata` or `trash_item` is
+  applied through the local API with the generated script's rules (duplicate check, per-type
+  fields and venue, primary creator type, WARN lines). The result adds `via`, `results` and
+  `local_api_error`; the script becomes an audit copy. Other plans run through debug-bridge as
+  before. New flag `--no-local-api`.
 - First E2 extraction baseline: pymupdf4llm scored over the agent-reviewed pilot labels, with the
   strict failures classified by cause (`docs/extraction-baseline-2026-11.md`). Benchmark-side only.
 
