@@ -205,6 +205,15 @@ class TestPdfAttachmentRows:
         assert [r["attachment_key"] for r in api.pdf_attachment_rows(PARENT, endpoint)] == ["GROUPPDF"]
 
 
+    def test_the_same_key_in_several_libraries_collects_every_pdf(self, zotero: tuple[FakeZotero, str]) -> None:
+        """A user-library parent without PDFs must not hide a group parent's PDF under the same key."""
+        fake, endpoint = zotero
+        _children(fake, [_attachment("GROUPPDF", "imported_file", filename="g.pdf")], library="groups/42", groups=[42])
+        fake.route(f"/api/users/0/items/{PARENT}", _item(PARENT, itemType="journalArticle"))
+        fake.route(f"/api/users/0/items/{PARENT}/children", [], query={"includeTrashed": "1"})
+        assert [r["attachment_key"] for r in api.pdf_attachment_rows(PARENT, endpoint)] == ["GROUPPDF"]
+
+
 class TestDoiRows:
     def test_searches_every_library(self, zotero: tuple[FakeZotero, str]) -> None:
         fake, endpoint = zotero

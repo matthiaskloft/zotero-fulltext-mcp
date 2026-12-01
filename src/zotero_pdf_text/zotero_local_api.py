@@ -238,18 +238,17 @@ def pdf_attachment_rows(
     """`PDF_ATTACHMENTS_SQL` rows (`attachment_key`, `path`, `content_type`) read from the local API.
 
     Same rule as the SQL: content type `application/pdf` or a stored path ending in `.pdf`,
-    trashed attachments included. Like the SQL, which matches the key in every library, a parent
-    not in the user library is looked up in each group; one found nowhere gives no rows.
+    trashed attachments included. Like the SQL, which matches the key in every library, the
+    children of every library's item with this key are collected; a key found nowhere gives no rows.
     """
-    children: list[dict[str, Any]] | None = None
+    children: list[dict[str, Any]] = []
     for library in _libraries(endpoint, timeout):
         try:
-            children = _child_attachments(parent_key, endpoint, library, timeout)
+            children.extend(_child_attachments(parent_key, endpoint, library, timeout))
         except LocalApiItemNotFound:
             continue
-        break
     rows: list[dict[str, object]] = []
-    for c in children or []:
+    for c in children:
         path = _stored_path(c)
         content_type = str(c.get("contentType") or "")
         if content_type.lower() == "application/pdf" or path.lower().endswith(".pdf"):
