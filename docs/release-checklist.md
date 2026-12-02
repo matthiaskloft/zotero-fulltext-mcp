@@ -53,7 +53,7 @@ releases, so it applies this group only when the diff adds or changes a command 
 
 | # | Check | Required output | Blocks |
 |---|---|---|---|
-| P1 | **Upgrade from the previous release.** Build the fixture library with `vPREV` installed, then open it with `HEAD`: search, read a chunk, run `library_status`. There is no command for this yet; `benchmarks/agent_suite/fixture.py` builds the library for the current checkout only. | Either the calls succeed, or the error names the command that fixes it and B3 lists that step. | Yes |
+| P1 | **Upgrade from the previous release.** Run `python tools/dev_tests.py upgrade-check vPREV`. It builds the fixture library with `vPREV` installed, then opens it with `HEAD`: search, read a chunk, run `library_status`. | The command's output. Either the calls succeed, or the error it prints names the command that fixes it and B3 lists that step. | Yes |
 | P2 | **Schema changes are documented.** For each changed schema or version constant, check `data-dictionary.md`. | The constant, its old and new value, and the line in the data dictionary, or "none changed". | No |
 
 ### M: MCP surface
