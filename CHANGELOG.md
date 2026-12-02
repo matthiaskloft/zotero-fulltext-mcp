@@ -22,8 +22,14 @@ All notable changes to this project are documented here. Format loosely follows
   `--enable-annotations` server flag (also on `install-mcp`), `search_annotations` filters and
   searches them by query, colour, type, tag and item, and `get_annotations` lists one item's;
   `library_status.annotations` reports when the store was refreshed and how much it holds.
-  Linking a highlight to its chunk in the converted text is the next part; `chunk_link` is
-  reserved for it and always `null` for now.
+- Highlight-to-chunk links (Z4, #139, part 2): each highlight and underline returned by
+  `search_annotations`/`get_annotations` now carries `chunk_link`, computed per request against
+  the published index: `status` (`exact`, `approximate`, `ambiguous`, `none`, `unavailable`,
+  `not_indexed`), and for a certain match the `chunk_index` and `chunk_sha256` that
+  `get_fulltext_chunk` verifies, plus record offsets when the match has one place. Matching is
+  limited to the annotation's PDF page(s) and ignores case, whitespace, line-break hyphens,
+  punctuation, ligatures, accents, Markdown emphasis, images and inline HTML; unclear matches get
+  no chunk. On one real library 94% of highlights on indexed PDFs linked.
 - Pre-release agent workflow suite (`python tools/dev_tests.py agent-suite`, see
   `docs/agent-workflow-suite.md`): Claude Code (`claude -p`, isolated from the operator's
   settings, plugins and MCP servers) works through five fixed user requests against the real MCP
