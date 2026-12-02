@@ -1642,6 +1642,10 @@ def create_server(
 _CLI = "python -m zotero_pdf_text"
 _REREGISTER = "then re-register the server and restart the MCP client."
 _PLUGINS = "(Zotero running with the optional write-side plugins described in the README)"
+_LOCAL_API_OR_PLUGIN = (
+    "(Zotero running, with Zotero 10's local API write access or the optional write-side plugin; "
+    "the CLI's check-setup reports which one works; ZotMoov required)"
+)
 _CLI_INVOCATION = (
     f"Run CLI commands as `{_CLI} <command>` with the Python of the environment this MCP server is "
     "installed in; the `zotero-pdf-text` console script in that environment is equivalent. Use "
@@ -1926,7 +1930,8 @@ def _write_operations(*, enable_retry_timeout: bool) -> list[WriteOperation]:
             how_to_enable_or_run=(
                 f"{_CLI} import-doi --doi <DOI> [--collection <Parent/Child>] "
                 "[--with-pdf [--pdf-url <direct-pdf-url>]] "
-                "(Zotero must be running; --with-pdf also needs the write-side plugins described in the README)."
+                "(Zotero must be running; --with-pdf runs find-pdf, which needs the optional write-side plugin "
+                "described in the README.)"
             ),
         ),
         WriteOperation(
@@ -1960,7 +1965,7 @@ def _write_operations(*, enable_retry_timeout: bool) -> list[WriteOperation]:
                 "unsettled or unknown (either source), check Zotero and never rerun."
             ),
             how_to_enable_or_run=(
-                f"{_CLI} link-pdf --key <item key> --file <pdf> | --url <direct-pdf-url> {_PLUGINS}"
+                f"{_CLI} link-pdf --key <item key> --file <pdf> | --url <direct-pdf-url> {_LOCAL_API_OR_PLUGIN}"
             ),
         ),
         WriteOperation(
