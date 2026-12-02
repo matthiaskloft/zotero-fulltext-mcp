@@ -417,6 +417,21 @@ contains:
   until a rebuild. `index-stats --json` and MCP `library_status` report `stemmed_search: false`,
   and plain `index-stats` says a plain `rebuild-index` is enough. Prefix terms (`*`) are refused with stemming, because FTS5 would
   stem the partial word. On synthetic text it added about 18% to the index file.
+- `abstracts_fts`: one row per record with a non-empty Zotero abstract (`rowid` = `record_id`).
+  `abstract` holds the search-normalized text and `source` (unindexed) the plain text it came
+  from: `metadata.abstract` with markup tags (`<p>`, `<i>`, `<jats:p>`) and HTML entities removed
+  and whitespace collapsed, from which `abstract_snippet` is cut. `abstracts_fts_stemmed` is its
+  Porter-stemmed external-content sibling (`content='abstracts_fts'`), like `chunks_fts_stemmed`.
+- `tags_fts`: one row per distinct tag name of a record (manual and automatic tags), with the
+  search-normalized `name`, `record_id` and the tag as written in Zotero (`display`, unindexed).
+  One row per tag is what keeps a tag phrase from matching across two tags. Every tag is
+  indexed, although record output (`get_item_context`) shows at most 30.
+  These three tables serve the `abstract` and `tags` search filters (#77 F). They are indexed once
+  per record rather than repeated on every chunk row, and are rebuilt with the rest of the index;
+  nothing edits `metadata` in place. An index built before them lacks them: other searches work,
+  the two filters raise `AbstractSearchUnavailableError` (MCP `abstract_search_unavailable`),
+  `schema_current` is false, and `index-stats --json` and `library_status` report
+  `abstract_search: false` until a plain `rebuild-index`.
 
 ### Search normalization
 
@@ -585,6 +600,16 @@ and the result limit:
   ranking and limits. Only a plain four-digit year qualifies: records with an empty or malformed
   year (such as `2020-05` or `n.d.`) are excluded whenever a year filter is set. A year filter alone
   is rejected; combine it with a query or a field filter.
+- `abstract` and `tags` match the record tables above, not `chunks_fts`: a record qualifies when
+  `abstracts_fts` matches all abstract words and `tags_fts` matches every tags entry as a phrase
+  within one tag row. With a query these are `record_id IN (...)` restrictions inside the chunk
+  search, applied before ranking and limits, and the query matches body text only, so bm25 scores
+  the text column alone, as with the other field filters. Without a query the search starts from the records, takes chunk 0 of each, and
+  orders by the abstract's `bm25` (tags alone tie) and then attachment key; author, title and
+  citation-key filters then apply as a restriction to records with a matching chunk row.
+  `stemming=true` uses `abstracts_fts_stemmed`; tags always match exactly. `matched_fields` gains
+  `abstract` and `tags`, and `matched_tags` and `abstract_snippet` are computed for the returned
+  records only.
 
 ## Zotero Annotations
 

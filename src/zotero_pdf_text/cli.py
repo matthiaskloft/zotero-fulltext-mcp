@@ -59,6 +59,7 @@ from .fts import (
     index_statistics,
     get_fulltext,
     StemmingUnavailableError,
+    AbstractSearchUnavailableError,
     SectionsUnavailableError,
     DEFAULT_REFERENCE_LISTS,
     REFERENCE_LISTS,
@@ -447,6 +448,15 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--author", default=None, help="Require all these words in the creators field (any creator role).")
     search.add_argument("--title", default=None, help="Require all these words in the title.")
     search.add_argument("--citation-key", default=None, help="Require all these words in the citation key (whole words, case-insensitive).")
+    search.add_argument(
+        "--abstract", default=None, help="Require all these words in the Zotero abstract (records without one never match)."
+    )
+    search.add_argument(
+        "--tag",
+        action="append",
+        default=None,
+        help="Require a Zotero tag containing these words in order (whole words); can be repeated, all must match.",
+    )
     search.add_argument("--year-from", type=int, default=None, help="Earliest publication year, inclusive.")
     search.add_argument("--year-to", type=int, default=None, help="Latest publication year, inclusive.")
     search.add_argument(
@@ -1524,9 +1534,16 @@ def main(argv: list[str] | None = None) -> int:
                 year_to=args.year_to,
                 near_distance=args.near_distance,
                 stemming=args.stemming,
+                abstract=args.abstract,
+                tags=args.tag,
             )
         except (
-            ArtifactError, IndexSchemaUnsupportedError, StemmingUnavailableError, SectionsUnavailableError, ValueError
+            ArtifactError,
+            IndexSchemaUnsupportedError,
+            StemmingUnavailableError,
+            SectionsUnavailableError,
+            AbstractSearchUnavailableError,
+            ValueError,
         ) as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -1553,6 +1570,8 @@ def main(argv: list[str] | None = None) -> int:
                         ("author", args.author),
                         ("title", args.title),
                         ("citation_key", args.citation_key),
+                        ("abstract", args.abstract),
+                        ("tags", "; ".join(args.tag) if args.tag else None),
                         ("year_from", args.year_from),
                         ("year_to", args.year_to),
                         ("reference_lists", scope if scope != "include" else None),
@@ -2627,6 +2646,10 @@ def _print_search_results(
             print(f"   section: {data['section_role']}")
         print(f"   extraction: {data['extraction_tool']} confidence={data['classification']}/{data['identity_status']}")
         print(f"   snippet: {data['snippet']}")
+        if data.get("matched_tags"):
+            print(f"   matched tags: {'; '.join(cast('list[str]', data['matched_tags']))}")
+        if data.get("abstract_snippet"):
+            print(f"   abstract (Zotero): {data['abstract_snippet']}")
         print(f"   markdown: {data['markdown_path']}")
 
 
@@ -2694,7 +2717,8 @@ def _print_index_statistics(report: IndexStatistics) -> None:
     # scores need the metadata refresh.
     stemmed_search = bool(report.get("stemmed_search", True))
     search_normalization = bool(report.get("search_normalization", True))
-    plain_rebuild = not stemmed_search or not section_roles or not search_normalization
+    abstract_search = bool(report.get("abstract_search", True))
+    plain_rebuild = not stemmed_search or not section_roles or not search_normalization or not abstract_search
     fields_stale = report["zotero_metadata_populated"] < report["records"] or (
         not report["schema_current"] and not plain_rebuild
     )
@@ -2703,9 +2727,17 @@ def _print_index_statistics(report: IndexStatistics) -> None:
             "Some records lack stored Zotero fields or extraction-quality scores; run "
             "'zotero-pdf-text rebuild-index --refresh-zotero-metadata' to add them."
         )
-    elif missing := [name for name, ok in (("--stemming", stemmed_search), ("--reference-lists only", section_roles)) if not ok]:
+    elif missing := [
+        name
+        for name, ok in (
+            ("--stemming", stemmed_search),
+            ("--reference-lists only", section_roles),
+            ("--abstract and --tag", abstract_search),
+        )
+        if not ok
+    ]:
         print(
-            "This index predates stemmed search or section roles; run 'zotero-pdf-text "
+            "This index predates stemmed search, section roles or abstract and tag search; run 'zotero-pdf-text "
             f"rebuild-index' to enable {' and '.join(missing)} (no Zotero metadata refresh needed)."
         )
     if not fields_stale and not search_normalization:

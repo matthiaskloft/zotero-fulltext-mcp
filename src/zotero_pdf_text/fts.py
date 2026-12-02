@@ -4,13 +4,15 @@ import bisect
 import contextlib
 import functools
 import hashlib
+import html
 import json
 import math
 import os
 import re
 import sqlite3
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Iterable, Literal, TypedDict, cast
 
@@ -142,9 +144,19 @@ class SearchResult:
     page_end: int | None = None
     heading_path: str = ""
     section_role: str = ""
+    # Set only by the abstract and tags filters: the record's tags that matched an entry (as
+    # stored in Zotero), and an excerpt of the Zotero abstract around the matched words.
+    matched_tags: list[str] = dataclass_field(default_factory=list)
+    abstract_snippet: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        data = asdict(self)
+        # Present only when the abstract or tags filter applied, so other output is unchanged.
+        if "tags" not in self.matched_fields:
+            del data["matched_tags"]
+        if "abstract" not in self.matched_fields:
+            del data["abstract_snippet"]
+        return data
 
 
 @dataclass(frozen=True)
@@ -300,6 +312,29 @@ ChunkTuple = tuple[int, int, int, str, str, str, str]
 class SectionsUnavailableError(RuntimeError):
     """The index was built before chunks carried section roles; a rebuild adds them."""
 
+
+# Record-level search over Zotero metadata (#77 F), kept apart from the chunk tables so the
+# abstract is indexed once per record rather than repeated on every chunk row. abstracts_fts has
+# one row per record with a non-empty abstract (rowid = record_id) and a Porter-stemmed
+# external-content sibling; tags_fts has one row per tag, so a tag phrase can never match across
+# two tags. Absent from indexes built before them: the abstract and tags filters then raise
+# AbstractSearchUnavailableError.
+ABSTRACT_FTS_TABLE = "abstracts_fts"
+STEMMED_ABSTRACT_FTS_TABLE = "abstracts_fts_stemmed"
+TAG_FTS_TABLE = "tags_fts"
+# Tag-shaped markup only (<p>, </i>, <jats:p>, <a href="...">): a bare "<" or ">" in prose such as
+# "d < 0.2 ... n > 500" must survive.
+_MARKUP_TAG_RE = re.compile(r"</?([A-Za-z][\w:.-]*)(?:\s[^<>]{0,200})?/?>")
+# Inline formatting that can sit inside a word or formula (CO<sub>2</sub>); removed without a separator.
+_INLINE_MARKUP_TAGS = frozenset(
+    {"a", "abbr", "b", "bold", "code", "em", "i", "italic", "mark", "monospace", "s", "sc", "small",
+     "span", "strike", "strong", "sub", "sup", "u", "underline"}
+)
+
+
+class AbstractSearchUnavailableError(RuntimeError):
+    """The index was built before abstract and tag search existed; a rebuild adds them."""
+
 _REQUIRED_METADATA_COLUMNS = frozenset(
     {
         "record_id",
@@ -371,6 +406,7 @@ def build_fts_index(
                     total_chars += int(record.get("char_count") or 0)
                     total_words += int(record.get("word_count") or 0)
                     record_id = _insert_metadata(con, record)
+                    _insert_record_search(con, record_id, record)
                     record_text = record.get("text", "")
                     if not isinstance(record_text, str):
                         record_text = ""
@@ -407,12 +443,17 @@ def _check_integrity(db_path: Path) -> None:
     con = sqlite3.connect(db_path)
     try:
         rows = con.execute("PRAGMA integrity_check").fetchall()
-        if rows and rows[0][0] == "ok" and has_stemmed_index(con):
-            # FTS5's own check: the stemmed index must agree with the chunks_fts rows it reads.
+        # FTS5's own structural check of each stemmed external-content index.
+        stemmed_tables = [STEMMED_FTS_TABLE] if has_stemmed_index(con) else []
+        if has_record_search(con):
+            stemmed_tables.append(STEMMED_ABSTRACT_FTS_TABLE)
+        for table in stemmed_tables:
+            if not rows or rows[0][0] != "ok":
+                break
             try:
-                con.execute(f"INSERT INTO {STEMMED_FTS_TABLE}({STEMMED_FTS_TABLE}) VALUES ('integrity-check')")
+                con.execute(f"INSERT INTO {table}({table}) VALUES ('integrity-check')")
             except sqlite3.DatabaseError as exc:
-                rows = [(f"{STEMMED_FTS_TABLE}: {exc}",)]
+                rows = [(f"{table}: {exc}",)]
     finally:
         con.close()
     if not rows or rows[0][0] != "ok":
@@ -435,6 +476,8 @@ def search_fts(
     near_distance: int | None = None,
     stemming: bool = False,
     sections: Iterable[str] | None = None,
+    abstract: str | None = None,
+    tags: Iterable[str] | None = None,
 ) -> list[SearchResult]:
     """Search the index; with attachment_key, rank that one attachment's chunks instead.
 
@@ -473,13 +516,27 @@ def search_fts(
     of papers citing them. Without references it is a pure filter on the usual ranking.
     A reference-list hit is evidence that the paper cites a work, not about what that work says.
     None searches every role. An index built before section roles raises SectionsUnavailableError.
+
+    abstract and tags filter by Zotero metadata held once per record (#77 F). abstract requires all
+    of its words in the record's Zotero abstract (like title; stemming applies), so records without
+    an abstract never match. tags is a list; each entry must match within a single tag name as a
+    whole-word phrase (case- and diacritic-insensitive, automatic tags included, no stemming).
+    They restrict which records qualify; like the other field filters they also restrict the query
+    to body text (so a title-only match drops out and bm25 scores the text column alone) and let
+    it be omitted. Without a query the hit points at chunk 0 and records are ordered by how well
+    the abstract matches (else by attachment key); records without chunks are not returned. Hits report the filters in matched_fields, the matching tags in matched_tags
+    and an abstract excerpt in abstract_snippet: Zotero metadata, not text from the PDF. An index
+    built before these tables raises AbstractSearchUnavailableError.
     """
     if not isinstance(stemming, bool):
         raise ValueError("stemming must be true or false")
     fts = STEMMED_FTS_TABLE if stemming else "chunks_fts"
+    abstract_terms = _normalize_terms(abstract, "abstract")
+    tag_entries = _validate_tag_filter(tags)
+    record_filters = bool(abstract_terms or tag_entries)
     terms, field_terms, year_from, year_to = _validate_search_request(
         query, limit, search_mode, author=author, title=title, citation_key=citation_key,
-        year_from=year_from, year_to=year_to, stemming=stemming,
+        year_from=year_from, year_to=year_to, stemming=stemming, record_filters=record_filters,
     )
     if near_distance is not None and not terms:
         raise ValueError("near_distance needs a query")
@@ -487,8 +544,17 @@ def search_fts(
     if section_filter is not None and not terms:
         raise ValueError("sections needs a query")
     near_distance = validate_near_distance(near_distance, search_mode)
-    if attachment_key is not None and (field_terms or year_from is not None or year_to is not None):
-        raise ValueError("attachment_key cannot be combined with author, title, citation_key or year filters")
+    if attachment_key is not None and (
+        field_terms or record_filters or year_from is not None or year_to is not None
+    ):
+        raise ValueError(
+            "attachment_key cannot be combined with author, title, citation_key, abstract, tags or year filters"
+        )
+    if record_filters and not terms:
+        return _search_records(
+            db_path, abstract_terms, tag_entries, field_terms,
+            limit=limit, year_from=year_from, year_to=year_to, stemming=stemming,
+        )
     section_sql = ""
     if section_filter is not None:
         section_sql = f"AND c.section_role IN ({', '.join('?' for _ in section_filter)})"
@@ -500,16 +566,7 @@ def search_fts(
         if terms
         else "chunk_index ASC"
     )
-    year_filter = ""
-    year_params: tuple[object, ...] = ()
-    if year_from is not None or year_to is not None:
-        year_filter = "AND trim(m.year) GLOB '[0-9][0-9][0-9][0-9]'"
-        if year_from is not None:
-            year_filter += " AND CAST(trim(m.year) AS INTEGER) >= ?"
-            year_params += (year_from,)
-        if year_to is not None:
-            year_filter += " AND CAST(trim(m.year) AS INTEGER) <= ?"
-            year_params += (year_to,)
+    year_filter, year_params = _year_filter_sql(year_from, year_to)
     candidate_limit = min(MAX_SEARCH_CANDIDATES, max(limit * SEARCH_CANDIDATE_MULTIPLIER, MIN_SEARCH_CANDIDATES))
     attachment_filter = ""
     rank_filter = "WHERE record_rank = 1"
@@ -529,10 +586,17 @@ def search_fts(
         normalized = has_search_normalization(con)
         if normalized:
             terms, field_terms = _normalized_terms(terms, search_mode, field_terms)
+        record_sql, record_params = "", cast("tuple[object, ...]", ())
+        if record_filters:
+            abstract_terms, tag_entries = _prepare_record_filters(con, db_path, abstract_terms, tag_entries)
+            record_sql, record_params = _record_filter_sql(abstract_terms, tag_entries, stemming=stemming)
         match_query = _compose_match_query(terms, search_mode, field_terms, near_distance=near_distance)
-        if section_filter is not None and "references" in section_filter and attachment_key is None and not field_terms:
+        body_only = record_filters or (section_filter is not None and "references" in section_filter)
+        if body_only and attachment_key is None and not field_terms:
             match_query = f"text : ({match_query})"
-        params: tuple[object, ...] = (match_query, *year_params, *(section_filter or ()), candidate_limit)
+        params: tuple[object, ...] = (
+            match_query, *year_params, *record_params, *(section_filter or ()), candidate_limit
+        )
         if attachment_key is not None:
             # Same lookup as get_fulltext, so hits resolve to the record retrieval will verify.
             record = con.execute(
@@ -598,7 +662,7 @@ def search_fts(
                 FROM {fts} f
                 JOIN chunks c ON c.chunk_id = f.chunk_id
                 JOIN metadata m ON m.record_id = f.record_id
-                WHERE {fts} MATCH ? {attachment_filter} {year_filter} {section_sql}
+                WHERE {fts} MATCH ? {attachment_filter} {year_filter} {record_sql} {section_sql}
             ), ranked AS (
                 SELECT *, ROW_NUMBER() OVER (
                     PARTITION BY record_id
@@ -623,12 +687,19 @@ def search_fts(
                 {row["chunk_id"]: row["body_match_marker"] for row in selected_rows} if normalized else None
             ),
         )
+        record_facts = (
+            _record_facts(
+                con, [row["record_id"] for row in selected_rows], abstract_terms, tag_entries, stemming=stemming
+            )
+            if record_filters
+            else {}
+        )
     finally:
         con.close()
     results: list[SearchResult] = []
     for row in selected_rows:
         row_dict = dict(row)
-        row_dict.pop("record_id")
+        record_id = row_dict.pop("record_id")
         row_dict.pop("record_rank")
         row_dict.pop("body_match_marker")
         facts = chunk_facts_by_chunk_id[row_dict.pop("chunk_id")]
@@ -637,7 +708,235 @@ def search_fts(
         if facts.snippet is not None:
             row_dict["snippet"] = facts.snippet
         row_dict["has_math"] = bool(row_dict["has_math"])
-        results.append(SearchResult(**row_dict))
+        result = SearchResult(**row_dict)
+        if record_filters:
+            result = _with_record_facts(result, record_facts.get(record_id), abstract_terms, tag_entries)
+        results.append(result)
+    return results
+
+
+def _year_filter_sql(year_from: int | None, year_to: int | None) -> tuple[str, tuple[object, ...]]:
+    """SQL bounding metadata.year (alias m) inclusively; records without a four-digit year drop out."""
+    if year_from is None and year_to is None:
+        return "", ()
+    sql = "AND trim(m.year) GLOB '[0-9][0-9][0-9][0-9]'"
+    params: tuple[object, ...] = ()
+    if year_from is not None:
+        sql += " AND CAST(trim(m.year) AS INTEGER) >= ?"
+        params += (year_from,)
+    if year_to is not None:
+        sql += " AND CAST(trim(m.year) AS INTEGER) <= ?"
+        params += (year_to,)
+    return sql, params
+
+
+@dataclass(frozen=True)
+class _RecordFacts:
+    matched_tags: list[str]
+    abstract_snippet: str
+
+
+def _validate_tag_filter(tags: object) -> list[list[str]]:
+    """The tags filter as one list of words per entry; None or an empty list means not supplied."""
+    if tags is None:
+        return []
+    if isinstance(tags, str) or not isinstance(tags, Iterable):
+        raise ValueError("tags must be a list of tag names")
+    values = list(tags)
+    if len(values) > MAX_QUERY_TERMS:
+        raise ValueError(f"tags may contain at most {MAX_QUERY_TERMS} entries")
+    entries = []
+    for value in values:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("each tags entry must be a non-empty tag name")
+        entries.append(_normalize_terms(value, "tags"))
+    return entries
+
+
+def _prepare_record_filters(
+    con: sqlite3.Connection, db_path: Path, abstract_terms: list[str], tag_entries: list[list[str]]
+) -> tuple[list[str], list[list[str]]]:
+    """Check the index has the record tables; return the filter words normalized like its text."""
+    if not has_record_search(con):
+        raise AbstractSearchUnavailableError(
+            f"{db_path} was built before abstract and tag search existed. Rebuild it with "
+            "'zotero-pdf-text rebuild-index' to filter by abstract or tags."
+        )
+    return (
+        [_normalized_term(word) for word in abstract_terms],
+        [[_normalized_term(word, followed=i < len(entry) - 1) for i, word in enumerate(entry)] for entry in tag_entries],
+    )
+
+
+def _abstract_match(abstract_terms: list[str]) -> str:
+    return " AND ".join(_quote_term(word) for word in abstract_terms)
+
+
+def _record_filter_sql(
+    abstract_terms: list[str], tag_entries: list[list[str]], *, stemming: bool, alias: str = "m"
+) -> tuple[str, tuple[object, ...]]:
+    """SQL restricting {alias}.record_id to records matching the abstract and every tags entry."""
+    abstract_table = STEMMED_ABSTRACT_FTS_TABLE if stemming else ABSTRACT_FTS_TABLE
+    clauses: list[str] = []
+    params: list[object] = []
+    if abstract_terms:
+        clauses.append(f"{alias}.record_id IN (SELECT rowid FROM {abstract_table} WHERE {abstract_table} MATCH ?)")
+        params.append(_abstract_match(abstract_terms))
+    for entry in tag_entries:
+        # One row per tag, so the phrase matches within a single tag name.
+        clauses.append(f"{alias}.record_id IN (SELECT record_id FROM {TAG_FTS_TABLE} WHERE {TAG_FTS_TABLE} MATCH ?)")
+        params.append(_match_query(entry, "phrase"))
+    return "".join(f" AND {clause}" for clause in clauses), tuple(params)
+
+
+def _record_facts(
+    con: sqlite3.Connection,
+    record_ids: list[int],
+    abstract_terms: list[str],
+    tag_entries: list[list[str]],
+    *,
+    stemming: bool,
+) -> dict[int, _RecordFacts]:
+    """The matched tags and abstract excerpt of already-selected records (bounded by the limit)."""
+    if not record_ids:
+        return {}
+    placeholders = ",".join("?" for _ in record_ids)
+    # Tag rows were inserted in the record's tag order, so rowid order is Zotero's order.
+    matched_rows: dict[int, tuple[int, str]] = {}
+    for entry in tag_entries:
+        for rowid, record_id, display in con.execute(
+            f"""
+            SELECT rowid, record_id, display FROM {TAG_FTS_TABLE}
+            WHERE {TAG_FTS_TABLE} MATCH ? AND record_id IN ({placeholders})
+            """,
+            (_match_query(entry, "phrase"), *record_ids),
+        ):
+            matched_rows[rowid] = (record_id, display)
+    tags_by_record: dict[int, list[str]] = {record_id: [] for record_id in record_ids}
+    for rowid in sorted(matched_rows):
+        record_id, display = matched_rows[rowid]
+        tags_by_record[record_id].append(display)
+    snippets: dict[int, str] = {}
+    if abstract_terms:
+        table = STEMMED_ABSTRACT_FTS_TABLE if stemming else ABSTRACT_FTS_TABLE
+        for row in con.execute(
+            f"""
+            SELECT rowid, abstract, source,
+                snippet({table}, 0, '[', ']', ' ... ', 32) AS fts_snippet,
+                snippet({table}, 0, char(2), char(3), '', 32) AS window,
+                highlight({table}, 0, char(2), char(3)) AS highlighted
+            FROM {table}
+            WHERE {table} MATCH ? AND rowid IN ({placeholders})
+            """,
+            (_abstract_match(abstract_terms), *record_ids),
+        ):
+            rowid, indexed, source, fts_snippet, window, highlighted = row
+            snippets[rowid] = _source_snippet(source, indexed, highlighted, window) or fts_snippet
+    return {
+        record_id: _RecordFacts(tags_by_record[record_id], snippets.get(record_id, ""))
+        for record_id in record_ids
+    }
+
+
+def _with_record_facts(
+    result: SearchResult, facts: _RecordFacts | None, abstract_terms: list[str], tag_entries: list[list[str]]
+) -> SearchResult:
+    matched = [*result.matched_fields, *(["abstract"] if abstract_terms else []), *(["tags"] if tag_entries else [])]
+    return replace(
+        result,
+        matched_fields=matched,
+        matched_tags=facts.matched_tags if facts else [],
+        abstract_snippet=facts.abstract_snippet if facts else "",
+    )
+
+
+def _leading_snippet(text: str, words: int = 32) -> str:
+    """The first words of a chunk, for a hit selected by metadata alone (no highlighted match)."""
+    tokens = text.split()
+    return " ".join(tokens[:words]) + (" ... " if len(tokens) > words else "")
+
+
+def _search_records(
+    db_path: Path,
+    abstract_terms: list[str],
+    tag_entries: list[list[str]],
+    field_terms: dict[str, list[str]],
+    *,
+    limit: int,
+    year_from: int | None,
+    year_to: int | None,
+    stemming: bool,
+) -> list[SearchResult]:
+    """A search by record metadata alone (abstract and/or tags, no query): one hit per record at chunk 0.
+
+    Records are ordered by the abstract's bm25 when an abstract filter is given (else all tie)
+    and then by attachment key. author/title/citation_key filters apply through the chunk FTS
+    table, as they match there.
+    """
+    fts = STEMMED_FTS_TABLE if stemming else "chunks_fts"
+    abstract_table = STEMMED_ABSTRACT_FTS_TABLE if stemming else ABSTRACT_FTS_TABLE
+    con = connect_readonly(db_path)
+    con.row_factory = sqlite3.Row
+    try:
+        if stemming and not has_stemmed_index(con):
+            raise StemmingUnavailableError(
+                f"{db_path} was built before stemmed search existed. Rebuild it with "
+                "'zotero-pdf-text rebuild-index' to search with stemming."
+            )
+        abstract_terms, tag_entries = _prepare_record_filters(con, db_path, abstract_terms, tag_entries)
+        if has_search_normalization(con):
+            _, field_terms = _normalized_terms([], "all_terms", field_terms)
+        join_sql, join_params, score = "", cast("tuple[object, ...]", ()), "0.0"
+        if abstract_terms:
+            join_sql = (
+                f"JOIN (SELECT rowid AS abstract_record_id, bm25({abstract_table}) AS abstract_score "
+                f"FROM {abstract_table} WHERE {abstract_table} MATCH ?) a ON a.abstract_record_id = m.record_id"
+            )
+            join_params = (_abstract_match(abstract_terms),)
+            score = "a.abstract_score"
+        tag_sql, tag_params = _record_filter_sql([], tag_entries, stemming=stemming)
+        field_sql, field_params = "", cast("tuple[object, ...]", ())
+        if field_terms:
+            field_sql = f" AND m.record_id IN (SELECT record_id FROM {fts} WHERE {fts} MATCH ?)"
+            field_params = (_compose_match_query([], "all_terms", field_terms),)
+        year_sql, year_params = _year_filter_sql(year_from, year_to)
+        rows = con.execute(
+            f"""
+            SELECT
+                m.zotero_parent_key, m.zotero_attachment_key, m.title, m.creators, m.year, m.doi,
+                m.citation_key, {score} AS score, c.chunk_index, c.start_char, c.end_char,
+                {_chunk_page_columns(con, "c")}, {_chunk_section_column(con, "c")},
+                m.markdown_sha256, m.source_path, m.markdown_path, m.extraction_tool,
+                m.classification, m.identity_status, m.identity_rule, m.has_math,
+                m.record_id, c.text AS chunk_text
+            FROM metadata m
+            JOIN chunks c ON c.record_id = m.record_id AND c.chunk_index = 0
+            {join_sql}
+            WHERE 1 = 1 {year_sql} {tag_sql} {field_sql}
+            ORDER BY score ASC, m.zotero_attachment_key ASC
+            LIMIT ?
+            """,
+            (*join_params, *year_params, *tag_params, *field_params, limit),
+        ).fetchall()
+        record_facts = _record_facts(
+            con, [row["record_id"] for row in rows], abstract_terms, tag_entries, stemming=stemming
+        )
+    finally:
+        con.close()
+    matched_fields = [_FILTER_COLUMNS[name] for name in ("title", "author", "citation_key") if name in field_terms]
+    results = []
+    for row in rows:
+        row_dict = dict(row)
+        record_id = row_dict.pop("record_id")
+        chunk_text = row_dict.pop("chunk_text")
+        row_dict["has_math"] = bool(row_dict["has_math"])
+        result = SearchResult(
+            **row_dict,
+            snippet=_leading_snippet(chunk_text),
+            chunk_sha256=chunk_sha256(chunk_text),
+            matched_fields=matched_fields,
+        )
+        results.append(_with_record_facts(result, record_facts.get(record_id), abstract_terms, tag_entries))
     return results
 
 
@@ -1431,6 +1730,9 @@ class IndexStatistics(TypedDict):
     chunks_by_section_role: dict[str, int]
     records_with_references: int
     records_with_low_confidence_sections: int
+    # Whether the abstract and tag search tables exist (#77 F); part of schema_current and added
+    # by a plain rebuild.
+    abstract_search: bool
 
 
 _GROUPED_STATISTIC_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -1491,12 +1793,14 @@ def index_statistics(
         stemmed_search = has_stemmed_index(con)
         search_normalization = has_search_normalization(con)
         section_roles = has_section_roles(con)
+        abstract_search = has_record_search(con)
         schema_current = (
             set(DERIVED_COLUMNS + ZOTERO_TEXT_COLUMNS + ZOTERO_JSON_COLUMNS) <= columns
             and _page_schema(con)
             and stemmed_search
             and search_normalization
             and section_roles
+            and abstract_search
         )
         by_section_role: dict[str, int] = {}
         records_with_references = records_with_low = 0
@@ -1551,6 +1855,7 @@ def index_statistics(
         "chunks_by_section_role": by_section_role,
         "records_with_references": int(records_with_references),
         "records_with_low_confidence_sections": int(records_with_low),
+        "abstract_search": abstract_search,
     }
 
 
@@ -1716,6 +2021,23 @@ def _create_schema(con: sqlite3.Connection) -> None:
             chunk_id UNINDEXED,
             content='chunks_fts',
             tokenize='porter unicode61 remove_diacritics 2'
+        );
+        CREATE VIRTUAL TABLE abstracts_fts USING fts5(
+            abstract,
+            source UNINDEXED,
+            tokenize='unicode61 remove_diacritics 2'
+        );
+        CREATE VIRTUAL TABLE abstracts_fts_stemmed USING fts5(
+            abstract,
+            source UNINDEXED,
+            content='abstracts_fts',
+            tokenize='porter unicode61 remove_diacritics 2'
+        );
+        CREATE VIRTUAL TABLE tags_fts USING fts5(
+            name,
+            record_id UNINDEXED,
+            display UNINDEXED,
+            tokenize='unicode61 remove_diacritics 2'
         );
         """
     )
@@ -2017,6 +2339,54 @@ def _insert_pages(con: sqlite3.Connection, record_id: int, text: str, page_map: 
             "INSERT INTO pages (record_id, page, start_char, end_char, text) VALUES (?, ?, ?, ?, ?)",
             (record_id, page, start_char, end_char, text[start_char:end_char]),
         )
+
+
+def abstract_search_text(abstract: str) -> str:
+    """A Zotero abstract as plain text for search: markup tags (<p>, <i>, <jats:p>) and entities removed."""
+    return " ".join(html.unescape(_MARKUP_TAG_RE.sub(_markup_separator, abstract)).split())
+
+
+def _markup_separator(match: re.Match[str]) -> str:
+    """Nothing for inline tags (also JATS-prefixed, like jats:sub), a space for block tags such as <p>."""
+    name = match.group(1).lower().rsplit(":", 1)[-1]
+    return "" if name in _INLINE_MARKUP_TAGS else " "
+
+
+def _tag_names(value: object) -> list[str]:
+    """Distinct non-empty tag names from a record's Zotero tags ({name, type} objects), in order."""
+    names: list[str] = []
+    for tag in value if isinstance(value, list) else []:
+        name = tag.get("name") if isinstance(tag, dict) else tag
+        if isinstance(name, str) and name.strip() and name not in names:
+            names.append(name)
+    return names
+
+
+def _insert_record_search(con: sqlite3.Connection, record_id: int, record: dict[str, object]) -> None:
+    source = abstract_search_text(_string(record.get("abstract")))
+    if source:
+        # The stemmed table is external-content over abstracts_fts: same row, same rowid.
+        for table in (ABSTRACT_FTS_TABLE, STEMMED_ABSTRACT_FTS_TABLE):
+            con.execute(
+                f"INSERT INTO {table} (rowid, abstract, source) VALUES (?, ?, ?)",
+                (record_id, normalize_for_search(source), source),
+            )
+    con.executemany(
+        f"INSERT INTO {TAG_FTS_TABLE} (name, record_id, display) VALUES (?, ?, ?)",
+        [(normalize_for_search(name), record_id, name) for name in _tag_names(record.get("tags"))],
+    )
+
+
+def has_record_search(con: sqlite3.Connection) -> bool:
+    """Whether this index has the abstract and tag search tables (built after #77 F)."""
+    names = {
+        row[0]
+        for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?)",
+            (ABSTRACT_FTS_TABLE, STEMMED_ABSTRACT_FTS_TABLE, TAG_FTS_TABLE),
+        )
+    }
+    return len(names) == 3
 
 
 def has_search_normalization(con: sqlite3.Connection) -> bool:
@@ -2472,6 +2842,7 @@ def _validate_search_request(
     year_from: object = None,
     year_to: object = None,
     stemming: bool = False,
+    record_filters: bool = False,
 ) -> tuple[list[str], dict[str, list[str]], int | None, int | None]:
     terms = _normalize_terms(query, "query", allow_prefix=True)
     field_terms = {
@@ -2479,8 +2850,8 @@ def _validate_search_request(
         for name, value in (("author", author), ("title", title), ("citation_key", citation_key))
         if (normalized := _normalize_terms(value, name))
     }
-    if not terms and not field_terms:
-        raise ValueError("Supply a query or at least one of author, title, citation_key.")
+    if not terms and not field_terms and not record_filters:
+        raise ValueError("Supply a query or at least one of author, title, citation_key, abstract, tags.")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_SEARCH_RESULTS:
         raise ValueError(f"limit must be between 1 and {MAX_SEARCH_RESULTS}")
     if search_mode not in SEARCH_MODES:

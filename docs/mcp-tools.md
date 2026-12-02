@@ -8,7 +8,7 @@ for guidance matched to its enabled capabilities.
 
 The safe default server exposes:
 
-- `search_fulltext(query="", limit=10, search_mode="all_terms", author="", title="", citation_key="", year_from=None, year_to=None, near_distance=None, stemming=False, reference_lists="include")` — ranked search (one hit per paper,
+- `search_fulltext(query="", limit=10, search_mode="all_terms", author="", title="", citation_key="", year_from=None, year_to=None, near_distance=None, stemming=False, reference_lists="include", abstract="", tags=None)` — ranked search (one hit per paper,
   at most 20) over converted body text and
   indexed title/creator/citation-key metadata, with bounded snippets and `matched_fields` showing
   which indexed fields actually matched. `any_terms` is the broader fallback and `phrase`
@@ -61,6 +61,32 @@ The safe default server exposes:
   empty `section_role`. An unknown value, or `"only"` without a query, answers
   `invalid_reference_lists`. Whether to exclude reference lists by default waits for judged
   retrieval evidence (#81).
+
+  `abstract` and `tags` filter by Zotero metadata, which is indexed once per paper beside the
+  chunks (#77 F). They are opt-in: a call without them returns exactly what it returned before.
+  - `abstract` requires all its words in the paper's Zotero abstract, like `title` (whole words,
+    any order, case and accents ignored); with `stemming=true` word forms match. Markup in
+    abstracts (`<p>`, `<i>`, `<jats:p>`) and HTML entities are removed before indexing. Papers
+    without an abstract never match.
+  - `tags` is a list of 1-10 entries. Each entry must match whole words, in order, within one tag
+    name: `machine learning` finds the tag `Machine Learning` and `learning` finds it too, but no
+    entry matches across two tags (`Machine` plus `Learning Theory`). Every entry must match.
+    Automatic tags (such as arXiv subject tags) count. Stemming does not apply to tags. This
+    differs from `search_annotations`, whose `tags` require the whole tag name.
+  - With a query, the filters decide which papers qualify and, as with the other field filters,
+    the query then matches body text only: a paper whose query words occur only in its title or
+    creators drops out, and scores come from body text alone, so the order can differ from the
+    same query without a filter. Without a query (alone or with other filters), each hit points
+    at chunk 0 as a navigation start, ordered by how well the abstract matches, or by attachment
+    key for tags alone; a paper with no indexed text returns no hit.
+  - Hits add `"abstract"` and `"tags"` to `matched_fields`, and only then carry `matched_tags`
+    (the paper's matching tags as written in Zotero, in the order stored with the paper, which is by name) and `abstract_snippet` (an
+    excerpt of the abstract with matched words in brackets). The abstract is Zotero catalog text,
+    not text from the PDF: it has no pages and is not citable evidence.
+  - `reference_lists`, `author`, `title`, `citation_key` and the year filters combine with them;
+    `search_mode`, `near` and `*` apply to the query only. `search_within_fulltext` has neither
+    filter. An index built before them answers `abstract_search_unavailable` (and
+    `library_status` reports `abstract_search: false`) until a plain `rebuild-index`.
 - `search_within_fulltext(attachment_key, query, search_mode="all_terms", limit=10, near_distance=None, stemming=False, reference_lists="include")` — the same
   search (including `near`, `*` prefixes, stemming and `reference_lists`) constrained to one indexed attachment (siblings under the same parent item are not
   searched). It matches converted body text only, so every hit is a passage rather than a

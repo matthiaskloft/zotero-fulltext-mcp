@@ -14,7 +14,7 @@ MCP server for clients such as Claude Code and Codex.
 ## What you can do
 
 - **Search across your papers' full text** and narrow results by author, title, citation key,
-  or publication year. Match word beginnings (`psychometr*`), English word forms
+  abstract, Zotero tags or publication year. Match word beginnings (`psychometr*`), English word forms
   (`model` finds `models` and `modeling` with stemming on), or terms close together in any
   order (`near` mode). Leave reference lists out of a search, or search only reference lists to
   find the papers that cite an author or title.
