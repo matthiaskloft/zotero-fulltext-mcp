@@ -105,6 +105,132 @@ BibTeX bridge are read-only, non-destructive, closed-world operations; math reco
 non-idempotent destructive update to derived content. These annotations are presentation/risk
 hints, while startup-time capability registration is the enforcement boundary.
 
+## Search Architecture
+
+How a search request becomes ranked results. Function names refer to `fts.py` unless another
+module is named. Parameters and their meaning are in [mcp-tools.md](mcp-tools.md), table
+columns in the [data dictionary](data-dictionary.md#sqlite-fts), and measuring a ranking change
+in [search-quality.md](search-quality.md).
+
+### From JSONL to the index
+
+Every publishing command goes through `stage_and_publish` (`artifacts.py`), whose
+`stage_generation` writes the JSONL sidecar and calls `build_fts_index` on it. For each JSONL
+record the build inserts one `metadata` row, the record-level search rows
+(`_insert_record_search`), the page rows, and one row per chunk from `chunk_document` (default
+budget 1,500 characters, 150 overlap where a paragraph must be split) into `chunks` and both
+chunk FTS tables (`_insert_chunk`). The database is built in a temporary file, checked and then
+moved into place. A [generation](data-dictionary.md#managed-index-generations) is never edited
+afterwards: changed metadata, abstracts or tags reach search only through a new generation.
+The server resolves `current.json` on every request (`_resolve_request_db` in `mcp_contract.py`).
+
+| FTS5 table | One row per | Indexed columns | Tokenizer |
+|---|---|---|---|
+| `chunks_fts` | chunk | `title`, `creators`, `text`, `citation_key` | `unicode61 remove_diacritics 2` |
+| `chunks_fts_stemmed` | chunk | the same, `content='chunks_fts'` | `porter unicode61 remove_diacritics 2` |
+| `abstracts_fts` | record with an abstract | `abstract` | `unicode61 remove_diacritics 2` |
+| `abstracts_fts_stemmed` | record with an abstract | the same, `content='abstracts_fts'` | `porter unicode61 remove_diacritics 2` |
+| `tags_fts` | tag of a record | `name` | `unicode61 remove_diacritics 2` |
+
+Every chunk row repeats its record's title, creators and citation key, so a metadata term
+matches all chunks of a record. The stemmed tables are external-content tables: they hold a
+second index over the same rows and rowids, not a second copy of the text. Indexed columns hold
+[search-normalized](data-dictionary.md#search-normalization) text, with image markup blanked out
+of chunk text (`fts_body_text`); `chunks.text` keeps the source characters.
+
+### Query path
+
+`search_fulltext` (`mcp_contract.py`) validates its input, calls `search_reference_scope`, which
+maps `reference_lists` onto a section filter and calls `search_fts`, and serializes each hit with
+`serialize_search_result`.
+
+1. **Validation.** The MCP layer checks types and bounds and answers a specific code
+   (`invalid_query`, `invalid_limit`, `invalid_search_mode`, `invalid_near_distance`,
+   `invalid_stemming`, `invalid_reference_lists`, `invalid_year_range`, `invalid_<filter>`).
+   `_validate_search_request` repeats the checks for other callers; a `ValueError` that reaches
+   `_public_call` becomes the generic `invalid_input`. Limits: query and filters at most 1,000
+   characters, 20 terms and 64 characters per term; `limit` 1-20 over MCP (`search_fts` itself
+   accepts up to 100); `near_distance` 0-100, default 10; a `*` prefix needs 3 characters; `tags`
+   at most 10 entries over MCP (20 in `search_fts`). At least one of query, `author`, `title`,
+   `citation_key`, `abstract`, `tags` is required, so a year filter alone is rejected.
+2. **Table choice.** `stemming=true` reads `chunks_fts_stemmed` and `abstracts_fts_stemmed`
+   instead of the exact tables. Nothing falls back from one to the other: an index without the
+   stemmed table raises `StemmingUnavailableError` (`stemming_unavailable`). Tags are never
+   stemmed.
+3. **MATCH expression.** On a normalized index, terms are rewritten by `_normalized_terms`.
+   `_match_query` quotes every term and joins them by mode: `AND` (`all_terms`), `OR`
+   (`any_terms`), one quoted phrase (`phrase`) or `NEAR(..., n)` (`near`).
+   `_compose_match_query` adds each of `author`, `title` and `citation_key` as a column filter
+   (`creators : (...)`, all words required) and then restricts the query to `text : (...)`.
+   The query is restricted to `text` as well when `abstract` or `tags` is given or when the
+   section filter includes `references`. Otherwise it matches all four columns.
+4. **SQL filters.** Outside the MATCH expression: the year range (`_year_filter_sql`, records
+   without a plain four-digit year drop out), `abstract` and each `tags` entry as
+   `record_id IN (SELECT ...)` subqueries on the record tables (`_prepare_record_filters`, `_record_filter_sql`; the
+   abstract needs all its words, a tags entry is a phrase within one tag row), and
+   `section_role IN (...)`. `reference_lists="exclude"` is the roles `appendix`, `body`,
+   `front_matter`; `"only"` is `references`; `"include"` and any search without a query apply
+   none.
+5. **Scoring.** Each matching chunk row gets `bm25(fts, 8.0, 1.0, 1.0, 6.0)`: title 8,
+   creators 1, text 1, citation key 6, in the column order of `_create_schema`. Lower is better.
+6. **One chunk per record.** `ROW_NUMBER() OVER (PARTITION BY record_id ...)` keeps one row per
+   record: a chunk whose body text matched comes first, then the best score, then the lowest
+   `chunk_index`. Without a query, it is chunk 0. All matching chunk rows are ranked in this
+   step, so a very common term scans every chunk that contains it.
+7. **Final order.** Records are ordered by score, attachment key, chunk index. The SQL `LIMIT`
+   is `candidate_limit = min(500, max(limit * 5, 50))`, and the rows are then cut to `limit`.
+   The cap applies after step 6, to records and not to chunk rows.
+8. **Facts for the returned rows only.** `_chunk_facts_for_chunks` runs the same MATCH again for
+   the selected chunk ids and compares `highlight()` of each column with its indexed value to
+   fill `matched_fields`; it also hashes the stored chunk text (`chunk_sha256`). The snippet is
+   FTS5's `snippet()` on the `text` column (32 tokens, matches in `[ ]`), re-cut from the source
+   characters on a normalized index (`_source_snippet`). With `abstract` or `tags`,
+   `_record_facts` and `_with_record_facts` add `"abstract"`/`"tags"` to `matched_fields`,
+   `matched_tags` and an `abstract_snippet` (32 tokens).
+
+### Searches without a query
+
+- **Field filters only** (`author`, `title`, `citation_key`): the path above with a MATCH
+  expression of column filters only. Records are ordered by the bm25 of those metadata matches
+  and each hit points at chunk 0.
+- **`abstract` or `tags` without a query**: `_search_records` selects from `metadata` joined to
+  chunk 0. The score is the unweighted `bm25` of the abstract match, or `0.0` without an
+  `abstract` filter, so records tie and come back by attachment key. Field filters apply as a
+  subquery on the chunk FTS table, year filters as above; no section filter applies. The snippet
+  is the first 32 words of chunk 0 (`_leading_snippet`). The SQL `LIMIT` is `limit` itself.
+
+Such hits are navigation starts, not evidence that anything occurs in the body text.
+
+### Search within one attachment
+
+`search_within_fulltext` passes `attachment_key` to the same `search_fts`. The key is resolved
+to its `record_id` (`KeyError`, `attachment_not_found`, if absent). The query is always
+restricted to `text`, the FTS scan is bounded to the record's `chunk_id` range, and the
+per-record step is skipped: up to `limit` chunks come back ordered by score, then chunk index.
+Field, record and year filters are rejected; `reference_lists` still applies.
+
+### What changes ranking
+
+- **Query terms and `search_mode`** decide which rows match and what bm25 scores.
+- **`author`, `title`, `citation_key`** are part of the MATCH expression: their terms are scored
+  too, and the query no longer scores title or citation-key matches.
+- **`abstract`, `tags`, `reference_lists="only"`** select rows in SQL and add nothing to the
+  score, but they restrict the query to `text`. A record matching only by title drops out and
+  the order can differ from the unfiltered query. The abstract's own bm25 is used only in
+  `_search_records`.
+- **Year range** only removes records. **`reference_lists="exclude"`** removes chunk rows before
+  the per-record step without changing any score, so a record whose best chunk was in its
+  reference list is ranked by another chunk, or drops out.
+- **`stemming`** changes which tokens match and therefore the scores; the weights are the same.
+
+### Known limits
+
+- A record without chunks is never returned, even when its metadata, abstract or tags match:
+  both paths join `chunks`.
+- `tags` without `abstract` and without a query has no relevance order.
+- An index built before stemming, section roles or the record tables refuses the matching
+  option until a rebuild; see [mcp-tools.md](mcp-tools.md) for the codes.
+
 ## Confidence Model
 
 The trusted baseline is `mapped_verified`. Unverified mappings should not be
