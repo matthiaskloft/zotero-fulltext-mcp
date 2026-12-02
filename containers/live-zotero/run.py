@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import secrets
@@ -13,7 +14,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from zotero_pdf_text.bibtex import execute_javascript
+from zotero_pdf_text.bibtex import check_better_bibtex, execute_javascript
 
 ROOT = Path("/work")
 PROFILE = ROOT / "profile"
@@ -54,7 +55,12 @@ def configure() -> None:
         "extensions.zotmoov.auto_process_delay": 1000,
         "extensions.autoDisableScopes": 0,
         "extensions.enabledScopes": 15,
+        # Rescan add-ons at every start, so a reused profile volume registers a newly pinned plugin.
+        "extensions.startupScanScopes": 15,
         "app.update.auto": False,
+        # Keep the pinned plugins pinned: Better BibTeX's manifest names an update URL.
+        "extensions.update.enabled": False,
+        "extensions.update.autoUpdateDefault": False,
         "app.update.enabled": False,
     }
     (PROFILE / "user.js").write_text(
@@ -107,11 +113,23 @@ def main() -> int:
             if probe.ok and isinstance(probe.result, dict) and probe.result.get("zotmoov"):
                 if Path(probe.result["dataDirectory"]).resolve() != (ROOT / "data").resolve():
                     raise RuntimeError("Zotero is using an unexpected data directory; refusing tests")
-                print(f"Ready: Zotero {probe.result['version']}, isolated test data, debug-bridge and ZotMoov", flush=True)
                 break
             time.sleep(1)
         else:
             raise RuntimeError("Zotero plugins were not ready within 120 seconds; inspect /work/zotero.log")
+        # Better BibTeX finishes starting later than ZotMoov; its JSON-RPC answers once it has.
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                bbt = check_better_bibtex()
+                break
+            # A starting server can also time out, drop the connection or answer with non-JSON.
+            except (RuntimeError, OSError, ValueError, http.client.HTTPException):
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Better BibTeX was not ready within 120 seconds; inspect /work/zotero.log")
+                time.sleep(1)
+        print(f"Ready: Zotero {probe.result['version']}, isolated test data, debug-bridge, ZotMoov, "
+              f"Better BibTeX ({json.dumps(bbt)})", flush=True)
         if mode == "serve":
             return processes[-1].wait()
         tests = {

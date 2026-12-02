@@ -7,6 +7,13 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Better BibTeX version matrix (Z1 follow-up, #198): the live-test container pins Better BibTeX
+  9.0.77 by checksum, waits for it before tests start and disables add-on updates. New container
+  tests cover `api.ready`, `bibtex-export`, the MCP `export_bibtex_entries_by_key` tool and a
+  round trip from `lookup_citation_key` to an export. They pass offline on Zotero 9.0.6 and 10.0.8.
+  `docs/zotero-compatibility.md` records the release picked per Zotero major (7.0.76 for Zotero 7,
+  9.0.77 for 8 to 10) and that Better BibTeX 9 keeps keys in Zotero's `citationKey` field,
+  ignoring a `Citation Key:` line in Extra.
 - `check-setup` reports a `write_path` line (Z5, #135, deprecation stage 3): whether writes reach
   Zotero through Zotero 10's local API with stored write access, through the optional debug-bridge
   plugin (checked with a harmless `return true` when `ZOTERO_DEBUG_BRIDGE_TOKEN` is set), or neither,

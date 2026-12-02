@@ -23,7 +23,11 @@ RUN curl --fail --location --retry 3 \
     && curl --fail --location --retry 3 \
       https://github.com/wileyyugioh/zotmoov/releases/download/1.2.32/zotmoov-1.2.32-fx.xpi \
       -o /opt/plugins/zotmoov.xpi \
-    && echo '7770dc2c62d2aaab2662fd7402afadd058387bff69578481ac039bfc050ecc2b  /opt/plugins/zotmoov.xpi' | sha256sum -c -
+    && echo '7770dc2c62d2aaab2662fd7402afadd058387bff69578481ac039bfc050ecc2b  /opt/plugins/zotmoov.xpi' | sha256sum -c - \
+    && curl --fail --location --retry 3 \
+      https://github.com/retorquere/zotero-better-bibtex/releases/download/v9.0.77/zotero-better-bibtex-9.0.77.xpi \
+      -o /opt/plugins/better-bibtex.xpi \
+    && echo 'a5f1d2baf8ff42c85761b7a3d8f6799ffc306f082e8024d5b83ce80e8592bd0b  /opt/plugins/better-bibtex.xpi' | sha256sum -c -
 
 RUN pip install --no-cache-dir uv==0.11.28
 WORKDIR /app
