@@ -64,16 +64,20 @@ All notable changes to this project are documented here. Format loosely follows
   `rebuild-index`; until then the old matching stays and `library_status`/`index-stats` report
   `search_normalization: false`. On every index, a query word keeps its combining marks, so a
   decomposed `étude` or `ガ` is one term instead of being split at the mark.
-- Section roles (#81) and a `sections` search filter (#77 H): every chunk is labelled
+- Section roles (#81) and a `reference_lists` search option (#77 H): every chunk is labelled
   `front_matter`, `body`, `references` or `appendix`, with a detection confidence. Reference lists
   are found by their heading (English and German) checked against entry density, or without a
   heading by a run of entries late in the document; candidates that fail the check stay `body`
   with confidence `low` and are counted in `index-stats`/`library_status`
   (`records_with_low_confidence_sections`). `search_fulltext`, `search_within_fulltext` and
-  `search-fts --sections` restrict hits to the given roles; with `references` the query matches
-  body text only, so `sections=["references"]` finds papers citing an author rather than the
-  author's own papers. Hits and passages report `section_role`. The default still searches every
-  role. Entry-level reference chunks remain open (#81, needs #83/E4).
+  `search-fts --reference-lists` take `reference_lists`: `include` (default, every role), `exclude`
+  (no reference lists: what papers say) or `only` (just reference lists, needs a query, matches
+  body text only, so it finds papers citing an author rather than the author's own papers). The
+  tool descriptions tell agents which to pick. Responses report the scope that applied
+  (`reference_lists`), and hits and passages report `section_role`. On an index without section
+  roles, `exclude` searches everything and reports `unavailable`; `only` answers
+  `reference_lists_unavailable`. Errors: `invalid_reference_lists`. Entry-level reference chunks
+  remain open (#81, needs #83/E4).
 - Elicitation probe for curation (#134 WP0): `tools/elicitation_probe.py`, a stand-alone MCP
   server that logs how a client answers an approval form, and the measured support matrix in
   `docs/elicitation-support.md`. Headless Claude Code and Codex never approve. A Claude Code

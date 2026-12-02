@@ -30,7 +30,13 @@ class McpProtocolTests(unittest.TestCase):
             for tool in tools.values():
                 self.assertIsNotNone(tool.outputSchema)
                 self.assertEqual(tool.outputSchema["type"], "object")
-            self.assertEqual(set(tools["search_fulltext"].outputSchema["required"]), {"search_mode", "no_results", "results"})
+            self.assertEqual(
+                set(tools["search_fulltext"].outputSchema["required"]), {"search_mode", "reference_lists", "no_results", "results"}
+            )
+            for name, default in (("search_fulltext", "include"), ("search_within_fulltext", "include")):
+                prop = tools[name].inputSchema["properties"]["reference_lists"]
+                self.assertEqual((prop["enum"], prop["default"]), (["exclude", "include", "only"], default))
+                self.assertIn("bibliographies", prop["description"])
             self.assertIn("source_locator", tools["search_fulltext"].outputSchema["$defs"]["SearchRecord"]["properties"])
             self.assertIn("provenance", tools["search_fulltext"].outputSchema["$defs"]["SearchRecord"]["properties"])
             self.assertIn("text", tools["get_fulltext_chunk"].outputSchema["properties"])
@@ -121,7 +127,7 @@ class McpProtocolTests(unittest.TestCase):
             self.assertTrue(missing_attachment.isError)
             self.assertIn("attachment_not_found: ", missing_attachment.content[0].text)
 
-            with patch("zotero_pdf_text.mcp_contract.search_fts", side_effect=Exception("C:/private/secret.sqlite")):
+            with patch("zotero_pdf_text.mcp_contract.search_reference_scope", side_effect=Exception("C:/private/secret.sqlite")):
                 unexpected = self._call(server, "search_fulltext", {"query": "topic"})
             self.assertTrue(unexpected.isError)
             self.assertIsNone(unexpected.structuredContent)

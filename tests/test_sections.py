@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 
 from zotero_pdf_text.fts import (
+    DEFAULT_REFERENCE_LISTS,
     SectionsUnavailableError,
+    search_reference_scope,
     build_fts_index,
     chunk_document,
     get_fulltext,
@@ -294,27 +296,80 @@ class LegacySectionIndexTests(unittest.TestCase):
             self.assertFalse(stats["schema_current"])
             self.assertEqual(get_fulltext(db, attachment_key="Q1", chunk_index=0, max_chars=100).section_role, "")
 
-    def test_mcp_sections(self):
+    def test_reference_scope_on_an_old_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = _build(tmp)
+            self._drop_columns(db)
+            # exclude cannot apply: it searches everything and says so instead of failing.
+            hits, scope = search_reference_scope(db, "quill", reference_lists="exclude")
+            self.assertEqual((_keys(hits), scope), ({"Q1", "Q2"}, "unavailable"))
+            self.assertEqual(search_reference_scope(db, "quill", reference_lists="include")[1], "include")
+            with self.assertRaises(SectionsUnavailableError):
+                search_reference_scope(db, "quill", reference_lists="only")
+
+    def test_mcp_reference_lists(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, sqlite_path, _ = _build_index(Path(tmp))
             server = create_server(sqlite_path, mcp_factory=FakeFastMCP)
             search = server.tools["search_fulltext"]
             within = server.tools["search_within_fulltext"]
-            result = search("source", sections=["body"])
-            self.assertTrue(result["results"])
+            result = search("source")
+            self.assertEqual(result["reference_lists"], DEFAULT_REFERENCE_LISTS)
+            result = search("source", reference_lists="exclude")
+            self.assertEqual(result["reference_lists"], "exclude")
             self.assertEqual(result["results"][0]["section_role"], "body")
-            self.assertTrue(search("source", sections=["references"])["no_results"])
-            self.assertTrue(within("ATTACH1", "source", sections=["body"])["results"])
-            _assert_tool_error(self, lambda: search("source", sections=["notes"]), "invalid_sections")
-            _assert_tool_error(self, lambda: search("source", sections="body"), "invalid_sections")
-            _assert_tool_error(self, lambda: search("source", sections=[]), "invalid_sections")
-            _assert_tool_error(self, lambda: search(author="someone", sections=["body"]), "invalid_sections")
+            only = search("source", reference_lists="only")
+            self.assertTrue(only["no_results"])
+            self.assertEqual(only["reference_lists"], "only")
+            self.assertEqual(within("ATTACH1", "source")["reference_lists"], "include")
+            self.assertTrue(within("ATTACH1", "source", reference_lists="exclude")["results"])
+            for bad in ("references", ["exclude"], None, "EXCLUDE"):
+                with self.subTest(bad=bad):
+                    _assert_tool_error(self, lambda: search("source", reference_lists=bad), "invalid_reference_lists")
+            _assert_tool_error(self, lambda: search(author="someone", reference_lists="only"), "invalid_reference_lists")
 
             from zotero_pdf_text.artifacts import resolve_reader_db_path
 
             self._drop_columns(resolve_reader_db_path(sqlite_path))
-            _assert_tool_error(self, lambda: search("source", sections=["body"]), "sections_unavailable")
-            self.assertEqual(search("source")["results"][0]["section_role"], "")
+            _assert_tool_error(self, lambda: search("source", reference_lists="only"), "reference_lists_unavailable")
+            fallback = search("source", reference_lists="exclude")
+            self.assertEqual(fallback["reference_lists"], "unavailable")
+            self.assertEqual(fallback["results"][0]["section_role"], "")
+
+
+class ReferenceScopeTests(unittest.TestCase):
+    def test_the_three_scopes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = _build(tmp)
+            self.assertEqual(_keys(search_reference_scope(db, "rating scales", reference_lists="include")[0]), {"Q1", "Q2"})
+            # Q2 mentions rating scales only in its reference list.
+            self.assertEqual(_keys(search_reference_scope(db, "rating scales", reference_lists="exclude")[0]), {"Q1"})
+            # only: the query matches body text, so Quill's own paper (Q1) is not returned.
+            hits, scope = search_reference_scope(db, "quill", reference_lists="only")
+            self.assertEqual((_keys(hits), scope), ({"Q2"}, "only"))
+
+    def test_metadata_only_search_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = _build(tmp)
+            for scope in ("include", "exclude"):
+                with self.subTest(scope=scope):
+                    hits, applied = search_reference_scope(db, None, reference_lists=scope, author="quill")
+                    # No query, no section filter: the response reports "include".
+                    self.assertEqual((_keys(hits), applied), ({"Q1"}, "include"))
+            with self.assertRaises(ValueError):
+                search_reference_scope(db, None, reference_lists="only", author="quill")
+            with self.assertRaises(ValueError):
+                search_reference_scope(db, "quill", reference_lists="references")
+            # only + author: which of Marlow's papers cite Quill.
+            hits, _ = search_reference_scope(db, "quill", reference_lists="only", author="marlow")
+            self.assertEqual(_keys(hits), {"Q2"})
+
+    def test_within_one_attachment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = _build(tmp)
+            hits, _ = search_reference_scope(db, "marlow", reference_lists="only", attachment_key="Q1")
+            self.assertTrue(hits)
+            self.assertEqual({hit.section_role for hit in hits}, {"references"})
 
 
 class SharedHeadingTests(unittest.TestCase):

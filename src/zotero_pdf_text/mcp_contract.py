@@ -83,7 +83,6 @@ from .fts import (
     SEARCH_MODES,
     SearchMode,
     SearchResult,
-    SECTION_ROLES,
     SectionsUnavailableError,
     StaleLocatorError,
     StemmingUnavailableError,
@@ -96,9 +95,11 @@ from .fts import (
     lookup_identifier as lookup_identifier_fn,
     MAX_IDENTIFIER_CHARS,
     parse_query_terms,
-    search_fts,
     validate_near_distance,
-    validate_sections,
+    validate_reference_lists,
+    search_reference_scope,
+    DEFAULT_REFERENCE_LISTS,
+    REFERENCE_LISTS,
 )
 from .orphan_candidates import list_candidates as list_orphan_candidate_records
 from .timeout_candidates import (
@@ -118,7 +119,7 @@ if TYPE_CHECKING:
     SearchModeInput = object
     NearDistanceInput = object
     StemmingInput = object
-    SectionsInput = object
+    ReferenceListsInput = object
     AttachmentKeyInput = object
     MaxCharsInput = object
     ChunkIndexInput = object
@@ -295,6 +296,9 @@ class SearchRecord(TypedDict):
 
 class SearchResponse(TypedDict):
     search_mode: SearchMode
+    # The reference-list scope that applied: exclude, include, only, or unavailable (an index
+    # without section roles, where exclude searched everything).
+    reference_lists: str
     no_results: bool
     results: list[SearchRecord]
 
@@ -861,19 +865,16 @@ def create_server(
                     WithJsonSchema({"anyOf": [{"type": "integer", "minimum": 0, "maximum": MAX_NEAR_DISTANCE}, {"type": "null"}]}),
                 ],
                 StemmingInput=Annotated[object, WithJsonSchema({"type": "boolean"})],
-                SectionsInput=Annotated[
+                ReferenceListsInput=Annotated[
                     object,
                     WithJsonSchema(
                         {
-                            "anyOf": [
-                                {
-                                    "type": "array",
-                                    "items": {"enum": list(SECTION_ROLES)},
-                                    "minItems": 1,
-                                    "maxItems": len(SECTION_ROLES),
-                                },
-                                {"type": "null"},
-                            ]
+                            "enum": list(REFERENCE_LISTS),
+                            "description": (
+                                "Whether reference lists (bibliographies) are searched. exclude: skip them, "
+                                "for what papers say about a topic. only: search just them, to find papers "
+                                "that cite an author or work. include: search everything."
+                            ),
                         }
                     ),
                 ],
@@ -1011,7 +1012,7 @@ def create_server(
         year_to: YearInput = None,
         near_distance: NearDistanceInput = None,
         stemming: StemmingInput = False,
-        sections: SectionsInput = None,
+        reference_lists: ReferenceListsInput = DEFAULT_REFERENCE_LISTS,
     ) -> SearchResponse:
         """Search title, creators, citation key, and converted body text.
 
@@ -1035,9 +1036,10 @@ def create_server(
         inclusive; records without a four-digit year are excluded. A year filter needs a query
         or a field filter.
 
-        sections (front_matter, body, references, appendix) keeps hits in those section roles and
-        needs a query; with references, the query matches body text only. A references hit shows
-        the paper cites a work, not what the work says. guide('search') has examples.
+        reference_lists: "include" (default) searches everything. "exclude" skips bibliographies:
+        use it for what papers say. "only" searches just them (needs a query; matches text only):
+        use it to find papers citing an author or title; such a hit shows the paper cites a work,
+        not what the work says. guide('search') says when to use which.
         """
 
         def operation() -> SearchResponse:
@@ -1055,18 +1057,19 @@ def create_server(
                 "title": _validate_search_filter(title, "title"),
                 "citation_key": _validate_search_filter(citation_key, "citation_key"),
             }
-            validated_sections = _validate_sections(sections)
-            if validated_sections is not None and validated_query is None:
-                raise PublicMcpError("invalid_sections", "sections needs a query.")
+            validated_scope = _validate_reference_lists(reference_lists)
+            if validated_scope == "only" and validated_query is None:
+                raise PublicMcpError("invalid_reference_lists", "reference_lists \"only\" needs a query.")
             validated_from = _validate_year(year_from, "year_from")
             validated_to = _validate_year(year_to, "year_to")
             if validated_from is not None and validated_to is not None and validated_from > validated_to:
                 raise PublicMcpError("invalid_year_range", "year_from must not be greater than year_to.")
             if validated_query is None and not any(filters.values()):
                 raise PublicMcpError("invalid_query", "Supply a query or at least one of author, title, citation_key.")
-            results = search_fts(
+            results, scope = search_reference_scope(
                 _resolve_request_db(db_path),
                 validated_query,
+                reference_lists=validated_scope,
                 limit=validated_limit,
                 search_mode=validated_mode,
                 author=filters["author"],
@@ -1076,10 +1079,10 @@ def create_server(
                 year_to=validated_to,
                 near_distance=validated_distance,
                 stemming=validated_stemming,
-                sections=validated_sections,
             )
             return {
                 "search_mode": validated_mode,
+                "reference_lists": scope,
                 "no_results": not results,
                 "results": [serialize_search_result(result) for result in results],
             }
@@ -1094,15 +1097,16 @@ def create_server(
         limit: LimitInput = 10,
         near_distance: NearDistanceInput = None,
         stemming: StemmingInput = False,
-        sections: SectionsInput = None,
+        reference_lists: ReferenceListsInput = "include",
     ) -> SearchResponse:
         """Search the converted body text of one indexed attachment only.
 
         Title, creator and citation-key terms are not matched here, so every hit is a body-text
         passage. Returns up to limit distinct matching chunks of that attachment, ordered by
         relevance and then chunk_index; other attachments, including siblings under the same
-        parent, are never searched. search_mode, near_distance, stemming, sections and "*" prefixes
-        behave as in search_fulltext. An attachment with no match returns
+        parent, are never searched. search_mode, near_distance, stemming and "*" prefixes behave
+        as in search_fulltext; so does reference_lists, defaulting to "include" here ("only" finds a
+        cited work's entry in this paper's reference list). An attachment with no match returns
         no_results; an attachment key absent from the index answers attachment_not_found. Retrieve
         a hit with get_fulltext_chunk using its source_locator.chunk_index and chunk_sha256.
         """
@@ -1113,18 +1117,19 @@ def create_server(
             validated_query = _validate_query(query)
             validated_stemming = _validate_stemming(stemming)
             _validate_query_for_mode(validated_query, validated_mode, validated_stemming)
-            results = search_fts(
+            results, scope = search_reference_scope(
                 _resolve_request_db(db_path),
                 validated_query,
+                reference_lists=_validate_reference_lists(reference_lists),
                 limit=_validate_limit(limit),
                 search_mode=validated_mode,
                 attachment_key=validated_key,
                 near_distance=_validate_near_distance(near_distance, validated_mode),
                 stemming=validated_stemming,
-                sections=_validate_sections(sections),
             )
             return {
                 "search_mode": validated_mode,
+                "reference_lists": scope,
                 "no_results": not results,
                 "results": [serialize_search_result(result) for result in results],
             }
@@ -1801,9 +1806,9 @@ def guide_response(
             "chunk of a hit: read the neighbours (next_chunk_index) before concluding a paper does "
             "not say it, and in a paper that is clearly right use search_within_fulltext to find "
             "the passage. heading_path names a hit's section and section_role its kind "
-            "(front_matter, body, references, appendix); a references hit shows only that the "
-            "paper cites a work. sections=[\"references\"] finds papers citing an author or "
-            "title; sections=[\"front_matter\",\"body\",\"appendix\"] skips reference lists. "
+            "(front_matter, body, references, appendix). reference_lists: exclude for what papers "
+            "say (fewer bibliography hits); only for which papers cite an author or title (such a "
+            "hit shows only that the paper cites a work); include (default) for both. "
             "To restrict by field, pass author, "
             "title or citation_key (all their words must match that field) and year_from/year_to; "
             "papers by X about Y is author=\"X\", query=\"Y\", and a filter alone lists a "
@@ -1849,7 +1854,7 @@ def guide_response(
             "zotero_metadata_populated counts records that hold Zotero fields, and is 0 until a "
             "metadata refresh has run. stemmed_search false means stemming=true searches answer "
             "stemming_unavailable until a plain rebuild-index; section_roles false means the same "
-            "for sections filters (sections_unavailable). records_with_low_confidence_sections "
+            "for reference_lists \"only\" (reference_lists_unavailable). records_with_low_confidence_sections "
             "counts papers where a possible reference list or appendix was kept as body text "
             "because detection was unsure. search_normalization false means the index predates "
             "normalized matching: H2O does not find H₂O, ligatures, full-width forms and CJK "
@@ -3071,8 +3076,8 @@ def _public_call(operation: Callable[[], Any], *, integration: bool = False) -> 
         ) from None
     except SectionsUnavailableError:
         raise PublicMcpError(
-            "sections_unavailable",
-            "This index was built before chunks carried section roles. Search without sections, or "
+            "reference_lists_unavailable",
+            "This index was built before chunks carried section roles. Use reference_lists include or exclude, or "
             "ask the user to rebuild it with the CLI's rebuild-index command.",
         ) from None
     except StaleLocatorError as exc:
@@ -3162,11 +3167,11 @@ def _validate_near_distance(near_distance: object, search_mode: SearchMode) -> i
         raise PublicMcpError("invalid_near_distance", f"{str(exc)[:1].upper()}{str(exc)[1:]}.") from None
 
 
-def _validate_sections(sections: object) -> tuple[str, ...] | None:
+def _validate_reference_lists(value: object) -> str:
     try:
-        return validate_sections(sections)
+        return validate_reference_lists(value)
     except ValueError as exc:
-        raise PublicMcpError("invalid_sections", f"{str(exc)[:1].upper()}{str(exc)[1:]}.") from None
+        raise PublicMcpError("invalid_reference_lists", f"{str(exc)[:1].upper()}{str(exc)[1:]}.") from None
 
 
 def _validate_stemming(stemming: object) -> bool:

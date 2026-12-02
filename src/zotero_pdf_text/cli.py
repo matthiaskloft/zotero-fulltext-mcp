@@ -60,9 +60,10 @@ from .fts import (
     get_fulltext,
     StemmingUnavailableError,
     SectionsUnavailableError,
-    search_fts,
+    DEFAULT_REFERENCE_LISTS,
+    REFERENCE_LISTS,
+    search_reference_scope,
 )
-from .sections import SECTION_ROLES
 from .ingestion import dry_run_ingest, ingest_approved
 from .zotero_db import SnapshotUnsafeError, SnapshotUnstableError, snapshot_for_reading
 from .zotero_metadata import with_zotero_metadata
@@ -469,14 +470,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Match English word forms (model, models, modeling) using the stemmed index.",
     )
     search.add_argument(
-        "--sections",
-        nargs="+",
-        choices=SECTION_ROLES,
-        default=None,
+        "--reference-lists",
+        choices=REFERENCE_LISTS,
+        default=DEFAULT_REFERENCE_LISTS,
         help=(
-            "Only hits in these section roles; with references, the query matches body text only. "
-            "'--sections references' finds papers citing a work; "
-            "'--sections front_matter body appendix' leaves reference lists out."
+            "Search reference lists (bibliographies) too (include, the default), skip them (exclude: "
+            "what papers say), or search only them (only: papers citing a work; needs --query and "
+            "matches body text only)."
         ),
     )
     search.add_argument("--limit", type=int, default=10, help="Maximum results.")
@@ -1511,9 +1511,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "search-fts":
         try:
             db_path = resolve_reader_db_path(args.db)
-            search_results = search_fts(
+            search_results, scope = search_reference_scope(
                 db_path,
                 args.query,
+                reference_lists=args.reference_lists,
                 limit=args.limit,
                 search_mode=args.search_mode,
                 author=args.author,
@@ -1523,7 +1524,6 @@ def main(argv: list[str] | None = None) -> int:
                 year_to=args.year_to,
                 near_distance=args.near_distance,
                 stemming=args.stemming,
-                sections=args.sections,
             )
         except (
             ArtifactError, IndexSchemaUnsupportedError, StemmingUnavailableError, SectionsUnavailableError, ValueError
@@ -1533,7 +1533,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(
                 json.dumps(
-                    {"search_mode": args.search_mode, "no_results": not search_results, "results": [result.to_dict() for result in search_results]},
+                    {
+                        "search_mode": args.search_mode,
+                        "reference_lists": scope,
+                        "no_results": not search_results,
+                        "results": [result.to_dict() for result in search_results],
+                    },
                     ensure_ascii=False,
                     indent=2,
                 )
@@ -1550,7 +1555,7 @@ def main(argv: list[str] | None = None) -> int:
                         ("citation_key", args.citation_key),
                         ("year_from", args.year_from),
                         ("year_to", args.year_to),
-                        ("sections", ",".join(args.sections) if args.sections else None),
+                        ("reference_lists", scope if scope != "include" else None),
                     )
                     if value is not None and str(value).strip()
                 },
@@ -2698,7 +2703,7 @@ def _print_index_statistics(report: IndexStatistics) -> None:
             "Some records lack stored Zotero fields or extraction-quality scores; run "
             "'zotero-pdf-text rebuild-index --refresh-zotero-metadata' to add them."
         )
-    elif missing := [name for name, ok in (("--stemming", stemmed_search), ("--sections", section_roles)) if not ok]:
+    elif missing := [name for name, ok in (("--stemming", stemmed_search), ("--reference-lists only", section_roles)) if not ok]:
         print(
             "This index predates stemmed search or section roles; run 'zotero-pdf-text "
             f"rebuild-index' to enable {' and '.join(missing)} (no Zotero metadata refresh needed)."
