@@ -7,6 +7,11 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Live tests on Zotero 8 (#219): CI runs the live Zotero container against 8.0.4 as well (8.0.5 is
+  tagged but not offered for download). Every container test passes there except those needing
+  Zotero 10's local API writes, which skip as on 9.0.6. Better BibTeX 9.0.77 keeps keys in the
+  `citationKey` field on 8.0.4 too and ignores a `Citation Key:` line in Extra; the docs now list
+  Zotero 8 as live-tested.
 - Troubleshooting note on citation keys (#218): with Better BibTeX 9, a `Citation Key:` line in
   Extra no longer sets the key; set it in Zotero's Citation Key field instead. Linked from the
   Better BibTeX section of `docs/zotero-compatibility.md`.

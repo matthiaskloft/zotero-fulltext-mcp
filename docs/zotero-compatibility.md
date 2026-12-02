@@ -22,7 +22,7 @@ working, and the version check reports it as `newer_than_verified` instead of fa
 | Zotero | userdata schema | compatibility | Schema-verified | Live-tested |
 |---|---|---|---|---|
 | 7.0.x (checked: 7.0.32) | 123 | 7 | yes | no |
-| 8.0.x (checked: 8.0.5) | 123 | 7 | yes | no |
+| 8.0.x (checked: 8.0.5) | 123 | 7 | yes | yes, 8.0.4 (in CI) |
 | 9.0.x (checked: 9.0.6) | 125 | 7 | yes | yes, 9.0.6 (in CI) |
 | 10.0.x (checked: 10.0.8, 10.0.9) | 129 (10.0.0) to 131 (10.0.8 and 10.0.9) | 9 | yes | yes, 10.0.8 (in CI) |
 
@@ -43,11 +43,14 @@ The live tests run in CI for every live-tested release (`.github/workflows/live-
 first 10.0.8 run (2026-11-30) passed all five container tests, and `check-setup` against the
 database Zotero 10.0.8 created reported `last opened by 10.0.8 (userdata schema 131,
 compatibility 9): supported`. 10.0.9 is tagged in Zotero's repository but was not yet offered for
-download (the Linux tarball returned 403), so it is schema-verified only.
+download (the Linux tarball returned 403), so it is schema-verified only. The same holds for
+8.0.5, so the Zotero 8 leg runs 8.0.4, the newest 8.0.x tarball on offer; 8.0.4 and 8.0.5 share
+userdata schema 123. On 8.0.4 the container tests that need Zotero 10's local API writes skip, as
+they do on 9.0.6, and the rest passed (2026-12-02).
 
 Plugins, as pinned in the live-test container: debug-bridge 3.0.1 (declares Zotero 7 to 12.\*),
 ZotMoov 1.2.32 (declares Zotero 7 to 10.\*) and Better BibTeX 9.0.77 (declares Zotero 8.0.1 to
-11.\*), live-tested with both 9.0.6 and 10.0.8.
+11.\*), live-tested with 8.0.4, 9.0.6 and 10.0.8.
 
 ### Better BibTeX
 
@@ -59,18 +62,18 @@ Better BibTeX 8.x or 10.x line.
 | Zotero | Better BibTeX | declares | Live-tested |
 |---|---|---|---|
 | 7.0.x | 7.0.76 | Zotero 7.0.15 to 8.\* | no |
-| 8.0.x | 9.0.77 (7.0.76 on 8.0.0) | Zotero 8.0.1 to 11.\* | no |
+| 8.0.x | 9.0.77 (7.0.76 on 8.0.0) | Zotero 8.0.1 to 11.\* | yes, with 8.0.4 (in CI) |
 | 9.0.x | 9.0.77 | Zotero 8.0.1 to 11.\* | yes, with 9.0.6 (in CI) |
 | 10.0.x | 9.0.77 | Zotero 8.0.1 to 11.\* | yes, with 10.0.8 (in CI) |
 
 The live tests check `api.ready` (which must report the pinned release and the running Zotero),
 a BibLaTeX export by citation key through `bibtex-export` and through the MCP tool, a refused
 unknown key, and a round trip from `lookup_citation_key` in the index to an export of the same
-entry. All of them passed offline on 9.0.6 and 10.0.8 (2026-12-01).
+entry. All of them passed offline on 9.0.6 and 10.0.8 (2026-12-01) and on 8.0.4 (2026-12-02).
 
 Where the key lives matters for `lookup_citation_key`, which reads Zotero's own `citationKey`
-field first and a `Citation Key:` line in Extra second. With Better BibTeX 9.0.77 on Zotero 9.0.6
-and 10.0.8, Better BibTeX keeps its keys in that `citationKey` field, generating one for every
+field first and a `Citation Key:` line in Extra second. With Better BibTeX 9.0.77 on Zotero 8.0.4,
+9.0.6 and 10.0.8, Better BibTeX keeps its keys in that `citationKey` field, generating one for every
 item, and honours a key set there. It ignores a `Citation Key:` line in Extra. On those releases
 the field therefore holds the same key Better BibTeX exports, and an Extra line no longer pins one.
 Where Better BibTeX 7 keeps keys on Zotero 7 was not checked. What users should do instead is in
