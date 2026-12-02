@@ -528,9 +528,9 @@ detected roles). A candidate that failed its check -- a reference heading over p
 reading list, an unheaded list of 5-7 entries -- stays `body` with confidence `low`, so a wrong
 exclusion is visible: `index-stats` and `library_status` count such records under
 `records_with_low_confidence_sections`. Plain body text has an empty confidence. An index built
-before section roles has neither column; search reports an empty `section_role`, `reference_lists="exclude"` searches everything (reported
-as `"unavailable"`), and `reference_lists="only"` answers `reference_lists_unavailable` until a plain
-`rebuild-index`.
+before section roles has neither column; search reports an empty `section_role`, `reference_lists="exclude"` searches everything
+(reported as `"unavailable"`), and `reference_lists="only"` answers `reference_lists_unavailable`
+until a plain `rebuild-index`.
 
 Measured on the maintainer's library (2,166 records, 2026-12-01): 1,881 records have a detected
 reference list and 116 a low-confidence candidate; by chunks, 89% are body, 7.6% references, 2.8%

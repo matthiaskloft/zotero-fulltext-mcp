@@ -2080,7 +2080,7 @@ _REFERENCE_LIST_SECTIONS: dict[str, tuple[str, ...] | None] = {
 
 def validate_reference_lists(value: object) -> ReferenceLists:
     if value not in REFERENCE_LISTS:
-        raise ValueError(f"reference_lists must be one of {', '.join(REFERENCE_LISTS)}")
+        raise ValueError(f"use one of {', '.join(REFERENCE_LISTS)} for reference_lists")
     return cast(ReferenceLists, value)
 
 
@@ -2089,16 +2089,18 @@ def search_reference_scope(
 ) -> tuple[list[SearchResult], str]:
     """search_fts with a reference_lists choice; returns the hits and the scope that applied.
 
-    "only" needs a query and matches body text only (see search_fts sections). "exclude" and
-    "include" have no effect on a metadata-only search. On an index built before section roles,
-    "exclude" searches everything and reports the scope as "unavailable"; "only" raises
-    SectionsUnavailableError.
+    "only" needs a query and matches body text only (see search_fts sections). A metadata-only
+    search applies no section filter, so it reports "include" whatever was asked. On an index
+    built before section roles, "exclude" searches everything and reports the scope as
+    "unavailable"; "only" raises SectionsUnavailableError.
     """
     scope = validate_reference_lists(reference_lists)
     has_query = query is not None and bool(query.strip())
     if scope == "only" and not has_query:
         raise ValueError("reference_lists 'only' needs a query")
-    sections = _REFERENCE_LIST_SECTIONS[scope] if has_query else None
+    if not has_query:
+        return search_fts(db_path, query, **kwargs), "include"  # type: ignore[arg-type]
+    sections = _REFERENCE_LIST_SECTIONS[scope]
     try:
         return search_fts(db_path, query, sections=sections, **kwargs), scope  # type: ignore[arg-type]
     except SectionsUnavailableError:

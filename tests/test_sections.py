@@ -354,7 +354,8 @@ class ReferenceScopeTests(unittest.TestCase):
             for scope in ("include", "exclude"):
                 with self.subTest(scope=scope):
                     hits, applied = search_reference_scope(db, None, reference_lists=scope, author="quill")
-                    self.assertEqual((_keys(hits), applied), ({"Q1"}, scope))
+                    # No query, no section filter: the response reports "include".
+                    self.assertEqual((_keys(hits), applied), ({"Q1"}, "include"))
             with self.assertRaises(ValueError):
                 search_reference_scope(db, None, reference_lists="only", author="quill")
             with self.assertRaises(ValueError):

@@ -1040,7 +1040,7 @@ def create_server(
         reference_lists: "include" (default) searches everything. "exclude" skips bibliographies:
         use it for what papers say. "only" searches just them (needs a query; matches text only):
         use it to find papers citing an author or title; such a hit shows the paper cites a work,
-        not what the work says. guide('search') has examples.
+        not what the work says. guide('search') says when to use which.
         """
 
         def operation() -> SearchResponse:
@@ -3078,7 +3078,7 @@ def _public_call(operation: Callable[[], Any], *, integration: bool = False) -> 
     except SectionsUnavailableError:
         raise PublicMcpError(
             "reference_lists_unavailable",
-            "This index was built before chunks carried section roles. Search without reference_lists, or "
+            "This index was built before chunks carried section roles. Use reference_lists include or exclude, or "
             "ask the user to rebuild it with the CLI's rebuild-index command.",
         ) from None
     except StaleLocatorError as exc:

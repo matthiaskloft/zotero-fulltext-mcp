@@ -2703,7 +2703,7 @@ def _print_index_statistics(report: IndexStatistics) -> None:
             "Some records lack stored Zotero fields or extraction-quality scores; run "
             "'zotero-pdf-text rebuild-index --refresh-zotero-metadata' to add them."
         )
-    elif missing := [name for name, ok in (("--stemming", stemmed_search), ("--reference-lists", section_roles)) if not ok]:
+    elif missing := [name for name, ok in (("--stemming", stemmed_search), ("--reference-lists only", section_roles)) if not ok]:
         print(
             "This index predates stemmed search or section roles; run 'zotero-pdf-text "
             f"rebuild-index' to enable {' and '.join(missing)} (no Zotero metadata refresh needed)."

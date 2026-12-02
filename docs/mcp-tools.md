@@ -54,7 +54,8 @@ The safe default server exposes:
     papers, and with `author="Marlow"` finds which of Marlow's papers cite Quill. A references hit
     is evidence that the paper cites a work, never evidence about what the cited work says.
 
-  Every response reports the scope that applied as `reference_lists`. On an index built before
+  Every response reports the scope that applied as `reference_lists`; a search without a query
+  applies none and reports `"include"`. On an index built before
   section roles, `"exclude"` searches everything and reports `"unavailable"`, and `"only"`
   answers `reference_lists_unavailable`, until a plain `rebuild-index`; hits there report an
   empty `section_role`. An unknown value, or `"only"` without a query, answers
