@@ -87,9 +87,9 @@ def agent_start(executable):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["doctor", "setup", "host", "live", "corpus", "agent-start", "agent-suite"])
+    parser.add_argument("action", choices=["doctor", "setup", "host", "live", "corpus", "agent-start", "agent-suite", "upgrade-check"])
     args, extra = parser.parse_known_args(argv)
-    if extra and args.action != "agent-suite":
+    if extra and args.action not in {"agent-suite", "upgrade-check"}:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     try:
         if args.action == "doctor":
@@ -112,6 +112,11 @@ def main(argv=None):
             for source in ("data-sharing", "crowdsourcing-survey", "gaussian-coresets"):
                 run([sys.executable, "tools/fetch_public_pdf_corpus.py", "--id", source])
             return run([sys.executable, "benchmarks/agent_suite/run.py", *extra], check=False).returncode
+        if args.action == "upgrade-check":
+            # Release checklist P1: previous tag builds the fixture library, this checkout reads it.
+            for source in ("data-sharing", "crowdsourcing-survey", "gaussian-coresets"):
+                run([sys.executable, "tools/fetch_public_pdf_corpus.py", "--id", source])
+            return run([sys.executable, "tools/upgrade_check.py", *extra], check=False).returncode
         if args.action == "corpus":
             run([sys.executable, "tools/fetch_public_pdf_corpus.py"])
             return 0

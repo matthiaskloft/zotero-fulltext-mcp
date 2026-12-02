@@ -144,7 +144,7 @@ run) stays with its feature's track.
 | **W4** | Codex CLI driver | Planned | — | [#224](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/224) |
 | **W5** | Zotero-container acquisition task through the suite driver | Planned | — | [#225](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/225) |
 | **W6** | Approval-gated write scenarios | Planned | M3/#134 headless approval channel; probably W5 | [#226](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/226) |
-| **W7** | Upgrade check for the [release checklist](docs/release-checklist.md) (P1): one command that builds the fixture library with the previous release and reads it with the current checkout | Planned | — | [#247](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/247) |
+| **W7** | Upgrade check for the [release checklist](docs/release-checklist.md) (P1): one command that builds the fixture library with the previous release and reads it with the current checkout | Implemented, unreleased: `python tools/dev_tests.py upgrade-check vPREV` | — | [#247](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/247) |
 
 ## Completed work and decision records
 
