@@ -49,9 +49,9 @@ publication; optional Zotero writes remain explicitly separated.
 
 ## Open work
 
-Four workstreams follow pipeline order. Existing task IDs are retained; E2/S3b and E3/S3a are
-aliases. S4's remaining work is split into S4-structure and S4-lexical; S4a still means context
-assembly. Completed foundations are in the [archive](docs/roadmap-archive.md).
+Four workstreams follow pipeline order; a fifth, testing and validation, spans them. Existing
+task IDs are retained; E2/S3b and E3/S3a are aliases. S4's remaining work is split into
+S4-structure and S4-lexical; S4a still means context assembly. Completed foundations are in the [archive](docs/roadmap-archive.md).
 
 Status: **planned**, **partial**, **validation pending**, or **implemented, unreleased**.
 Dependencies name remaining prerequisites; completed S1/S2/S3/M1 foundations are not blockers.
@@ -112,12 +112,25 @@ Live collection/tag/note browsing belongs to the companion Zotero MCP server.
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
 | **M3** | Opt-in curation group on the existing server: state, jobs, review/approval and guarded apply; default remains read-only | Partial: WP0 done, see the [elicitation support matrix](docs/elicitation-support.md). WP4 amended to two approval channels writing one record store: `curation approve` (primary, built first) and in-conversation forms (convenience; the desktop Code tab declines them). Neither channel proves a human decided. WP1 parts 1–2 done: `dry-run` reports missing and foreign links, and a seeding script builds a library with known defects (plain SQLite or real Zotero). Part 3 next: `curation_status`, `list_curation_items`, `guide('curation')`; #34 superseded | #134 WP1–WP6; coordinate Z5 before write implementation where practical | [#134](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/134) |
-| **W1** | Pre-release agent workflow suite: fixed user requests, Claude Code against the real MCP server, graded from the tool trace and index | Implemented, unreleased: harness, five scenarios, grader tests, [docs](docs/agent-workflow-suite.md), first baseline (15/15 on Sonnet) and three mutation checks, each caught in every run. Follow-ups in W2 | Signed-in Claude Code for runs | [#209](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/209) |
-| **W2** | Agent workflow suite follow-ups: approval-gated write scenarios, the Zotero-container acquisition task through the driver, Codex and GitHub Copilot CLI drivers, a stronger absent-paper check (the current one is a narrow text rule) | Planned | Write scenarios: M3/#134 headless approval channel; Copilot: CLI spike and a Copilot plan | [#209](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/209) |
 | **M4** | Reader comments in a sidecar, linked to verified source passages | Planned | Stable locators/lifecycle across S4-structure; embeddings optional | [#2](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/2), [#3](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/3) |
 | **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 | **M6** | Approval-gated writing of text highlights and comments into Zotero PDF attachments | Planned | Z5 write path; M3 approval gates | [#155](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/155) |
 | **M7** | Export a citation-key-to-PDF link map for evidence-ledger-mcp | Planned | — | [#163](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/163) |
+
+### Testing and validation
+
+Ownership: release checks that cut across the pipeline, run by an agent client against the real
+MCP server. Feature-specific validation (live Zotero tests, extraction benchmarks, the OCR stress
+run) stays with its feature's track.
+
+| ID | Deliverable | Status | Dependencies | Issue |
+|---|---|---|---|---|
+| **W1** | Pre-release agent workflow suite: fixed user requests, Claude Code against the real MCP server, graded from the tool trace and index | Implemented, unreleased: harness, five scenarios, grader tests, [docs](docs/agent-workflow-suite.md), first baseline (15/15 on Sonnet) and three mutation checks, each caught in every run. Follow-ups in W2–W6 | Signed-in Claude Code for runs | [#209](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/209) |
+| **W2** | Stronger absent-paper check (the current one is a narrow text rule) | Planned | — | [#222](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/222) |
+| **W3** | GitHub Copilot CLI driver, so the suite can run with a GitHub account only | Planned: spike first (event shape, isolation, request use) | Copilot plan | [#223](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/223) |
+| **W4** | Codex CLI driver | Planned | — | [#224](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/224) |
+| **W5** | Zotero-container acquisition task through the suite driver | Planned | — | [#225](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/225) |
+| **W6** | Approval-gated write scenarios | Planned | M3/#134 headless approval channel; probably W5 | [#226](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/226) |
 
 ## Completed work and decision records
 
