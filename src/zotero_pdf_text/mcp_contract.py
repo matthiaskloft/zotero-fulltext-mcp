@@ -95,7 +95,6 @@ from .fts import (
     lookup_identifier as lookup_identifier_fn,
     MAX_IDENTIFIER_CHARS,
     parse_query_terms,
-    search_fts,
     validate_near_distance,
     validate_reference_lists,
     search_reference_scope,
