@@ -77,7 +77,17 @@ All notable changes to this project are documented here. Format loosely follows
   (`reference_lists`), and hits and passages report `section_role`. On an index without section
   roles, `exclude` searches everything and reports `unavailable`; `only` answers
   `reference_lists_unavailable`. Errors: `invalid_reference_lists`. Entry-level reference chunks
-  remain open (#81, needs #83/E4).
+  remain open (#246, needs #83/E4).
+- Abstract and tag filters (#77 F): `search_fulltext` and `search-fts` take `abstract` (all words
+  in the paper's Zotero abstract; stemming applies) and `tags` (`--tag`, repeatable: each entry
+  matches whole words in order within one Zotero tag, automatic tags included). They are opt-in
+  and only restrict which papers qualify, so searches without them return what they did before;
+  with a query the query matches body text only. Without a query a hit points at chunk 0, ordered
+  by how well the abstract matches. Hits report `matched_tags` and an `abstract_snippet`, which
+  is Zotero catalog text, not PDF evidence. Abstracts and tags are indexed once per paper in new
+  `abstracts_fts`/`abstracts_fts_stemmed`/`tags_fts` tables; an older index answers
+  `abstract_search_unavailable` (`library_status`/`index-stats`: `abstract_search: false`) until
+  a plain `rebuild-index`.
 - Elicitation probe for curation (#134 WP0): `tools/elicitation_probe.py`, a stand-alone MCP
   server that logs how a client answers an approval form, and the measured support matrix in
   `docs/elicitation-support.md`. Headless Claude Code and Codex never approve. A Claude Code
