@@ -2065,6 +2065,48 @@ def validate_sections(sections: object) -> tuple[str, ...] | None:
     return tuple(sorted(set(values)))
 
 
+# The agent-facing choice over reference lists (#81): exclude them (what papers say), search only
+# them (which papers cite a work), or search everything. Maps onto search_fts's sections filter.
+ReferenceLists = Literal["exclude", "include", "only"]
+REFERENCE_LISTS: tuple[ReferenceLists, ...] = ("exclude", "include", "only")
+# Excluding by default waits for judged retrieval evidence (#81); this is the one constant to flip.
+DEFAULT_REFERENCE_LISTS: ReferenceLists = "include"
+_REFERENCE_LIST_SECTIONS: dict[str, tuple[str, ...] | None] = {
+    "exclude": ("appendix", "body", "front_matter"),
+    "include": None,
+    "only": ("references",),
+}
+
+
+def validate_reference_lists(value: object) -> ReferenceLists:
+    if value not in REFERENCE_LISTS:
+        raise ValueError(f"reference_lists must be one of {', '.join(REFERENCE_LISTS)}")
+    return cast(ReferenceLists, value)
+
+
+def search_reference_scope(
+    db_path: Path, query: str | None = None, *, reference_lists: object = DEFAULT_REFERENCE_LISTS, **kwargs: object
+) -> tuple[list[SearchResult], str]:
+    """search_fts with a reference_lists choice; returns the hits and the scope that applied.
+
+    "only" needs a query and matches body text only (see search_fts sections). "exclude" and
+    "include" have no effect on a metadata-only search. On an index built before section roles,
+    "exclude" searches everything and reports the scope as "unavailable"; "only" raises
+    SectionsUnavailableError.
+    """
+    scope = validate_reference_lists(reference_lists)
+    has_query = query is not None and bool(query.strip())
+    if scope == "only" and not has_query:
+        raise ValueError("reference_lists 'only' needs a query")
+    sections = _REFERENCE_LIST_SECTIONS[scope] if has_query else None
+    try:
+        return search_fts(db_path, query, sections=sections, **kwargs), scope  # type: ignore[arg-type]
+    except SectionsUnavailableError:
+        if scope != "exclude":
+            raise
+        return search_fts(db_path, query, **kwargs), "unavailable"  # type: ignore[arg-type]
+
+
 def _page_schema(con: sqlite3.Connection) -> bool:
     """Whether this index has the page table and chunk page columns (built after page maps)."""
     if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pages'").fetchone() is None:

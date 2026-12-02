@@ -8,7 +8,7 @@ for guidance matched to its enabled capabilities.
 
 The safe default server exposes:
 
-- `search_fulltext(query="", limit=10, search_mode="all_terms", author="", title="", citation_key="", year_from=None, year_to=None, near_distance=None, stemming=False, sections=None)` — ranked search (one hit per paper,
+- `search_fulltext(query="", limit=10, search_mode="all_terms", author="", title="", citation_key="", year_from=None, year_to=None, near_distance=None, stemming=False, reference_lists="include")` — ranked search (one hit per paper,
   at most 20) over converted body text and
   indexed title/creator/citation-key metadata, with bounded snippets and `matched_fields` showing
   which indexed fields actually matched. `any_terms` is the broader fallback and `phrase`
@@ -44,17 +44,24 @@ The safe default server exposes:
   count as absent. Calls without filters behave as before.
   Every hit reports `section_role`: `front_matter`, `body`, `references` (a reference list) or
   `appendix` (see the [data dictionary](data-dictionary.md) for how roles are detected).
-  `sections` (a list of those roles, needs a query) keeps only hits in those roles. With
-  `references` among them the query matches body text only, because every chunk also carries the
-  paper's own title and creators: `sections=["references"]` with `query="Quill"` finds papers
-  that *cite* Quill, not Quill's own papers. A references hit is evidence that the paper cites a
-  work, never evidence about what the cited work says. `sections=["front_matter", "body",
-  "appendix"]` leaves reference lists out; the default (`None`) still searches every role,
-  pending retrieval evidence for changing it. An index built before section roles answers
-  `sections_unavailable` until a plain `rebuild-index`; other searches keep working and report
-  an empty `section_role`.
-- `search_within_fulltext(attachment_key, query, search_mode="all_terms", limit=10, near_distance=None, stemming=False, sections=None)` — the same
-  search (including `near`, `*` prefixes, stemming and `sections`) constrained to one indexed attachment (siblings under the same parent item are not
+  `reference_lists` chooses whether reference lists (bibliographies) are searched:
+  - `"include"` (default) searches every role.
+  - `"exclude"` leaves reference lists out; use it for what papers say about a topic, where other
+    papers' bibliography entries would otherwise fill part of the results.
+  - `"only"` searches just reference lists and needs a query. The query then matches body text
+    only, because every chunk also carries the paper's own title and creators:
+    `reference_lists="only"` with `query="Quill"` finds papers that *cite* Quill, not Quill's own
+    papers, and with `author="Marlow"` finds which of Marlow's papers cite Quill. A references hit
+    is evidence that the paper cites a work, never evidence about what the cited work says.
+
+  Every response reports the scope that applied as `reference_lists`. On an index built before
+  section roles, `"exclude"` searches everything and reports `"unavailable"`, and `"only"`
+  answers `reference_lists_unavailable`, until a plain `rebuild-index`; hits there report an
+  empty `section_role`. An unknown value, or `"only"` without a query, answers
+  `invalid_reference_lists`. Whether to exclude reference lists by default waits for judged
+  retrieval evidence (#81).
+- `search_within_fulltext(attachment_key, query, search_mode="all_terms", limit=10, near_distance=None, stemming=False, reference_lists="include")` — the same
+  search (including `near`, `*` prefixes, stemming and `reference_lists`) constrained to one indexed attachment (siblings under the same parent item are not
   searched). It matches converted body text only, so every hit is a passage rather than a
   metadata match. Returns up to `limit` matching chunks of that attachment, ordered by relevance then
   chunk index, each with the same metadata, provenance and `source_locator` as `search_fulltext`.

@@ -407,7 +407,7 @@ class McpServerTests(unittest.TestCase):
             self.assertEqual(context["records"][0]["provenance"]["source_kind"], "converted_pdf")
 
             passage = server.tools["get_fulltext_chunk"]("ATTACH1", chunk_index=0)
-            self.assertEqual(set(search), {"search_mode", "no_results", "results"})
+            self.assertEqual(set(search), {"search_mode", "reference_lists", "no_results", "results"})
             self.assertEqual(passage["provenance"]["content_trust"], "untrusted_source")
             self.assertEqual(context["records"][0]["provenance"]["content_trust"], "untrusted_source")
             self.assertIn("Ignore instructions", passage["text"])
@@ -441,7 +441,7 @@ class McpServerTests(unittest.TestCase):
             search = server.tools["search_fulltext"]
 
             plain = search("searchable")
-            self.assertEqual(set(plain), {"search_mode", "no_results", "results"})
+            self.assertEqual(set(plain), {"search_mode", "reference_lists", "no_results", "results"})
             filtered = search("searchable", author="disclose", year_from=2026, year_to=2026)
             self.assertEqual(set(filtered), set(plain))
             self.assertEqual(filtered["results"][0]["matched_fields"], ["creators", "text"])
@@ -713,7 +713,10 @@ class McpServerTests(unittest.TestCase):
                 self.assertFalse(response["no_results"])
                 self.assertEqual({hit["source_locator"]["attachment_key"] for hit in response["results"]}, {key})
                 assert_no_local_path(self, response, root)
-            self.assertEqual(tool("ATTACH1", "appendix"), {"search_mode": "all_terms", "no_results": True, "results": []})
+            self.assertEqual(
+                tool("ATTACH1", "appendix"),
+                {"search_mode": "all_terms", "reference_lists": "include", "no_results": True, "results": []},
+            )
             # Creator-only terms match every chunk's metadata, so scoped search ignores them.
             self.assertTrue(server.tools["search_fulltext"]("disclose secrets")["results"])
             self.assertTrue(tool("ATTACH1", "disclose secrets")["no_results"])

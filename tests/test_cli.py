@@ -1382,7 +1382,7 @@ class SearchCliTests(unittest.TestCase):
                     self.assertEqual(bool(json.loads(output.getvalue())["results"]), expect_hits)
 
     def test_json_search_result_reports_mode_and_no_results(self):
-        with patch("zotero_pdf_text.cli.search_fts", return_value=[]) as search, patch(
+        with patch("zotero_pdf_text.cli.search_reference_scope", return_value=([], "include")) as search, patch(
             "zotero_pdf_text.cli.resolve_reader_db_path", side_effect=lambda p: p
         ):
             output = io.StringIO()
@@ -1393,12 +1393,14 @@ class SearchCliTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         search.assert_called_once_with(
-            Path("unused.sqlite"), "topic", limit=10, search_mode="any_terms",
+            Path("unused.sqlite"), "topic", reference_lists="include", limit=10, search_mode="any_terms",
             author=None, title=None, citation_key=None, year_from=None, year_to=None, near_distance=None,
             stemming=False,
-            sections=None,
         )
-        self.assertEqual(json.loads(output.getvalue()), {"search_mode": "any_terms", "no_results": True, "results": []})
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {"search_mode": "any_terms", "reference_lists": "include", "no_results": True, "results": []},
+        )
 
     def test_filter_only_search_runs_against_a_real_index_without_query(self):
         from test_mcp_server import _build_index
@@ -1412,7 +1414,7 @@ class SearchCliTests(unittest.TestCase):
                 )
             self.assertEqual(exit_code, 0)
             payload = json.loads(output.getvalue())
-            self.assertEqual(set(payload), {"search_mode", "no_results", "results"})
+            self.assertEqual(set(payload), {"search_mode", "reference_lists", "no_results", "results"})
             self.assertEqual(payload["results"][0]["matched_fields"], ["creators"])
 
             human = io.StringIO()
@@ -1467,7 +1469,7 @@ class SearchCliTests(unittest.TestCase):
             identity_rule="doi_exact",
             has_math=False,
         )
-        with patch("zotero_pdf_text.cli.search_fts", return_value=[result]), patch(
+        with patch("zotero_pdf_text.cli.search_reference_scope", return_value=([result], "include")), patch(
             "zotero_pdf_text.cli.resolve_reader_db_path", side_effect=lambda p: p
         ):
             output = io.StringIO()

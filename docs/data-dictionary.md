@@ -528,8 +528,9 @@ detected roles). A candidate that failed its check -- a reference heading over p
 reading list, an unheaded list of 5-7 entries -- stays `body` with confidence `low`, so a wrong
 exclusion is visible: `index-stats` and `library_status` count such records under
 `records_with_low_confidence_sections`. Plain body text has an empty confidence. An index built
-before section roles has neither column; search reports an empty `section_role` and a `sections`
-filter answers `sections_unavailable` until a plain `rebuild-index`.
+before section roles has neither column; search reports an empty `section_role`, `reference_lists="exclude"` searches everything (reported
+as `"unavailable"`), and `reference_lists="only"` answers `reference_lists_unavailable` until a plain
+`rebuild-index`.
 
 Measured on the maintainer's library (2,166 records, 2026-12-01): 1,881 records have a detected
 reference list and 116 a low-confidence candidate; by chunks, 89% are body, 7.6% references, 2.8%
@@ -557,9 +558,10 @@ Search normalizes query text into at most 20 word terms. `all_terms` is the defa
 `any_terms` matches any normalized term, `phrase` requires the normalized terms in order, and
 `near` requires at least two terms within `near_distance` tokens (FTS5 `NEAR`). A query term
 ending in `*` (at least three characters first) is an FTS5 prefix query. With `stemming=true` the
-same MATCH expression (query and filters) runs against `chunks_fts_stemmed` instead. A `sections`
-filter adds `chunks.section_role IN (...)`; when it includes `references`, the query is also
-restricted to the `text` column, because every chunk's row repeats the paper's own title and
+same MATCH expression (query and filters) runs against `chunks_fts_stemmed` instead. A
+`reference_lists` choice maps to a section filter (`chunks.section_role IN (...)`): `exclude` to
+front matter, body and appendix, `only` to references, `include` to none. With `only` the query is
+also restricted to the `text` column, because every chunk's row repeats the paper's own title and
 creators.
 
 Optional filters (no schema change; they read existing columns) narrow the search before ranking
