@@ -15,7 +15,7 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 from dataclasses import asdict, dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 # Verified against Zotero's own schema files: every read in this package runs against databases
@@ -134,28 +134,34 @@ def _ends(major: int, window: int) -> str:
     when = earliest_drop(major, window)
     if when is None:
         return "a later release of this package"
-    if when <= date.today():
+    if when <= today():
         return "the next release of this package"
     return f"the first release of this package on or after {when.isoformat()}"
 
 
+def today() -> date:
+    """The policy's calendar day, in UTC so CI and every machine agree on a boundary date."""
+    return datetime.now(timezone.utc).date()
+
+
 def deprecation_notice(support: MajorSupport) -> str | None:
+    """What has ended or will end for this major, or None when it is fully supported."""
+    if support.reads == SUPPORTED and support.writes == SUPPORTED:
+        return None
+    parts = []
     if support.reads == DEPRECATED:
-        return (
-            f"Support for Zotero {support.major} is deprecated and ends with "
-            f"{_ends(support.major, READ_WINDOW)}. Update Zotero."
-            + (f" Writes on it end with {_ends(support.major, WRITE_WINDOW)}." if support.writes == DEPRECATED
-               and earliest_drop(support.major, WRITE_WINDOW) != earliest_drop(support.major, READ_WINDOW)
-               else "")
-        )
-    if support.writes == DEPRECATED:
-        return (
-            f"Writes on Zotero {support.major} ({WRITE_COMMANDS}) are deprecated and end with "
-            f"{_ends(support.major, WRITE_WINDOW)}; reading stays supported. Update Zotero to keep writing."
-        )
+        parts.append(f"Support for Zotero {support.major} is deprecated and ends with "
+                     f"{_ends(support.major, READ_WINDOW)}.")
+    if support.writes == DEPRECATED and not (
+        support.reads == DEPRECATED
+        and earliest_drop(support.major, WRITE_WINDOW) == earliest_drop(support.major, READ_WINDOW)
+    ):
+        reading = " Reading stays supported." if support.reads == SUPPORTED else ""
+        parts.append(f"Writes on Zotero {support.major} ({WRITE_COMMANDS}) are deprecated and end with "
+                     f"{_ends(support.major, WRITE_WINDOW)}.{reading}")
     if support.writes == DROPPED:
-        return f"Writes on Zotero {support.major} ({WRITE_COMMANDS}) are no longer supported. Update Zotero."
-    return None
+        parts.append(f"Writes on Zotero {support.major} ({WRITE_COMMANDS}) are no longer supported.")
+    return " ".join(parts + ["Update Zotero."])
 
 
 def classify(userdata: int | None, compatibility: int | None) -> tuple[str, str | None]:

@@ -44,7 +44,7 @@ def test_majors_are_ordered_and_complete() -> None:
 
 @pytest.mark.parametrize("entry", ZOTERO_MAJORS, ids=lambda e: f"zotero{e.major}")
 def test_each_major_follows_the_rule(entry: zv.MajorSupport) -> None:
-    today = date.today()
+    today = zv.today()
     for kind, status, window in (("reads", entry.reads, zv.READ_WINDOW), ("writes", entry.writes, zv.WRITE_WINDOW)):
         ok = allowed(entry.major, window, today)
         assert status in ok, (
@@ -56,17 +56,23 @@ def test_each_major_follows_the_rule(entry: zv.MajorSupport) -> None:
     assert order.index(entry.writes) >= order.index(entry.reads), "writes cannot outlive reads"
 
 
-def _released_changelog() -> str:
+def _announced_before_newest_release() -> str:
+    """CHANGELOG text of every release except the newest one.
+
+    A deprecation is due for removal only once a release has shipped it and a later release is
+    being made: the release convention moves `[Unreleased]` under a new version heading, so the
+    announcing release itself is always the newest one and is not counted.
+    """
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    first_release = re.search(r"^## \[\d+\.\d+\.\d+\]", text, flags=re.MULTILINE)
-    return text[first_release.start():] if first_release else ""
+    releases = list(re.finditer(r"^## \[\d+\.\d+\.\d+\]", text, flags=re.MULTILINE))
+    return text[releases[1].start():] if len(releases) > 1 else ""
 
 
 @pytest.mark.parametrize("entry", ZOTERO_MAJORS, ids=lambda e: f"zotero{e.major}")
 def test_an_announced_deprecation_is_carried_out(entry: zv.MajorSupport) -> None:
-    """Announced in a released version and past its grace period: it must be dropped now."""
-    released = _released_changelog()
-    today = date.today()
+    """Announced in an earlier release and past its grace period: the release being made drops it."""
+    released = _announced_before_newest_release()
+    today = zv.today()
     for kind, status, window, marker in (
         ("reads", entry.reads, zv.READ_WINDOW, f"**Reading Zotero {entry.major}**"),
         ("writes", entry.writes, zv.WRITE_WINDOW, f"**Writes on Zotero {entry.major}**"),
@@ -74,7 +80,7 @@ def test_an_announced_deprecation_is_carried_out(entry: zv.MajorSupport) -> None
         when = zv.earliest_drop(entry.major, window)
         if marker in released and when is not None and when <= today:
             assert status == DROPPED, (
-                f"Zotero {entry.major} {kind}: announced in a released CHANGELOG section and past "
+                f"Zotero {entry.major} {kind}: announced in an earlier release and past "
                 f"{when}, so this release removes it. Mark it {DROPPED!r} in ZOTERO_MAJORS and remove "
                 "its code paths, tests and CI entries (with the maintainer's approval)."
             )
@@ -148,14 +154,37 @@ def test_check_setup_warns_about_the_running_zotero() -> None:
     assert not result.ok and "Writes on Zotero 8" in result.detail
 
 
-def test_a_shipped_deprecation_past_its_date_must_be_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The check above, on a CHANGELOG that has released the Zotero 7 writes announcement."""
-    monkeypatch.setattr(
-        "test_zotero_support_policy._released_changelog",
-        lambda: "## [0.18.0] - 2026-12-10\n\n### Deprecated\n\n- **Writes on Zotero 7** end ...\n",
-    )
+def test_a_shipped_deprecation_past_its_date_must_be_dropped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Only the release after the announcing one must drop it; the announcing release passes."""
+    import test_zotero_support_policy as module
+
     entry = next(e for e in ZOTERO_MAJORS if e.major == 7)
     if entry.writes == DROPPED:
         pytest.skip("already dropped")
-    with pytest.raises(AssertionError, match="this release removes it"):
+    announcing = "## [0.18.0] - 2026-12-10\n\n### Deprecated\n\n- **Writes on Zotero 7** end ...\n"
+    changelog = "# Changelog\n\n## [Unreleased]\n\n" + announcing + "\n## [0.17.0] - 2026-11-24\n"
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+
+    (tmp_path / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+    test_an_announced_deprecation_is_carried_out(entry)  # the announcing release itself passes
+
+    next_release = changelog.replace("## [0.18.0]", "## [0.19.0] - 2027-01-10\n\n## [0.18.0]")
+    (tmp_path / "CHANGELOG.md").write_text(next_release, encoding="utf-8")
+    with pytest.raises(AssertionError, match="so this release removes it"):
         test_an_announced_deprecation_is_carried_out(entry)
+
+
+@pytest.mark.parametrize("reads, writes, phrases, absent", [
+    (DEPRECATED, DROPPED, ["Support for Zotero 7 is deprecated", "Writes on Zotero 7", "no longer supported"], []),
+    (SUPPORTED, DEPRECATED, ["Writes on Zotero 7", "Reading stays supported"], ["Support for"]),
+    (DEPRECATED, DEPRECATED, ["Support for Zotero 7 is deprecated", "Writes on Zotero 7"], []),
+])
+def test_the_notice_names_everything_that_ends(reads: str, writes: str, phrases: list[str], absent: list[str]) -> None:
+    notice = zv.deprecation_notice(zv.MajorSupport(7, date(2024, 8, 9), reads, writes)) or ""
+    for phrase in phrases:
+        assert phrase in notice, notice
+    for phrase in absent:
+        assert phrase not in notice, notice
+    assert notice.endswith("Update Zotero.")

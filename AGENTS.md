@@ -102,7 +102,9 @@ after changing `pyproject.toml` dependencies; commit the updated lockfile in the
    in `docs/zotero-compatibility.md` and update its matrix. Check `ZOTERO_MAJORS`: a major marked
    `deprecated` whose date in the table under "When support ends" has passed, and that was
    announced in an earlier release, is removed in this one (with the maintainer's approval); the
-   support-policy test fails on the release commit until it is.
+   support-policy test fails on the release commit (the one adding the new version heading)
+   until it is. The test also fails on the day a grace period ends for a major still marked
+   `supported`: announce the deprecation then.
    Then run the agent workflow suite (`python tools/dev_tests.py agent-suite --write-baseline
    vX.Y.Z`, see `docs/agent-workflow-suite.md`), paste its `summary.md` into the release PR and
    commit the new baseline. A regression or hard failure blocks the release until explained.

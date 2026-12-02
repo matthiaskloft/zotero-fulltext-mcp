@@ -2905,7 +2905,7 @@ def run_setup_checks(config_path: Path, *, require_mcp: bool = False) -> list[Se
     notice = local_api.detail.partition(". ")[2] if not local_api.ok else ""
     if notice and notice in db_detail:
         local_api = SetupCheckResult(
-            local_api.name, False, local_api.detail.replace(notice, "same deprecation as zotero_version"),
+            local_api.name, False, local_api.detail.replace(notice, "The same deprecation notice as zotero_version applies."),
             required=False,
         )
     results.append(local_api)
