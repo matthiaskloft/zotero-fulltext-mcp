@@ -2757,6 +2757,8 @@ def _print_library_status(status: LibraryStatus) -> None:
             print(f"  Reason: {status['inventory_error']}")
     if zotero_version and zotero_version.get("warning"):
         print(f"Warning: {zotero_version['warning']}")
+    if zotero_version and zotero_version.get("deprecation"):
+        print(f"Warning: {zotero_version['deprecation']}")
     if status.get("ineligible_items"):
         print(
             f"{status['ineligible_items']} attachment(s) are unverified or unmapped and are "
@@ -2945,7 +2947,10 @@ def _check_zotero_version(zotero_sqlite: Path) -> SetupCheckResult:
     detail = _describe_zotero_version(version.to_dict())
     if version.warning:
         detail = f"{detail}. {version.warning}"
-    return SetupCheckResult("zotero_version", version.status == SUPPORTED, detail, required=False)
+    if version.deprecation:
+        detail = f"{detail}. {version.deprecation}"
+    ok = version.status == SUPPORTED and not version.deprecation
+    return SetupCheckResult("zotero_version", ok, detail, required=False)
 
 
 def _run_zotero_local_api(args: argparse.Namespace) -> int:
@@ -3006,7 +3011,14 @@ def _check_zotero_local_api(caps: LocalApiCapabilities | None = None) -> SetupCh
     if not caps.enabled:
         return SetupCheckResult("zotero_local_api", False, f"{running}; {caps.error}; {fallback}", required=False)
     writes = "writes available (Zotero 10+)" if caps.writes_supported else "read-only (writes need Zotero 10)"
-    return SetupCheckResult("zotero_local_api", True, f"{running}; local API enabled, {writes}", required=False)
+    detail = f"{running}; local API enabled, {writes}"
+    from .zotero_version import deprecation_notice, major_support
+
+    support = major_support(caps.zotero_version)
+    notice = deprecation_notice(support) if support else None
+    if notice:
+        return SetupCheckResult("zotero_local_api", False, f"{detail}. {notice}", required=False)
+    return SetupCheckResult("zotero_local_api", True, detail, required=False)
 
 
 # A harmless script: proves the bridge is installed and the token matches, changes nothing.

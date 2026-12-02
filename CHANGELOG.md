@@ -164,6 +164,21 @@ All notable changes to this project are documented here. Format loosely follows
   `untrusted_source` text without local paths, and pins which hiding tricks survive extraction:
   white and invisible text reach the identity check but not the index. Test-only.
 
+### Deprecated
+
+- Zotero version support follows a written rule (#137): reading covers the newest three Zotero
+  majors, writing the newest two (live-tested), and a major leaves a window no sooner than 183
+  days after the release that pushed it out; see "When support ends" in
+  `docs/zotero-compatibility.md`. Under it:
+  - **Writes on Zotero 7** (`zotero-write apply`, `link-pdf`, `import-doi`, `find-pdf`) end with
+    the next release.
+  - **Writes on Zotero 8** end with the first release on or after 2027-02-16.
+  - **Reading Zotero 7** ends with the first release on or after 2027-02-16.
+
+  `check-setup` (`zotero_version`, `zotero_local_api`) and `library_status` (new field
+  `zotero_version.deprecation`) say so when they see one of these releases. `AGENTS.md` points
+  agents to the rule, and a test keeps the support table and the rule in step.
+
 ### Changed
 
 - Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short

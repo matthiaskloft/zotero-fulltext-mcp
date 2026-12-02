@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 from dataclasses import asdict, dataclass
+from datetime import date, timedelta
 from pathlib import Path
 
 # Verified against Zotero's own schema files: every read in this package runs against databases
@@ -30,6 +31,36 @@ NEWER_THAN_VERIFIED = "newer_than_verified"
 OLDER_THAN_SUPPORTED = "older_than_supported"
 UNKNOWN = "unknown"
 
+# Support policy (docs/zotero-compatibility.md#support-policy). Reads cover the newest
+# READ_WINDOW Zotero majors, writes the newest WRITE_WINDOW, each live-tested in CI. A major that
+# drops out of a window stays until GRACE_DAYS after the release that pushed it out, is then
+# announced as deprecated for one release of this package, and removed in the next.
+# ZOTERO_MAJORS is the single record of these decisions: change support only by editing it,
+# with the maintainer's approval. tests/test_zotero_support_policy.py checks it against the rule.
+READ_WINDOW = 3
+WRITE_WINDOW = 2
+GRACE_DAYS = 183
+DEPRECATED = "deprecated"
+DROPPED = "dropped"
+
+
+@dataclass(frozen=True)
+class MajorSupport:
+    major: int
+    first_release: date  # the x.0.0 tag in github.com/zotero/zotero
+    reads: str  # SUPPORTED, DEPRECATED or DROPPED
+    writes: str
+
+
+ZOTERO_MAJORS: tuple[MajorSupport, ...] = (
+    MajorSupport(7, date(2024, 8, 9), reads=DEPRECATED, writes=DEPRECATED),
+    MajorSupport(8, date(2026, 1, 21), reads=SUPPORTED, writes=DEPRECATED),
+    MajorSupport(9, date(2026, 4, 10), reads=SUPPORTED, writes=SUPPORTED),
+    MajorSupport(10, date(2026, 8, 17), reads=SUPPORTED, writes=SUPPORTED),
+)
+
+WRITE_COMMANDS = "zotero-write apply, link-pdf, import-doi and find-pdf"
+
 
 @dataclass(frozen=True)
 class ZoteroDbVersion:
@@ -40,6 +71,8 @@ class ZoteroDbVersion:
     compatibility: int | None
     status: str
     warning: str | None
+    # Set when the policy has announced the end of support for this release's major.
+    deprecation: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -54,14 +87,75 @@ def read_zotero_db_version(con: sqlite3.Connection) -> ZoteroDbVersion:
     compatibility = _as_int(
         _scalar(con, "SELECT version FROM version WHERE schema = 'compatibility'")
     )
+    release = str(last_opened_by) if last_opened_by is not None else None
     status, warning = classify(userdata, compatibility)
+    deprecation = None
+    support = major_support(release)
+    if status == SUPPORTED and support is not None:
+        if support.reads == DROPPED:
+            status, warning = OLDER_THAN_SUPPORTED, (
+                f"This database was last opened by Zotero {release}; Zotero {support.major} is no "
+                "longer supported. Update Zotero."
+            )
+        else:
+            deprecation = deprecation_notice(support)
     return ZoteroDbVersion(
-        last_opened_by=str(last_opened_by) if last_opened_by is not None else None,
+        last_opened_by=release,
         userdata_schema=userdata,
         compatibility=compatibility,
         status=status,
         warning=warning,
+        deprecation=deprecation,
     )
+
+
+def major_support(release: str | None) -> MajorSupport | None:
+    """The policy entry for a release string such as "8.0.5", or None if unknown."""
+    try:
+        major = int(str(release).split(".", 1)[0])
+    except ValueError:
+        return None
+    return next((entry for entry in ZOTERO_MAJORS if entry.major == major), None)
+
+
+def earliest_drop(major: int, window: int) -> date | None:
+    """When the policy first allows dropping `major` from a window of the newest `window` majors.
+
+    None while `major` is inside the window. The date is the release that pushed it out plus
+    GRACE_DAYS.
+    """
+    newer = sorted((entry for entry in ZOTERO_MAJORS if entry.major > major), key=lambda entry: entry.major)
+    if len(newer) < window:
+        return None
+    return newer[window - 1].first_release + timedelta(days=GRACE_DAYS)
+
+
+def _ends(major: int, window: int) -> str:
+    when = earliest_drop(major, window)
+    if when is None:
+        return "a later release of this package"
+    if when <= date.today():
+        return "the next release of this package"
+    return f"the first release of this package on or after {when.isoformat()}"
+
+
+def deprecation_notice(support: MajorSupport) -> str | None:
+    if support.reads == DEPRECATED:
+        return (
+            f"Support for Zotero {support.major} is deprecated and ends with "
+            f"{_ends(support.major, READ_WINDOW)}. Update Zotero."
+            + (f" Writes on it end with {_ends(support.major, WRITE_WINDOW)}." if support.writes == DEPRECATED
+               and earliest_drop(support.major, WRITE_WINDOW) != earliest_drop(support.major, READ_WINDOW)
+               else "")
+        )
+    if support.writes == DEPRECATED:
+        return (
+            f"Writes on Zotero {support.major} ({WRITE_COMMANDS}) are deprecated and end with "
+            f"{_ends(support.major, WRITE_WINDOW)}; reading stays supported. Update Zotero to keep writing."
+        )
+    if support.writes == DROPPED:
+        return f"Writes on Zotero {support.major} ({WRITE_COMMANDS}) are no longer supported. Update Zotero."
+    return None
 
 
 def classify(userdata: int | None, compatibility: int | None) -> tuple[str, str | None]:

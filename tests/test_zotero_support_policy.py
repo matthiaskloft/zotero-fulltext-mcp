@@ -1,0 +1,124 @@
+"""The Zotero support table (`zotero_version.ZOTERO_MAJORS`) follows the written support policy.
+
+These tests are how the policy is enforced: they fail when the table claims support the rule does
+not allow, when a write-supported major is not live-tested in CI, when a verified release is
+missing from the table, and when a major's grace period has run out but it is still supported.
+The last one fails on a date, not on a code change: it is the reminder to announce the
+deprecation (see "Support policy" in docs/zotero-compatibility.md).
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from zotero_pdf_text import zotero_version as zv
+from zotero_pdf_text.zotero_version import DEPRECATED, DROPPED, SUPPORTED, ZOTERO_MAJORS
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def allowed(major: int, window: int, today: date) -> set[str]:
+    """Statuses the policy allows for `major` in a window of the newest `window` majors."""
+    when = zv.earliest_drop(major, window)
+    if when is None:
+        return {SUPPORTED}
+    if today < when:
+        return {SUPPORTED, DEPRECATED}
+    return {DEPRECATED, DROPPED}
+
+
+def test_majors_are_ordered_and_complete() -> None:
+    majors = [entry.major for entry in ZOTERO_MAJORS]
+    assert majors == sorted(majors) and majors == list(range(majors[0], majors[-1] + 1))
+    releases = [entry.first_release for entry in ZOTERO_MAJORS]
+    assert releases == sorted(releases)
+    assert majors[-1] == int(zv.NEWEST_VERIFIED_RELEASE.split(".")[0]), (
+        "add the newest verified Zotero major to ZOTERO_MAJORS"
+    )
+
+
+@pytest.mark.parametrize("entry", ZOTERO_MAJORS, ids=lambda e: f"zotero{e.major}")
+def test_each_major_follows_the_rule(entry: zv.MajorSupport) -> None:
+    today = date.today()
+    for kind, status, window in (("reads", entry.reads, zv.READ_WINDOW), ("writes", entry.writes, zv.WRITE_WINDOW)):
+        ok = allowed(entry.major, window, today)
+        assert status in ok, (
+            f"Zotero {entry.major} {kind} is {status!r}, but the support policy allows {sorted(ok)} on "
+            f"{today}. Follow 'Support policy' in docs/zotero-compatibility.md: announce the "
+            "deprecation (or drop it after one release), with the maintainer's approval."
+        )
+    order = [SUPPORTED, DEPRECATED, DROPPED]
+    assert order.index(entry.writes) >= order.index(entry.reads), "writes cannot outlive reads"
+
+
+def test_write_supported_majors_are_live_tested_in_ci() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "live-zotero.yml").read_text(encoding="utf-8")
+    live = {int(v.split(".")[0]) for v in re.findall(r"zotero:\s*([0-9][0-9.]*)", workflow)}
+    writable = {entry.major for entry in ZOTERO_MAJORS if entry.writes == SUPPORTED}
+    assert writable <= live, f"writes supported on Zotero {sorted(writable - live)} without a live CI run"
+
+
+def test_the_rule_itself() -> None:
+    """Window and grace arithmetic on the recorded dates, so a broken `allowed` cannot pass silently."""
+    assert allowed(10, zv.READ_WINDOW, date(2026, 12, 2)) == {SUPPORTED}
+    assert allowed(7, zv.READ_WINDOW, date(2026, 7, 1)) == {SUPPORTED, DEPRECATED}  # 10.0.0 not out yet
+    # 7 left the read window when 10.0.0 came out (2026-08-17); grace ends 2027-02-16.
+    assert allowed(7, zv.READ_WINDOW, date(2026, 12, 2)) == {SUPPORTED, DEPRECATED}
+    assert allowed(7, zv.READ_WINDOW, date(2027, 3, 1)) == {DEPRECATED, DROPPED}
+    # 8 left the write window when 10.0.0 came out as well.
+    assert allowed(8, zv.WRITE_WINDOW, date(2027, 3, 1)) == {DEPRECATED, DROPPED}
+    # 7 left the write window when 9.0.0 came out (2026-04-10); grace ended 2026-10-10.
+    assert zv.earliest_drop(7, zv.WRITE_WINDOW) == date(2026, 10, 10)
+    assert zv.earliest_drop(7, zv.READ_WINDOW) == date(2027, 2, 16)
+
+
+def _stamped(release: str) -> sqlite3.Connection:
+
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE settings (setting TEXT, key TEXT, value, PRIMARY KEY (setting, key))")
+    con.execute("CREATE TABLE version (schema TEXT PRIMARY KEY, version INT NOT NULL)")
+    con.execute("INSERT INTO settings VALUES ('client', 'lastVersion', ?)", (release,))
+    con.executemany("INSERT INTO version VALUES (?, ?)", [("userdata", 123 if release[0] in "78" else 131),
+                                                          ("compatibility", 7)])
+    return con
+
+
+@pytest.mark.parametrize("release, phrase", [
+    ("7.0.32", "Support for Zotero 7 is deprecated"),
+    ("8.0.5", "Writes on Zotero 8"),
+    ("10.0.8", None),
+    ("not a release", None),
+])
+def test_the_database_version_carries_the_notice(release: str, phrase: str | None) -> None:
+    version = zv.read_zotero_db_version(_stamped(release))
+    assert version.status == SUPPORTED
+    if phrase is None:
+        assert version.deprecation is None
+    else:
+        assert version.deprecation is not None and phrase in version.deprecation
+
+
+def test_a_dropped_major_is_older_than_supported(monkeypatch: pytest.MonkeyPatch) -> None:
+    dropped = tuple(zv.MajorSupport(e.major, e.first_release, DROPPED, DROPPED) if e.major == 7 else e
+                    for e in ZOTERO_MAJORS)
+    monkeypatch.setattr(zv, "ZOTERO_MAJORS", dropped)
+    version = zv.read_zotero_db_version(_stamped("7.0.32"))
+    assert version.status == zv.OLDER_THAN_SUPPORTED and "no longer supported" in (version.warning or "")
+    assert version.deprecation is None
+
+
+def test_check_setup_warns_about_the_running_zotero() -> None:
+    from unittest.mock import patch
+
+    from zotero_pdf_text.cli import _check_zotero_local_api
+    from zotero_pdf_text.zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT, LocalApiCapabilities
+
+    caps = LocalApiCapabilities(DEFAULT_LOCAL_API_ENDPOINT, True, True, "8.0.5", "3", None, False, "")
+    with patch("zotero_pdf_text.zotero_local_api.probe", return_value=caps):
+        result = _check_zotero_local_api()
+    assert not result.ok and "Writes on Zotero 8" in result.detail
