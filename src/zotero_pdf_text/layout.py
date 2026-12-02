@@ -14,6 +14,8 @@ from pathlib import Path
 RUNS_DIRNAME = "runs"
 REVIEW_DIRNAME = "review"
 INDEX_DIRNAME = "index"
+# A run's marker: which machine wrote it and whether it finished (see mapper._write_run_info).
+RUN_INFO_FILENAME = "run_info.json"
 
 
 def runs_root(output_root: Path) -> Path:

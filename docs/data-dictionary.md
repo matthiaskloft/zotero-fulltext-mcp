@@ -206,6 +206,60 @@ excluded, as in the mapping report.
   fine in this local report, but anything that exposes these rows over MCP must not pass the path
   through (#134 WP1).
 
+### Broken Report
+
+`dry-run` writes `broken_report.csv` and `broken_report.jsonl` next to `mapping_report.*`, on
+every run, the CSV with its header even when empty. They list files the walk of
+`linked_attachments` found (plus readable or unreadable absolute-path sources outside it) that
+cannot serve as a paper, whether or not a Zotero record links them. `summary.md` counts them under
+"Broken Files". A file's mapping row, if it has one, stays in `mapping_report`.
+
+- `classification`:
+  - `unreadable`: reading the file raised an OS error, such as a file locked by another program
+    or a cloud placeholder that does not download. Such a file has no mapping row and no link row,
+    so this report is the only place it appears. A file that disappears during the walk is not
+    reported.
+  - `empty_file`: 0 bytes, `.pdf` or `.epub`.
+  - `not_a_pdf`: a `.pdf` with no `%PDF-` header in its first 1024 bytes, such as a saved login
+    page. A header later than byte 0 but within that window is accepted. PyMuPDF can still open
+    some of these (an HTML page opens as one page), so the mapping row may say
+    `mapped_unverified`.
+- `source_kind`: `source_pdf` or `unsupported_epub`, as in `mapping_report`.
+- `source_name`, `source_path`: the file. `source_path` is a local absolute path, as in
+  `mapping_report`; anything exposing these rows over MCP must not pass it through.
+- `source_size`: bytes; empty (null in JSONL) for `unreadable`.
+- `zotero_attachment_key`, `zotero_parent_key`, `title`: from the Zotero record that links the
+  file, via its mapping row; for an `unreadable` file, from each record whose stored path resolves
+  to it (one row per record). Empty for a file no record links, including an orphan whose filename
+  only suggested an item (`filename_metadata_candidate`).
+- `error`: for `unreadable`, the exception's type name only (for example `PermissionError`),
+  because its message carries the path.
+
+### Run Info
+
+`dry-run` writes `run_info.json` into its run folder twice: first with `completed: false`, then,
+after every report is written, with `completed: true`. A run folder whose marker says `false` is
+still being written or was interrupted; a run folder without the file predates the marker. Each
+write replaces the file atomically.
+
+- `format`: `1`.
+- `command`: `dry-run`.
+- `host_id`: 16 hex characters naming the machine that wrote the run, derived from the install
+  secret below, so it reveals no host or user name. `null` when the secret could not be created.
+  `output_root` may be synced between machines; a reader compares this with its own `host_id`
+  before trusting the run's local paths and file times.
+- `completed`: see above. If the final write fails (for example, a sync client holds the file
+  open), the command still succeeds with a warning in `run.log`, and the marker stays `false`.
+- `written_at`: UTC time of this write.
+
+**Install secret.** 32 random bytes, hex-encoded, created by the first `dry-run` on a machine and
+kept per user outside `output_root`, so it never syncs: `%LOCALAPPDATA%\zotero-fulltext-mcp\install-secret`
+on Windows, `~/Library/Application Support/zotero-fulltext-mcp/install-secret` on macOS,
+`$XDG_STATE_HOME/zotero-fulltext-mcp/install-secret` (default `~/.local/state`) elsewhere.
+`ZOTERO_FULLTEXT_INSTALL_SECRET_FILE` overrides the location. Each use derives its own value with
+a labelled HMAC-SHA256, so `host_id` reveals nothing about values derived for other purposes.
+Deleting the file gives the machine a new `host_id`; earlier runs then count as another machine's.
+
 ### Orphan Candidates
 
 `mapper.py`'s own `_metadata_candidates` fallback only matches an `orphan_pdf` row's *filename*

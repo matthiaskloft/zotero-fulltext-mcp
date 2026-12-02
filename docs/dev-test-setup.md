@@ -107,9 +107,10 @@ How it works:
   real `dry-run` and `find-duplicate-attachments` and call `check_run`. That check fails on any
   defect outside its queue and on any row for a seeded file that wasn't planted. The corpus
   variant runs when the cache exists; `SEED_CORPUS_CACHE` names another folder.
-- **Not yet a queue:** `dry-run` maps the non-PDF saved as `.pdf` as `mapped_unverified`, because
-  PyMuPDF opens an HTML page as a one-page document. The manifest marks it `broken: not_a_pdf`
-  for the empty or broken attachment detector that WP1 part 3 adds.
+- **Broken files:** the empty and non-PDF plants land in `dry-run`'s `broken_report`
+  (`empty_file`, `not_a_pdf`), and `check_run` checks those rows and their summary counts. They
+  keep their mapping rows as well: the non-PDF saved as `.pdf` maps as `mapped_unverified`,
+  because PyMuPDF opens an HTML page as a one-page document.
 
 ### Prompt-injection plants
 
