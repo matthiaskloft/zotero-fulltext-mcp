@@ -110,9 +110,9 @@ Z1–Z5 are done; see the [archive](docs/roadmap-archive.md#completed-task-rows-
 
 Ownership: anything that changes Zotero, or publishes derived output, on the user's approval,
 and the approval gates themselves. Default MCP remains read-only. Live collection/tag/note
-browsing belongs to the companion Zotero MCP server. M3 ships in two batches: WP1–WP3
-(read-only state, jobs and proposals; no write reachable from MCP), then WP4–WP6 (approval,
-apply, repair actions and end-to-end tests).
+browsing belongs to the companion Zotero MCP server. M3 ships in two batches, each a GitHub
+milestone: WP1–WP3 (#234–#236: read-only state, jobs and proposals; no write reachable from
+MCP), then WP4–WP6 (#237–#240: approval, apply, repair actions and end-to-end tests).
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
