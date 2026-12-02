@@ -29,6 +29,11 @@ another machine or outside the configured folder). See the
 [data dictionary](data-dictionary.md#link-report). No command repairs them yet; relink them in
 Zotero by hand.
 
+Files that cannot serve as a paper are listed in `broken_report.csv`: `unreadable` (reading
+failed, for example a locked file or a cloud placeholder), `empty_file`, or `not_a_pdf` (a `.pdf`
+that is something else, often a saved login page). Replace the file or remove the attachment. See
+the [data dictionary](data-dictionary.md#broken-report).
+
 ## "Does this PDF actually match the item it's linked to?"
 
 Run **Unverified PDF Review** (`docs/operations.md`). `verify-unverified` compares Zotero's

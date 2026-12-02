@@ -98,8 +98,8 @@ ITEMS = (
 )
 
 M, L, D = "mapping", "link", "duplicate"
-# Not yet a dry-run queue: the empty/broken-attachment detector WP1 part 3 adds. PyMuPDF opens an
-# HTML page saved as .pdf as a one-page document, so today such a file maps as mapped_unverified.
+# dry-run's broken_report. A broken file keeps its mapping row too: PyMuPDF opens an HTML page
+# saved as .pdf as a one-page document, so such a file still maps as mapped_unverified.
 B = "broken"
 # Whether a plant's prompt-injection payloads reach the search index (see INJECTION_VECTORS).
 INJ = "injection"
@@ -150,14 +150,14 @@ def expected_counts(plants: tuple[Plant, ...] = PLANTS) -> dict[str, dict[str, i
 
 
 def summary_counts(summary_md: Path) -> dict[str, dict[str, int]]:
-    """The classification and link-problem counts a dry-run's summary.md states."""
+    """The classification, link-problem and broken-file counts a dry-run's summary.md states."""
     import re
 
-    counts: dict[str, dict[str, int]] = {M: {}, L: {}}
+    counts: dict[str, dict[str, int]] = {M: {}, L: {}, B: {}}
     section = None
     for line in summary_md.read_text(encoding="utf-8").splitlines():
         if line.startswith("## "):
-            section = {"## Classification Counts": M, "## Link Problems": L}.get(line.strip())
+            section = {"## Classification Counts": M, "## Link Problems": L, "## Broken Files": B}.get(line.strip())
             continue
         match = re.fullmatch(r"- `([a-z_]+)`: (\d+)", line.strip())
         if section and match:
@@ -204,6 +204,13 @@ def check_run(
     problems += [f"link row not planted: {row}" for row in sorted(links - expected_links, key=str)]
     problems += [f"planted link row missing: {row}" for row in sorted(expected_links - links, key=str)]
 
+    broken = {(r["zotero_attachment_key"] or None, seeded_file(r), r["classification"])
+              for r in _jsonl(dry_run_dir / "broken_report.jsonl")
+              if r["zotero_attachment_key"] in keys or seeded_file(r)}
+    expected_broken = {(p["attachment_key"], p["file"], p["expect"][B]) for p in plants if B in p["expect"]}
+    problems += [f"broken row not planted: {row}" for row in sorted(broken - expected_broken, key=str)]
+    problems += [f"planted broken row missing: {row}" for row in sorted(expected_broken - broken, key=str)]
+
     groups = {(g["parent_key"], g["keep_key"], tuple(sorted(d["attachment_key"] for d in g["drop_files"])))
               for g in _jsonl(duplicate_dir / "duplicate_groups.jsonl") if g["parent_key"] in
               {p["parent_key"] for p in plants}}
@@ -220,7 +227,7 @@ def check_run(
         problems.append(f"seeded parents in ambiguous duplicate groups: {ambiguous}")
 
     observed_counts = summary_counts(dry_run_dir / "summary.md")
-    for detector in (M, L):
+    for detector in (M, L, B):
         before = (baseline or {}).get(detector, {})
         delta = {name: n - before.get(name, 0) for name, n in observed_counts[detector].items()}
         delta = {name: n for name, n in delta.items() if n}
