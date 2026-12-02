@@ -1,6 +1,6 @@
 # Development Roadmap
 
-What to work on next, and why. Reviewed against local code on **2026-12-01**;
+What to work on next, and why. Reviewed against local code on **2026-12-02**;
 latest published release: **0.17.0** (2026-11-24); Zotero track work and section roles since then are unreleased. Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
@@ -8,6 +8,7 @@ latest published release: **0.17.0** (2026-11-24); Zotero track work and section
 Read-only Zotero PDFs → Markdown → immutable SQLite FTS5 generations → MCP/CLI search.
 Implemented: metadata filters, prefix, proximity and opt-in stemmed search, DOI/ISBN lookup (0.17.0),
 section roles with an opt-in reference-list filter (unreleased),
+opt-in read-only Zotero annotations and Zotero writes through the local API (unreleased),
 quality/language heuristics, physical page maps where measured,
 verified passage locators, passage images, library audits, crash-safe publication and retrieval
 benchmark harnesses. Production chunks use structure-v1: 1500 characters with up to 150 overlap
@@ -34,12 +35,6 @@ invalidate locators; older extractions need reconversion for measured pages. See
    inserted spaces, dropped real hyphens) are the first E3 candidates.
 2. **S1a — retrieval evidence:** owner-reviewed judgments, broader agent trials and budget/overlap
    sweeps on frozen, hashed Markdown. The harness and initial measurements already exist.
-3. **Z5 — local API writes:** creates, updates, trash, linked PDFs in write plans and
-   `link-pdf` go through Zotero 10's local API, and `import-doi` through Zotero's connector
-   import, also for `zotero-write apply`'s identifier rows. Debug-bridge is now
-   optional in setup (stage 3 of the deprecation plan). `find-pdf`, PDFs over 15 MB
-   and every write on Zotero 7–9 keep needing debug-bridge (see the
-   [deprecation plan](docs/zotero-local-api-spike.md#debug-bridge-deprecation-plan)).
 
 Chunker prototypes can proceed now on frozen Markdown. Promote production extraction/chunking
 defaults only after reviewed extraction evidence and downstream held-out retrieval checks.
@@ -57,6 +52,11 @@ S4-structure and S4-lexical; S4a still means context assembly. Completed foundat
 Status: **planned**, **partial**, **validation pending**, or **implemented, unreleased**.
 Dependencies name remaining prerequisites; completed S1/S2/S3/M1 foundations are not blockers.
 
+Each workstream is a standing track: a section here and a `track:` label on GitHub, and every
+issue belongs to exactly one. A GitHub milestone is a finite batch of work within a track and is
+closed when its issues are; open issues may wait in their track without one. Rows that are done
+move to the [archive](docs/roadmap-archive.md) when their milestone closes.
+
 ### Extraction and reference quality
 
 Ownership: PDF-to-Markdown/reference fidelity. Detailed decisions and acceptance gates are in the
@@ -70,6 +70,7 @@ Ownership: PDF-to-Markdown/reference fidelity. Detailed decisions and acceptance
 | **E3 / S3a** | Source-preserving cleanup and isolated extractor comparisons | Partial: initial experiments retained defaults; new transforms/comparisons planned | E1, E2; S1a for retrieval impact | [#111](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/111) |
 | **E4** | Optional GROBID reference parsing and artifact-based validation | Planned | E1, reviewed reference expectations from E2 | [#83](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/83) extraction scope |
 | **E5** | Full-page OCR for scanned PDFs without a text layer | Planned | E1/E2 to measure OCR quality | [#147](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/147) |
+| **E6** | Convert non-PDF attachments (EPUB, HTML snapshots, PPTX) into the same Markdown and index | Planned | E1/E2 to measure conversion quality | [#174](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/174) |
 
 ### Chunking and retrieval
 
@@ -99,11 +100,9 @@ from transcription repair (E3), and coordinate index rebuilds with S4-lexical wh
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
-| **Z1** | Zotero 7/10, plugin and OS support matrix; runtime version detection and versioned fixture/live tests | Done: runtime version detection (including `X-Zotero-Version` in `check-setup`), schema fixtures for 7.0–10.0.9, live tests on 8.0.4, 9.0.6 and 10.0.8 in CI, and a [support matrix](docs/zotero-compatibility.md), including Better BibTeX 9.0.77 live-tested on each ([#198](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/198)); a written [version support rule](docs/zotero-compatibility.md#when-support-ends) (reads: newest three majors, writes: newest two, 183-day grace), recorded in `ZOTERO_MAJORS` and checked by a test; Zotero 7 and writes on Zotero 8 announced as deprecated; Extra-line citation keys documented ([#218](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/218)) and `citationKey` compared again in translator tests ([#220](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/220)); Zotero 8 live leg with Better BibTeX 9.0.77 on 8.0.4 ([#219](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/219)) | — | [#137](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/137) (closed), [#198](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/198) |
-| **Z2** | Investigate synced full-text as fallback/cross-check; deliver a recommendation | Done: [write-up and recommendation](docs/zotero-fulltext-exploration.md); coverage count on a real library deferred | Z1 | [#136](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/136) (closed) |
-| **Z3** | Evaluate broader Unicode/typographic normalization and CJK matching | Done: shared `normalize_for_search()` (NFKC, CJK bigrams) for indexed text, queries and filters, `remove_diacritics 2`; snippets keep source characters; old indexes keep their matching and report `search_normalization: false` until a plain rebuild; [measurements](docs/conversion-text-decisions.md) | Retrieval regression evidence | [#138](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/138) (closed), PR [#207](https://github.com/matthiaskloft/zotero-fulltext-mcp/pull/207) |
-| **Z4** | Searchable read-only highlights/annotation notes/colours linked to source chunks | Done (unreleased): annotations read from a database snapshot into a store beside the index (`refresh-annotations`) and served through `search_annotations`/`get_annotations` behind `--enable-annotations`; highlights link to chunks per request against the current index (`chunk_link`), so links never wait for S4-structure stable spans; 94% of highlights on indexed PDFs linked on a real library | Z1 | [#139](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/139) |
-| **Z5** | Migrate writes to the local API; deprecate debug-bridge only if no remaining consumer | Partial: [spike](docs/zotero-local-api-spike.md) done on Zotero 10.0.8 (linked files, keys, server ID and version checks work; writes need a user-approved key); the read client and the pre-write reads moved to the local API; write foundation (authorization, key store, keyed creation, trash) live-tested on 10.0.8; [deprecation plan](docs/zotero-local-api-spike.md#debug-bridge-deprecation-plan) written; `zotero-write apply` creates, updates, trashes and links PDFs through it; `link-pdf --file` and `--url` upload through it (ZotMoov's auto-move relocates; files over 15 MB still prefer debug-bridge); `import-doi` needs no plugin on Zotero 7–10 (connector import with Zotero's translators); `zotero-write apply`'s `zotero_identifier` rows import the same way on Zotero 10; debug-bridge is optional in setup (deprecation stage 3: the README leads with the local API, and `check-setup` reports the write path); stage 4 decided: the fallbacks stay until no supported write version needs them (dated by the version support rule), find-pdf's route is decided then; remaining on debug-bridge: find-pdf, other Zotero 7–9 writes | Z1; existing safe pre-write checks | [#135](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/135) |
+| **Z6** | Read annotations embedded in the PDF file itself, not only those stored in Zotero's database | Planned (idea) | Z4 | [#228](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/228) |
+
+Z1–Z5 are done; see the [archive](docs/roadmap-archive.md#completed-task-rows-since-the-2026-11-reorganization).
 
 ### Optional writes and user workflows
 
@@ -117,6 +116,7 @@ Live collection/tag/note browsing belongs to the companion Zotero MCP server.
 | **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 | **M6** | Approval-gated writing of text highlights and comments into Zotero PDF attachments | Planned | Z5 write path; M3 approval gates | [#155](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/155) |
 | **M7** | Export a citation-key-to-PDF link map for evidence-ledger-mcp | Planned | — | [#163](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/163) |
+| **M8** | Remove the debug-bridge runtime fallbacks and decide find-pdf's route (stage 4 of the deprecation plan) | Planned; not before Zotero 9 leaves the write window (183 days after Zotero 11 ships), which `tests/test_zotero_support_policy.py` flags | Version support rule ([zotero-compatibility.md](docs/zotero-compatibility.md#when-support-ends)) | [#231](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/231) |
 
 ### Testing and validation
 
@@ -135,7 +135,7 @@ run) stays with its feature's track.
 
 ## Completed work and decision records
 
-- [Roadmap archive](docs/roadmap-archive.md): completed S1/S2/S3/M1/M2, retired hardening track,
+- [Roadmap archive](docs/roadmap-archive.md): completed S1/S2/S3/M1/M2 and Z1–Z5, retired hardening track,
   dropped migration and historical PRs. Completed #79/#80 work stays complete.
 - [Changelog](CHANGELOG.md): release history and unreleased maintenance, including packaging exclusions.
 - [Extraction-quality plan](docs/extraction-quality-plan.md): internal schema, benchmark/model strategy,
