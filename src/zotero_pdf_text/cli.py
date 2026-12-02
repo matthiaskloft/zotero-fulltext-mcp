@@ -2647,7 +2647,7 @@ def _print_search_results(
         print(f"   extraction: {data['extraction_tool']} confidence={data['classification']}/{data['identity_status']}")
         print(f"   snippet: {data['snippet']}")
         if data.get("matched_tags"):
-            print(f"   matched tags: {'; '.join(data['matched_tags'])}")
+            print(f"   matched tags: {'; '.join(cast('list[str]', data['matched_tags']))}")
         if data.get("abstract_snippet"):
             print(f"   abstract (Zotero): {data['abstract_snippet']}")
         print(f"   markdown: {data['markdown_path']}")

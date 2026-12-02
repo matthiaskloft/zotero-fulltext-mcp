@@ -581,7 +581,7 @@ def search_fts(
         normalized = has_search_normalization(con)
         if normalized:
             terms, field_terms = _normalized_terms(terms, search_mode, field_terms)
-        record_sql, record_params = "", ()
+        record_sql, record_params = "", cast("tuple[object, ...]", ())
         if record_filters:
             abstract_terms, tag_entries = _prepare_record_filters(con, db_path, abstract_terms, tag_entries)
             record_sql, record_params = _record_filter_sql(abstract_terms, tag_entries, stemming=stemming)
@@ -881,7 +881,7 @@ def _search_records(
         abstract_terms, tag_entries = _prepare_record_filters(con, db_path, abstract_terms, tag_entries)
         if has_search_normalization(con):
             _, field_terms = _normalized_terms([], "all_terms", field_terms)
-        join_sql, join_params, score = "", (), "0.0"
+        join_sql, join_params, score = "", cast("tuple[object, ...]", ()), "0.0"
         if abstract_terms:
             join_sql = (
                 f"JOIN (SELECT rowid AS abstract_record_id, bm25({abstract_table}) AS abstract_score "
@@ -890,7 +890,7 @@ def _search_records(
             join_params = (_abstract_match(abstract_terms),)
             score = "a.abstract_score"
         tag_sql, tag_params = _record_filter_sql([], tag_entries, stemming=stemming)
-        field_sql, field_params = "", ()
+        field_sql, field_params = "", cast("tuple[object, ...]", ())
         if field_terms:
             field_sql = f" AND m.record_id IN (SELECT record_id FROM {fts} WHERE {fts} MATCH ?)"
             field_params = (_compose_match_query([], "all_terms", field_terms),)
