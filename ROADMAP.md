@@ -51,7 +51,8 @@ publication; optional Zotero writes remain explicitly separated.
 
 Four workstreams follow pipeline order; a fifth, testing and validation, spans them. Existing
 task IDs are retained; E2/S3b and E3/S3a are aliases. S4's remaining work is split into
-S4-structure and S4-lexical; S4a still means context assembly. Completed foundations are in the [archive](docs/roadmap-archive.md).
+S4-structure and S4-lexical; S4a still means context assembly. Completed foundations are in the
+[archive](docs/roadmap-archive.md).
 
 Status: **planned**, **partial**, **validation pending**, or **implemented, unreleased**.
 Dependencies name remaining prerequisites; completed S1/S2/S3/M1 foundations are not blockers.
