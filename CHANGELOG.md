@@ -7,6 +7,11 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Troubleshooting note on citation keys (#218): with Better BibTeX 9, a `Citation Key:` line in
+  Extra no longer sets the key; set it in Zotero's Citation Key field instead. Linked from the
+  Better BibTeX section of `docs/zotero-compatibility.md`.
+- The live translator comparison tests compare `citationKey` (#220), ignoring only Better BibTeX's
+  one-letter disambiguation suffix.
 - Better BibTeX version matrix (Z1 follow-up, #198): the live-test container pins Better BibTeX
   9.0.77 by checksum, waits for it before tests start and disables add-on updates. New container
   tests cover `api.ready`, `bibtex-export`, the MCP `export_bibtex_entries_by_key` tool and a
