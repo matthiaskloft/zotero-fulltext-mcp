@@ -324,7 +324,12 @@ STEMMED_ABSTRACT_FTS_TABLE = "abstracts_fts_stemmed"
 TAG_FTS_TABLE = "tags_fts"
 # Tag-shaped markup only (<p>, </i>, <jats:p>, <a href="...">): a bare "<" or ">" in prose such as
 # "d < 0.2 ... n > 500" must survive.
-_MARKUP_TAG_RE = re.compile(r"</?[A-Za-z][\w:.-]*(?:\s[^<>]{0,200})?/?>")
+_MARKUP_TAG_RE = re.compile(r"</?([A-Za-z][\w:.-]*)(?:\s[^<>]{0,200})?/?>")
+# Inline formatting that can sit inside a word or formula (CO<sub>2</sub>); removed without a separator.
+_INLINE_MARKUP_TAGS = frozenset(
+    {"a", "abbr", "b", "bold", "code", "em", "i", "italic", "mark", "monospace", "s", "sc", "small",
+     "span", "strike", "strong", "sub", "sup", "u", "underline"}
+)
 
 
 class AbstractSearchUnavailableError(RuntimeError):
@@ -2338,7 +2343,13 @@ def _insert_pages(con: sqlite3.Connection, record_id: int, text: str, page_map: 
 
 def abstract_search_text(abstract: str) -> str:
     """A Zotero abstract as plain text for search: markup tags (<p>, <i>, <jats:p>) and entities removed."""
-    return " ".join(html.unescape(_MARKUP_TAG_RE.sub(" ", abstract)).split())
+    return " ".join(html.unescape(_MARKUP_TAG_RE.sub(_markup_separator, abstract)).split())
+
+
+def _markup_separator(match: re.Match[str]) -> str:
+    """Nothing for inline tags (also JATS-prefixed, like jats:sub), a space for block tags such as <p>."""
+    name = match.group(1).lower().rsplit(":", 1)[-1]
+    return "" if name in _INLINE_MARKUP_TAGS else " "
 
 
 def _tag_names(value: object) -> list[str]:

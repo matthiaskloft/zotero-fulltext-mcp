@@ -80,6 +80,10 @@ class AbstractTagIndexTests(unittest.TestCase):
     def test_abstract_text_drops_markup_and_entities(self):
         self.assertEqual(abstract_search_text("<p>We study <i>Bayesian</i> models.</p>"), "We study Bayesian models.")
         self.assertEqual(abstract_search_text("A &amp; B <jats:p>x</jats:p>"), "A & B x")
+        # Inline tags inside a word or formula keep it one token; block tags still separate words.
+        self.assertEqual(abstract_search_text("Atmospheric CO<sub>2</sub> and <jats:italic>p</jats:italic>-values"),
+                         "Atmospheric CO2 and p-values")
+        self.assertEqual(abstract_search_text("<p>one</p><p>two</p>"), "one two")
         # Comparison signs in prose are not markup.
         prose = "Effects were small (d < 0.2) for samples of n > 500 participants."
         self.assertEqual(abstract_search_text(prose), prose)
