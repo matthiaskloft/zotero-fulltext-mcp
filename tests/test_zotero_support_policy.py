@@ -56,6 +56,30 @@ def test_each_major_follows_the_rule(entry: zv.MajorSupport) -> None:
     assert order.index(entry.writes) >= order.index(entry.reads), "writes cannot outlive reads"
 
 
+def _released_changelog() -> str:
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    first_release = re.search(r"^## \[\d+\.\d+\.\d+\]", text, flags=re.MULTILINE)
+    return text[first_release.start():] if first_release else ""
+
+
+@pytest.mark.parametrize("entry", ZOTERO_MAJORS, ids=lambda e: f"zotero{e.major}")
+def test_an_announced_deprecation_is_carried_out(entry: zv.MajorSupport) -> None:
+    """Announced in a released version and past its grace period: it must be dropped now."""
+    released = _released_changelog()
+    today = date.today()
+    for kind, status, window, marker in (
+        ("reads", entry.reads, zv.READ_WINDOW, f"**Reading Zotero {entry.major}**"),
+        ("writes", entry.writes, zv.WRITE_WINDOW, f"**Writes on Zotero {entry.major}**"),
+    ):
+        when = zv.earliest_drop(entry.major, window)
+        if marker in released and when is not None and when <= today:
+            assert status == DROPPED, (
+                f"Zotero {entry.major} {kind}: announced in a released CHANGELOG section and past "
+                f"{when}, so this release removes it. Mark it {DROPPED!r} in ZOTERO_MAJORS and remove "
+                "its code paths, tests and CI entries (with the maintainer's approval)."
+            )
+
+
 def test_write_supported_majors_are_live_tested_in_ci() -> None:
     workflow = (ROOT / ".github" / "workflows" / "live-zotero.yml").read_text(encoding="utf-8")
     live = {int(v.split(".")[0]) for v in re.findall(r"zotero:\s*([0-9][0-9.]*)", workflow)}
@@ -122,3 +146,16 @@ def test_check_setup_warns_about_the_running_zotero() -> None:
     with patch("zotero_pdf_text.zotero_local_api.probe", return_value=caps):
         result = _check_zotero_local_api()
     assert not result.ok and "Writes on Zotero 8" in result.detail
+
+
+def test_a_shipped_deprecation_past_its_date_must_be_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check above, on a CHANGELOG that has released the Zotero 7 writes announcement."""
+    monkeypatch.setattr(
+        "test_zotero_support_policy._released_changelog",
+        lambda: "## [0.18.0] - 2026-12-10\n\n### Deprecated\n\n- **Writes on Zotero 7** end ...\n",
+    )
+    entry = next(e for e in ZOTERO_MAJORS if e.major == 7)
+    if entry.writes == DROPPED:
+        pytest.skip("already dropped")
+    with pytest.raises(AssertionError, match="this release removes it"):
+        test_an_announced_deprecation_is_carried_out(entry)

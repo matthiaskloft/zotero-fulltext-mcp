@@ -2899,7 +2899,16 @@ def run_setup_checks(config_path: Path, *, require_mcp: bool = False) -> list[Se
     from .zotero_local_api import probe as probe_local_api
 
     caps = probe_local_api()
-    results.append(_check_zotero_local_api(caps))
+    local_api = _check_zotero_local_api(caps)
+    # The running Zotero is usually the one that last opened the database: say its notice once.
+    db_detail = next((r.detail for r in results if r.name == "zotero_version"), "")
+    notice = local_api.detail.partition(". ")[2] if not local_api.ok else ""
+    if notice and notice in db_detail:
+        local_api = SetupCheckResult(
+            local_api.name, False, local_api.detail.replace(notice, "same deprecation as zotero_version"),
+            required=False,
+        )
+    results.append(local_api)
     results.append(_check_write_path(caps))
 
     output_ok, output_detail = _check_output_root_writable(config.output_root)

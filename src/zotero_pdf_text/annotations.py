@@ -266,6 +266,8 @@ def refresh_annotation_store(zotero_sqlite: Path, index_root: Path) -> Annotatio
     with snapshot_for_reading(Path(zotero_sqlite)) as snapshot:
         records = read_annotations(snapshot)
         version = read_zotero_db_version_at(snapshot).to_dict()
+        # The deprecation sentence depends on today's date; library_status reports it fresh.
+        version.pop("deprecation", None)
     store = annotation_store_path(index_root)
     store.parent.mkdir(parents=True, exist_ok=True)
     refreshed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")

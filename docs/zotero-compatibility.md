@@ -5,8 +5,9 @@ a new release. Tracked in [#137](https://github.com/matthiaskloft/zotero-fulltex
 
 ## Support policy
 
-Supported: **Zotero 7.0 through 10.0.9**, on Windows, macOS and Linux. "Supported" has two
-levels, and the matrix below says which one each release has reached:
+Supported: **Zotero 7.0 through 10.0.9**, on Windows, macOS and Linux. Zotero 7, and writes
+on Zotero 8, are deprecated; see [When support ends](#when-support-ends) for the dates.
+"Supported" has two levels, and the matrix below says which one each release has reached:
 
 - **Schema-verified:** every read this package makes from `zotero.sqlite` runs against a
   database with that release's table shapes. These tests run in CI on every pull request, on
@@ -42,8 +43,10 @@ The decisions are recorded in one place, `ZOTERO_MAJORS` in `src/zotero_pdf_text
 `dropped`). The notices are generated from it, and `tests/test_zotero_support_policy.py` checks it
 against this rule: it fails when a status is not allowed on today's date (so a grace period that
 has run out turns CI red until the deprecation is announced), when writes are claimed for a major
-without a live CI run, and when the newest verified major is missing. Change support only by
-editing that table, with the maintainer's approval.
+without a live CI run, when the newest verified major is missing, and when a deprecation was
+announced in a released CHANGELOG section (its bold marker, e.g. `**Writes on Zotero 7**`) and
+the grace period is over but the major is still not `dropped`. Change support only by editing
+that table, with the maintainer's approval.
 
 | Zotero | first release | reads | writes | may be removed from |
 |---|---|---|---|---|
@@ -132,8 +135,10 @@ own database:
 `X-Zotero-Version` header), which names the Zotero actually running rather than the last one to
 open the database. It needs the local API enabled for anything beyond the version.
 
-Support is judged on the schema numbers, not the release string, because the schema is what the
-SQL depends on and several releases share one userdata step. The read uses the same throwaway
+Schema support is judged on the schema numbers, not the release string, because the schema is
+what the SQL depends on and several releases share one userdata step. The support policy is the
+exception: deprecated and dropped majors are recognized from `last_opened_by` (7.x and 8.x share
+userdata 123). The read uses the same throwaway
 copy of the database as the rest of the audit; `check-setup` makes its own copy and only warns,
 never fails.
 

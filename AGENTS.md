@@ -101,7 +101,8 @@ after changing `pyproject.toml` dependencies; commit the updated lockfile in the
    If Zotero has shipped a release since the last one, follow "When Zotero ships a new release"
    in `docs/zotero-compatibility.md` and update its matrix. Check `ZOTERO_MAJORS`: a major marked
    `deprecated` whose date in the table under "When support ends" has passed, and that was
-   announced in an earlier release, is removed in this one (with the maintainer's approval).
+   announced in an earlier release, is removed in this one (with the maintainer's approval); the
+   support-policy test fails on the release commit until it is.
    Then run the agent workflow suite (`python tools/dev_tests.py agent-suite --write-baseline
    vX.Y.Z`, see `docs/agent-workflow-suite.md`), paste its `summary.md` into the release PR and
    commit the new baseline. A regression or hard failure blocks the release until explained.
@@ -122,7 +123,8 @@ version-specific code path, test, CI matrix entry or debug-bridge fallback. Neve
 support on your own: propose the table change and get the maintainer's approval.
 `tests/test_zotero_support_policy.py` fails when the table and the rule disagree, including on
 the day a grace period runs out; fix that by announcing the deprecation, never by editing the
-test or the dates.
+test, the dates or the window and grace constants (`READ_WINDOW`, `WRITE_WINDOW`,
+`GRACE_DAYS`).
 
 ## Implementation Guidelines
 
