@@ -26,6 +26,8 @@ def isolated_host_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("ZOTERO_PDF_TEXT_CONFIG", str(tmp_path / "config.json"))
     # Never read or write the developer's real local API key file.
     monkeypatch.setenv("ZOTERO_LOCAL_API_KEY_FILE", str(tmp_path / "local-api-keys.json"))
+    # Nor create the developer's real install secret (dry-run makes one if absent).
+    monkeypatch.setenv("ZOTERO_FULLTEXT_INSTALL_SECRET_FILE", str(tmp_path / "install-secret"))
     original_connect = socket.socket.connect
     original_connect_ex = socket.socket.connect_ex
 

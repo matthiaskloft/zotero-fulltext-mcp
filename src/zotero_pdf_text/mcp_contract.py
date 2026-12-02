@@ -574,7 +574,7 @@ class LibraryHealth(TypedDict):
     inventory_available: bool
     inventory_error: str | None
     # Zotero's own version stamps for the audited database: `last_opened_by`, `userdata_schema`,
-    # `compatibility`, `status` and `warning`. Null when `inventory_available` is false.
+    # `compatibility`, `status`, `warning` and `deprecation`. Null when `inventory_available` is false.
     zotero_version: dict[str, object] | None
     ineligible_items: int
     source_provenance_unknown: int
@@ -1401,10 +1401,10 @@ def create_server(
         File-level findings are unaffected. `library_unavailable_reason` is null in that
         case, because a comparison was produced.
 
-        Its counts overlap: one attachment can hold several statuses at once, so they do not
+        Its counts overlap: one attachment can hold several statuses, so they do not
         sum to `attachments_compared`. `source_provenance_unknown` states how much of the
         drift answer is not computable yet. `zotero_version` names the Zotero that last opened
-        the database; pass on its `warning` when present.
+        the database; relay its `warning` and `deprecation` if set.
 
         Read-only; moves, rewrites and re-converts nothing. The index half is measured on
         every call. The audit half is reused for a short period because it copies and hashes

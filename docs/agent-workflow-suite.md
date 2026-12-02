@@ -95,7 +95,7 @@ Checks (`checks.py`):
 
 Not covered: write workflows and approvals (#134), BibTeX export, the Zotero-container acquisition
 task (still manual, see [manual-agent-workflow.md](manual-agent-workflow.md)), Codex, Copilot
-and Claude Desktop as clients.
+and Claude Desktop as clients. The planned follow-ups are tracked in #209 (roadmap W2–W6).
 
 ## Verdicts and baselines
 

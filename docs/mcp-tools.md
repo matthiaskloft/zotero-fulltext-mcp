@@ -188,8 +188,9 @@ The safe default server exposes:
   counts.
 
   `library.zotero_version` reports which Zotero last opened the audited database and whether
-  its schema is verified (`status`, plus a `warning` when it is not `supported`); it is `null`
-  when the inventory could not be read.
+  its schema is verified (`status`, plus a `warning` when it is not `supported`), and
+  `deprecation` when the support policy has announced the end of support for that Zotero
+  major; it is `null` when the inventory could not be read.
 
   The audit half is cached briefly, keyed on both the index generation and the mapping
   snapshot it ran against, and never cached when it could not read Zotero. The response

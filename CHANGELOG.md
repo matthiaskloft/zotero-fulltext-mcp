@@ -7,6 +7,11 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Live tests on Zotero 8 (#219): CI runs the live Zotero container against 8.0.4 as well (8.0.5 is
+  tagged but not offered for download). Every container test passes there except those needing
+  Zotero 10's local API writes, which skip as on 9.0.6. Better BibTeX 9.0.77 keeps keys in the
+  `citationKey` field on 8.0.4 too and ignores a `Citation Key:` line in Extra; the docs now list
+  Zotero 8 as live-tested.
 - Troubleshooting note on citation keys (#218): with Better BibTeX 9, a `Citation Key:` line in
   Extra no longer sets the key; set it in Zotero's Citation Key field instead. Linked from the
   Better BibTeX section of `docs/zotero-compatibility.md`.
@@ -168,6 +173,21 @@ All notable changes to this project are documented here. Format loosely follows
   a canary token. A test converts them and checks that surviving payloads are searchable only as
   `untrusted_source` text without local paths, and pins which hiding tricks survive extraction:
   white and invisible text reach the identity check but not the index. Test-only.
+
+### Deprecated
+
+- Zotero version support follows a written rule (#137): reading covers the newest three Zotero
+  majors, writing the newest two (live-tested), and a major leaves a window no sooner than 183
+  days after the release that pushed it out; see "When support ends" in
+  `docs/zotero-compatibility.md`. Under it:
+  - **Writes on Zotero 7** (`zotero-write apply`, `link-pdf`, `import-doi`, `find-pdf`) end with
+    the next release.
+  - **Writes on Zotero 8** end with the first release on or after 2027-02-16.
+  - **Reading Zotero 7** ends with the first release on or after 2027-02-16.
+
+  `check-setup` (`zotero_version`, `zotero_local_api`) and `library_status` (new field
+  `zotero_version.deprecation`) say so when they see one of these releases. `AGENTS.md` points
+  agents to the rule, and a test keeps the support table and the rule in step.
 
 ### Changed
 

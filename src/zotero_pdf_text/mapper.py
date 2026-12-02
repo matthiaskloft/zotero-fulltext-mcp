@@ -8,13 +8,14 @@ import logging
 import os
 import re
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
-from datetime import datetime
+from dataclasses import asdict, dataclass, fields
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from . import install_secret
 from .config import ProjectConfig
 from .identity import classify_identity, normalize_doi, normalize_text, resolve_attachment_paths, safe_folder_id
-from .layout import new_run_dir
+from .layout import RUN_INFO_FILENAME, new_run_dir
 from .pdf_probe import extract_early_text
 from .zotero_db import AttachmentRecord, load_attachment_records, snapshot_database
 
@@ -35,6 +36,13 @@ class SourceFile:
     size: int
     modified: str
     sha256: str
+    # False when a .pdf has no ``%PDF-`` header in its first PDF_HEADER_WINDOW bytes.
+    header_ok: bool = True
+
+
+# How far into a file the PDF header may start. Some writers put bytes before it and readers
+# tolerate that, so a header found after byte 0 is not reported as broken.
+PDF_HEADER_WINDOW = 1024
 
 
 @dataclass
@@ -98,24 +106,86 @@ class LinkRow:
     zotero_path: str
 
 
+BROKEN_CLASSIFICATIONS = ("unreadable", "empty_file", "not_a_pdf")
+
+
+@dataclass
+class BrokenRow:
+    """A file the walk found that cannot serve as a paper, whether or not Zotero links it.
+
+    ``unreadable``: reading it raised an OS error (a locked file, a cloud placeholder that does
+    not download); such a file appears in no other report. ``empty_file``: 0 bytes.
+    ``not_a_pdf``: a ``.pdf`` with no PDF header near its start, such as a saved login page.
+    A file's mapping row, if it has one, stays in ``mapping_report``; this report adds the reason.
+    """
+
+    classification: str
+    source_kind: str
+    source_name: str
+    source_path: str
+    source_size: int | None
+    zotero_attachment_key: str
+    zotero_parent_key: str
+    title: str
+    error: str
+
+
 def run_dry_run(config: ProjectConfig) -> Path:
     run_dir = new_run_dir(config.output_root, "dry-run")
+    host = _host_id()
+    # Written first and again, completed, after the reports: a run whose marker says not
+    # completed is still being written or was interrupted.
+    _write_run_info(run_dir, host, completed=False)
     with _run_log(run_dir / "run.log"):
         logger.info("Starting dry-run mapper")
         logger.info("Linked attachments: %s", config.linked_attachments)
 
         db_snapshot = snapshot_database(config.zotero_sqlite, run_dir)
         records = load_attachment_records(db_snapshot)
-        pdf_sources = _list_sources(config.linked_attachments, ".pdf")
-        pdf_sources = _add_absolute_record_sources(pdf_sources, records, ".pdf")
-        epub_sources = _list_sources(config.linked_attachments, ".epub")
+        unreadable: dict[Path, str] = {}
+        pdf_sources = _list_sources(config.linked_attachments, ".pdf", unreadable)
+        pdf_sources = _add_absolute_record_sources(pdf_sources, records, ".pdf", unreadable)
+        epub_sources = _list_sources(config.linked_attachments, ".epub", unreadable)
         logger.info("Found %s PDFs and %s EPUBs", len(pdf_sources), len(epub_sources))
 
         rows = build_mapping_rows(config, records, pdf_sources, epub_sources)
         link_rows = build_link_rows(config, records, rows, pdf_sources)
-        _write_reports(run_dir, rows, config, records, link_rows)
+        broken_rows = build_broken_rows(config, records, [*pdf_sources, *epub_sources], unreadable)
+        _write_reports(run_dir, rows, config, records, link_rows, broken_rows)
+        try:
+            _write_run_info(run_dir, host, completed=True)
+        except OSError as exc:
+            # The reports are complete; a sync client or reader holding the marker open must not
+            # turn a finished run into a failed command. The marker then still says not completed.
+            logger.warning("Cannot mark the run completed in %s: %s", RUN_INFO_FILENAME, exc)
         logger.info("Finished dry-run mapper")
     return run_dir
+
+
+def _host_id() -> str | None:
+    try:
+        return install_secret.host_id(install_secret.ensure_install_secret())
+    except OSError as exc:
+        logger.warning("Cannot create the install secret, so this run names no host: %s", exc)
+        return None
+
+
+def _write_run_info(run_dir: Path, host: str | None, *, completed: bool) -> None:
+    """``run_info.json``: which machine wrote the run and whether it finished.
+
+    Readers of a synced ``output_root`` compare ``host_id`` with their own before trusting the
+    run's local paths and times. Replaced atomically, so a reader never sees half a file.
+    """
+    info = {
+        "format": 1,
+        "command": "dry-run",
+        "host_id": host,
+        "completed": completed,
+        "written_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    temp = run_dir / (RUN_INFO_FILENAME + ".tmp")
+    temp.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, run_dir / RUN_INFO_FILENAME)
 
 
 def build_mapping_rows(
@@ -270,12 +340,12 @@ def _is_inside(path: Path, root: Path) -> bool:
     return candidate == base or candidate.startswith(base + os.sep)
 
 
-def _list_sources(root: Path, suffix: str) -> list[SourceFile]:
+def _list_sources(root: Path, suffix: str, unreadable: dict[Path, str] | None = None) -> list[SourceFile]:
     sources: list[SourceFile] = []
     for path in root.rglob(f"*{suffix}"):
         if not path.is_file() or "_maintenance" in path.parts:
             continue
-        source = _source_file(path, suffix)
+        source = _source_file(path, suffix, unreadable)
         if source is not None:
             sources.append(source)
     return sources
@@ -285,8 +355,10 @@ def _add_absolute_record_sources(
     sources: list[SourceFile],
     records: list[AttachmentRecord],
     suffix: str,
+    unreadable: dict[Path, str] | None = None,
 ) -> list[SourceFile]:
-    seen = {_norm_path(source.path) for source in sources}
+    # The walk's unreadable files too, so one inside the root is not reported a second time.
+    seen = {_norm_path(source.path) for source in sources} | {_norm_path(path) for path in unreadable or {}}
     combined = list(sources)
     for record in records:
         if not _is_pdf_record(record):
@@ -297,7 +369,8 @@ def _add_absolute_record_sources(
             norm = _norm_path(path)
             if norm in seen:
                 continue
-            source = _source_file(path, suffix)
+            source = _source_file(path, suffix, unreadable)
+            seen.add(norm)
             if source is None:
                 logger.warning("Skipping unreadable Zotero linked file: %s", path)
                 continue
@@ -306,7 +379,11 @@ def _add_absolute_record_sources(
     return combined
 
 
-def _source_file(path: Path, suffix: str) -> SourceFile | None:
+def _source_file(path: Path, suffix: str, unreadable: dict[Path, str] | None = None) -> SourceFile | None:
+    """The file's facts, or None. A file that exists but raised an OS error on reading goes into
+    ``unreadable`` with the exception's type name (its message carries the path); a missing file
+    is a link problem, not a broken one, and is left out.
+    """
     try:
         if not path.is_file() or "_maintenance" in path.parts:
             return None
@@ -317,9 +394,12 @@ def _source_file(path: Path, suffix: str) -> SourceFile | None:
             size=int(stat.st_size),
             modified=datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
             sha256=_sha256(path),
+            header_ok=suffix != ".pdf" or stat.st_size == 0 or _has_pdf_header(path),
         )
     except OSError as exc:
         logger.warning("Unable to read source file %s: %s", path, exc)
+        if unreadable is not None and not isinstance(exc, FileNotFoundError):
+            unreadable[path] = type(exc).__name__
         return None
 
 
@@ -610,6 +690,60 @@ def _norm_path(path: Path) -> str:
     return os.path.normcase(os.path.abspath(path))
 
 
+def _has_pdf_header(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return b"%PDF-" in handle.read(PDF_HEADER_WINDOW)
+
+
+def build_broken_rows(
+    config: ProjectConfig,
+    records: list[AttachmentRecord],
+    sources: list[SourceFile],
+    unreadable: dict[Path, str],
+) -> list[BrokenRow]:
+    """One row per walked file that is unreadable, empty, or a ``.pdf`` without a PDF header.
+
+    Owners come from stored paths only: each record whose stored path resolves to the file gets a
+    row, or the file gets one row without keys when none does. Mapping rows are not used, because
+    their basename and filename-metadata matches only suggest an item, and EPUB rows carry no
+    record at all.
+    """
+    # (path, classification, size or None, error type name)
+    found: list[tuple[Path, str, int | None, str]] = []
+    for source in sources:
+        if source.size == 0:
+            found.append((source.path, "empty_file", 0, ""))
+        elif not source.header_ok:
+            found.append((source.path, "not_a_pdf", source.size, ""))
+    found += [(path, "unreadable", None, reason) for path, reason in unreadable.items()]
+
+    records_by_path: dict[str, list[AttachmentRecord]] = {}
+    for record in records:
+        for path, _method in _candidate_paths(record, config.linked_attachments):
+            records_by_path.setdefault(_norm_path(path), []).append(record)
+    broken: list[BrokenRow] = []
+    for path, classification, size, error in found:
+        is_epub = path.suffix.casefold() == ".epub"
+        owners: list[AttachmentRecord | None] = [
+            r for r in records_by_path.get(_norm_path(path), []) if is_epub or _is_pdf_record(r)]
+        for owner in owners or [None]:
+            broken.append(
+                BrokenRow(
+                    classification=classification,
+                    source_kind="unsupported_epub" if is_epub else "source_pdf",
+                    source_name=path.name,
+                    source_path=str(path),
+                    source_size=size,
+                    zotero_attachment_key=owner.attachment_key if owner else "",
+                    zotero_parent_key=(owner.parent_key or "") if owner else "",
+                    title=(owner.title or "") if owner else "",
+                    error=error,
+                )
+            )
+    order = {name: n for n, name in enumerate(BROKEN_CLASSIFICATIONS)}
+    return sorted(broken, key=lambda r: (order[r.classification], r.source_name.casefold(), r.zotero_attachment_key))
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -624,8 +758,10 @@ def _write_reports(
     config: ProjectConfig,
     records: list[AttachmentRecord],
     link_rows: list[LinkRow] | None = None,
+    broken_rows: list[BrokenRow] | None = None,
 ) -> None:
     link_rows = link_rows or []
+    broken_rows = broken_rows or []
     csv_path = run_dir / "mapping_report.csv"
     jsonl_path = run_dir / "mapping_report.jsonl"
     fieldnames = list(asdict(rows[0]).keys()) if rows else [field.name for field in MappingRow.__dataclass_fields__.values()]
@@ -638,18 +774,23 @@ def _write_reports(
         for row in rows:
             handle.write(json.dumps(asdict(row), ensure_ascii=False) + "\n")
     _write_link_report(run_dir, link_rows)
-    _write_summary(run_dir / "summary.md", rows, config, records, link_rows)
+    _write_row_report(run_dir, "broken_report", BrokenRow, broken_rows)
+    _write_summary(run_dir / "summary.md", rows, config, records, link_rows, broken_rows)
 
 
 def _write_link_report(run_dir: Path, link_rows: list[LinkRow]) -> None:
-    fieldnames = [field.name for field in LinkRow.__dataclass_fields__.values()]
-    with (run_dir / "link_report.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+    _write_row_report(run_dir, "link_report", LinkRow, link_rows)
+
+
+def _write_row_report(run_dir: Path, stem: str, row_type: type[LinkRow] | type[BrokenRow], rows: list) -> None:
+    fieldnames = [field.name for field in fields(row_type)]
+    with (run_dir / f"{stem}.csv").open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
-        for row in link_rows:
+        for row in rows:
             writer.writerow(asdict(row))
-    with (run_dir / "link_report.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
-        for row in link_rows:
+    with (run_dir / f"{stem}.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
+        for row in rows:
             handle.write(json.dumps(asdict(row), ensure_ascii=False) + "\n")
 
 
@@ -659,6 +800,7 @@ def _write_summary(
     config: ProjectConfig,
     records: list[AttachmentRecord],
     link_rows: list[LinkRow] | None = None,
+    broken_rows: list[BrokenRow] | None = None,
 ) -> None:
     counts: dict[str, int] = {}
     for row in rows:
@@ -685,6 +827,11 @@ def _write_summary(
         link_counts[link_row.classification] += 1
     lines.extend(["", "## Link Problems", "", "Zotero PDF links with no file behind them (`link_report.csv`):", ""])
     lines.extend(f"- `{name}`: {link_counts[name]}" for name in LINK_CLASSIFICATIONS)
+    broken_counts = dict.fromkeys(BROKEN_CLASSIFICATIONS, 0)
+    for broken_row in broken_rows or []:
+        broken_counts[broken_row.classification] += 1
+    lines.extend(["", "## Broken Files", "", "Files that cannot serve as a paper (`broken_report.csv`):", ""])
+    lines.extend(f"- `{name}`: {broken_counts[name]}" for name in BROKEN_CLASSIFICATIONS)
     lines.extend(
         [
             "",
