@@ -116,7 +116,8 @@ field first and a `Citation Key:` line in Extra second. With Better BibTeX 9.0.7
 and 10.0.8, Better BibTeX keeps its keys in that `citationKey` field, generating one for every
 item, and honours a key set there. It ignores a `Citation Key:` line in Extra. On those releases
 the field therefore holds the same key Better BibTeX exports, and an Extra line no longer pins one.
-Where Better BibTeX 7 keeps keys on Zotero 7 was not checked.
+Where Better BibTeX 7 keeps keys on Zotero 7 was not checked. What users should do instead is in
+[Troubleshooting](troubleshooting.md#a-key-set-in-extra-is-not-used).
 
 ## Runtime detection
 

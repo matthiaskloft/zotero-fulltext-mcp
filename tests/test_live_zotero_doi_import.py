@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -40,9 +41,7 @@ CASES = [
     ("10.2788/14231", "csl_10.2788_14231.json"),
 ]
 # Differ by construction: identity, timestamps, where the item is filed.
-# citationKey: Better BibTeX assigns each item a unique key, so the reference copy of a paper gets a
-# disambiguated one ("...2015a"). It is per-item bookkeeping, not translator output.
-IGNORED = {"key", "version", "dateAdded", "dateModified", "libraryCatalog", "collections", "relations", "citationKey"}
+IGNORED = {"key", "version", "dateAdded", "dateModified", "libraryCatalog", "collections", "relations"}
 
 
 def _js(script: str) -> Any:
@@ -103,6 +102,10 @@ return true;
 def _comparable(item: dict[str, Any]) -> dict[str, Any]:
     data = {k: v for k, v in item.items() if k not in IGNORED | {"collectionIDs", "tags"}}
     data["tags"] = sorted(tag["tag"] for tag in item.get("tags", []))
+    # Better BibTeX keeps keys unique, so the reference copy of a paper gets "...2015a" while the
+    # imported one still exists. Compare without that suffix, so a wrong key still fails. Only a
+    # letter after the year counts as suffix; every fixture record has a year.
+    data["citationKey"] = re.sub(r"(?<=\d)[a-z]$", "", item.get("citationKey", ""))
     return data
 
 
