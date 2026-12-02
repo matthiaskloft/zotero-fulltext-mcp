@@ -112,17 +112,23 @@ def test_secret_lives_in_local_not_roaming_app_data(monkeypatch):
     assert install_secret.secret_path().parts[0] == "local-app-data"
 
 
-def test_a_filename_suggestion_does_not_give_an_orphan_another_items_keys(tmp_path):
-    from types import SimpleNamespace
+def test_owners_come_from_stored_paths_not_filename_matches(library):
+    import contextlib
+    import sqlite3
 
-    from zotero_pdf_text.config import ProjectConfig
+    (library.linked / "paper.pdf").write_bytes(b"")  # only its basename matches OLDPATH1's path
+    (library.linked / "book.epub").write_bytes(b"")  # linked by EPUBKEY1, which has no mapping record
+    with contextlib.closing(sqlite3.connect(library.root / "zotero.sqlite")) as con, con:
+        for item_id, key, content_type, path in (
+            (301, "OLDPATH1", "application/pdf", "attachments:old/paper.pdf"),
+            (302, "EPUBKEY1", "application/epub+zip", "attachments:book.epub"),
+        ):
+            con.execute("INSERT INTO items VALUES (?, ?, 2)", (item_id, key))
+            con.execute("INSERT INTO itemAttachments VALUES (?, 1, 2, ?, ?)", (item_id, content_type, path))
 
-    empty = tmp_path / "Smith 2020 Some Title.pdf"
-    source = mapper.SourceFile(path=empty, suffix=".pdf", size=0, modified="", sha256="")
-    suggestion = SimpleNamespace(source_path=str(empty), zotero_attachment_key="SUGGEST1", zotero_parent_key="P1",
-                                 title="Some Title", mapping_method="filename_metadata_candidate")
-    [row] = mapper.build_broken_rows(ProjectConfig(tmp_path, tmp_path, tmp_path, tmp_path), [], [suggestion], [source], {})
-    assert (row.classification, row.zotero_attachment_key, row.zotero_parent_key) == ("empty_file", "", "")
+    run_dir = mapper.run_dry_run(load_config(library.config_path))
+    owners = {r["source_name"]: r["zotero_attachment_key"] for r in _rows(run_dir, "broken_report")}
+    assert owners == {"paper.pdf": "", "book.epub": "EPUBKEY1"}
 
 
 def test_an_unreadable_file_outside_the_root_gets_one_row(library, monkeypatch, tmp_path):

@@ -228,10 +228,10 @@ cannot serve as a paper, whether or not a Zotero record links them. `summary.md`
 - `source_name`, `source_path`: the file. `source_path` is a local absolute path, as in
   `mapping_report`; anything exposing these rows over MCP must not pass it through.
 - `source_size`: bytes; empty (null in JSONL) for `unreadable`.
-- `zotero_attachment_key`, `zotero_parent_key`, `title`: from the Zotero record that links the
-  file, via its mapping row; for an `unreadable` file, from each record whose stored path resolves
-  to it (one row per record). Empty for a file no record links, including an orphan whose filename
-  only suggested an item (`filename_metadata_candidate`).
+- `zotero_attachment_key`, `zotero_parent_key`, `title`: from each Zotero record whose stored path
+  resolves to the file, one row per record (PDF records for a `.pdf`). Empty for a file no record
+  links. A mapping row's filename matches (`basename_fallback`, `filename_metadata_candidate`) only
+  suggest an item, so they do not count.
 - `error`: for `unreadable`, the exception's type name only (for example `PermissionError`),
   because its message carries the path.
 

@@ -8,7 +8,7 @@ import logging
 import os
 import re
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -150,7 +150,7 @@ def run_dry_run(config: ProjectConfig) -> Path:
 
         rows = build_mapping_rows(config, records, pdf_sources, epub_sources)
         link_rows = build_link_rows(config, records, rows, pdf_sources)
-        broken_rows = build_broken_rows(config, records, rows, [*pdf_sources, *epub_sources], unreadable)
+        broken_rows = build_broken_rows(config, records, [*pdf_sources, *epub_sources], unreadable)
         _write_reports(run_dir, rows, config, records, link_rows, broken_rows)
         try:
             _write_run_info(run_dir, host, completed=True)
@@ -698,61 +698,46 @@ def _has_pdf_header(path: Path) -> bool:
 def build_broken_rows(
     config: ProjectConfig,
     records: list[AttachmentRecord],
-    mapping_rows: list[MappingRow],
     sources: list[SourceFile],
     unreadable: dict[Path, str],
 ) -> list[BrokenRow]:
     """One row per walked file that is unreadable, empty, or a ``.pdf`` without a PDF header.
 
-    A readable file takes its Zotero keys from its mapping row when a record links it; an orphan,
-    including one whose filename only suggested an item, gets blank keys. An unreadable file has
-    no mapping row, so each record whose stored path resolves to it gets a row, or the file gets
-    one row without keys when none does.
+    Owners come from stored paths only: each record whose stored path resolves to the file gets a
+    row, or the file gets one row without keys when none does. Mapping rows are not used, because
+    their basename and filename-metadata matches only suggest an item, and EPUB rows carry no
+    record at all.
     """
-    # A filename-metadata suggestion is not a link: no record points at that file.
-    row_by_path = {row.source_path: row for row in mapping_rows
-                   if row.zotero_attachment_key and row.mapping_method != "filename_metadata_candidate"}
-    broken: list[BrokenRow] = []
+    # (path, classification, size or None, error type name)
+    found: list[tuple[Path, str, int | None, str]] = []
     for source in sources:
         if source.size == 0:
-            classification = "empty_file"
+            found.append((source.path, "empty_file", 0, ""))
         elif not source.header_ok:
-            classification = "not_a_pdf"
-        else:
-            continue
-        row = row_by_path.get(str(source.path))
-        broken.append(
-            BrokenRow(
-                classification=classification,
-                source_kind="unsupported_epub" if source.suffix == ".epub" else "source_pdf",
-                source_name=source.path.name,
-                source_path=str(source.path),
-                source_size=source.size,
-                zotero_attachment_key=row.zotero_attachment_key if row else "",
-                zotero_parent_key=row.zotero_parent_key if row else "",
-                title=row.title if row else "",
-                error="",
-            )
-        )
+            found.append((source.path, "not_a_pdf", source.size, ""))
+    found += [(path, "unreadable", None, reason) for path, reason in unreadable.items()]
+
     records_by_path: dict[str, list[AttachmentRecord]] = {}
     for record in records:
         for path, _method in _candidate_paths(record, config.linked_attachments):
             records_by_path.setdefault(_norm_path(path), []).append(record)
-    for path, reason in unreadable.items():
+    broken: list[BrokenRow] = []
+    for path, classification, size, error in found:
         is_epub = path.suffix.casefold() == ".epub"
-        matches = [r for r in records_by_path.get(_norm_path(path), []) if is_epub or _is_pdf_record(r)]
-        for record in matches or [None]:
+        owners: list[AttachmentRecord | None] = [
+            r for r in records_by_path.get(_norm_path(path), []) if is_epub or _is_pdf_record(r)]
+        for owner in owners or [None]:
             broken.append(
                 BrokenRow(
-                    classification="unreadable",
+                    classification=classification,
                     source_kind="unsupported_epub" if is_epub else "source_pdf",
                     source_name=path.name,
                     source_path=str(path),
-                    source_size=None,
-                    zotero_attachment_key=record.attachment_key if record else "",
-                    zotero_parent_key=(record.parent_key or "") if record else "",
-                    title=(record.title or "") if record else "",
-                    error=reason,
+                    source_size=size,
+                    zotero_attachment_key=owner.attachment_key if owner else "",
+                    zotero_parent_key=(owner.parent_key or "") if owner else "",
+                    title=(owner.title or "") if owner else "",
+                    error=error,
                 )
             )
     order = {name: n for n, name in enumerate(BROKEN_CLASSIFICATIONS)}
@@ -797,8 +782,8 @@ def _write_link_report(run_dir: Path, link_rows: list[LinkRow]) -> None:
     _write_row_report(run_dir, "link_report", LinkRow, link_rows)
 
 
-def _write_row_report(run_dir: Path, stem: str, row_type: type, rows: list) -> None:
-    fieldnames = [field.name for field in row_type.__dataclass_fields__.values()]
+def _write_row_report(run_dir: Path, stem: str, row_type: type[LinkRow] | type[BrokenRow], rows: list) -> None:
+    fieldnames = [field.name for field in fields(row_type)]
     with (run_dir / f"{stem}.csv").open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
