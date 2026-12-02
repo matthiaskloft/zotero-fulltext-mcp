@@ -286,9 +286,8 @@ Force reconversion is not required for metadata-only changes.
 
 Recent Zotero releases have their own Citation Key field. Better BibTeX 9 keeps its keys in that
 field and fills it for every item. It ignores a `Citation Key: smith2024` line in Extra (tested with
-Better BibTeX 9.0.77 on Zotero 9.0.6 and 10.0.8; Zotero 8 is expected to behave the same but was
-not tested). Lookups read the field first and Better BibTeX exports
-its own key, so both show Better BibTeX's key, not the one in Extra.
+Better BibTeX 9.0.77 on Zotero 8.0.4, 9.0.6 and 10.0.8). Lookups read the field first and Better
+BibTeX exports its own key, so both show Better BibTeX's key, not the one in Extra.
 
 To choose a key yourself, type it into the item's Citation Key field in Zotero; Better BibTeX keeps a
 key set there. Then refresh the index as above. Lookups fall back to the Extra line only where the
