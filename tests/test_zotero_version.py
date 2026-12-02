@@ -192,7 +192,7 @@ class SupportedReleaseTests(unittest.TestCase):
         self.assertEqual(version["last_opened_by"], "10.0.9")
         self.assertEqual(version["status"], SUPPORTED)
         self.assertEqual(
-            set(version), {"last_opened_by", "userdata_schema", "compatibility", "status", "warning"}
+            set(version), {"last_opened_by", "userdata_schema", "compatibility", "status", "warning", "deprecation"}
         )
 
 

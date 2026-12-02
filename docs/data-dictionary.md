@@ -1151,7 +1151,9 @@ a permission or schema failure (retrying will not help).
 `zotero_version` holds the version stamps Zotero wrote into the audited database:
 `last_opened_by` (release string of the last Zotero that opened it), `userdata_schema`,
 `compatibility`, `status` (`supported`, `newer_than_verified`, `older_than_supported` or
-`unknown`) and `warning` (null when supported). It is read from the same copy as the inventory
+`unknown`), `warning` (null when supported) and `deprecation` (null unless the
+[support policy](zotero-compatibility.md#when-support-ends) has announced the end of support for
+that Zotero major; then a sentence saying what ends and when). It is read from the same copy as the inventory
 and is null whenever `inventory_available` is false. The CLI's `library-status --json` carries the
 same object under the same key. See [Zotero compatibility](zotero-compatibility.md).
 

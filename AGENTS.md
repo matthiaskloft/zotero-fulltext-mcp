@@ -99,7 +99,12 @@ after changing `pyproject.toml` dependencies; commit the updated lockfile in the
    `docs/live-zotero-test.md`). If the Zotero bridge code in `bibtex.py` changed since the last
    release, run it with `ZOTERO_LIVE_RECORD=1` and commit the re-recorded, reviewed fixtures.
    If Zotero has shipped a release since the last one, follow "When Zotero ships a new release"
-   in `docs/zotero-compatibility.md` and update its matrix.
+   in `docs/zotero-compatibility.md` and update its matrix. Check `ZOTERO_MAJORS`: a major marked
+   `deprecated` whose date in the table under "When support ends" is on or before this release's
+   date, and that was announced in an earlier release, is removed in this one (with the
+   maintainer's approval); the support-policy test compares release dates and fails on the
+   release commit (the one adding the new dated version heading) until it is. The test also fails on the day a grace period ends for a major still marked
+   `supported`: announce the deprecation then.
    Then run the agent workflow suite (`python tools/dev_tests.py agent-suite --write-baseline
    vX.Y.Z`, see `docs/agent-workflow-suite.md`), paste its `summary.md` into the release PR and
    commit the new baseline. A regression or hard failure blocks the release until explained.
@@ -110,6 +115,18 @@ after changing `pyproject.toml` dependencies; commit the updated lockfile in the
    rehearse on TestPyPI first; see `docs/releasing.md`.
 7. Anyone not actively developing this project should install a pinned tag rather than `HEAD` —
    see README's install section for the exact command.
+
+## Zotero Version Support
+
+Which Zotero majors are supported for reading and writing is decided by the rule in
+`docs/zotero-compatibility.md` ("When support ends") and recorded only in `ZOTERO_MAJORS` in
+`src/zotero_pdf_text/zotero_version.py`. Read both before adding, changing or removing any
+version-specific code path, test, CI matrix entry or debug-bridge fallback. Never drop or extend
+support on your own: propose the table change and get the maintainer's approval.
+`tests/test_zotero_support_policy.py` fails when the table and the rule disagree, including on
+the day a grace period runs out; fix that by announcing the deprecation, never by editing the
+test, the dates or the window and grace constants (`READ_WINDOW`, `WRITE_WINDOW`,
+`GRACE_DAYS`).
 
 ## Implementation Guidelines
 

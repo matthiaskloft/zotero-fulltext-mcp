@@ -5,8 +5,9 @@ a new release. Tracked in [#137](https://github.com/matthiaskloft/zotero-fulltex
 
 ## Support policy
 
-Supported: **Zotero 7.0 through 10.0.9**, on Windows, macOS and Linux. "Supported" has two
-levels, and the matrix below says which one each release has reached:
+Supported: **Zotero 7.0 through 10.0.9**, on Windows, macOS and Linux. Zotero 7, and writes
+on Zotero 8, are deprecated; see [When support ends](#when-support-ends) for the dates.
+"Supported" has two levels, and the matrix below says which one each release has reached:
 
 - **Schema-verified:** every read this package makes from `zotero.sqlite` runs against a
   database with that release's table shapes. These tests run in CI on every pull request, on
@@ -16,6 +17,48 @@ levels, and the matrix below says which one each release has reached:
 
 Releases older than 7.0 are not supported. A newer release is not refused: its reads usually keep
 working, and the version check reports it as `newer_than_verified` instead of failing.
+
+### When support ends
+
+Zotero ships a new major every few months, stops patching the previous one when it does, and
+updates itself. Support is therefore counted in majors, with a minimum grace period:
+
+1. **Reading** (conversion, indexing, search, `library_status`, BibTeX export): the newest three
+   Zotero majors.
+2. **Writing** (`zotero-write apply`, `link-pdf`, `import-doi`, `find-pdf`): the newest two
+   majors, each live-tested in CI.
+3. **Grace period:** a major leaves a window no sooner than 183 days (6 months) after the
+   first release of the major that pushed it out.
+4. **Announcement:** before support ends, the CHANGELOG lists it under "Deprecated", and
+   `check-setup` and `library_status` (field `deprecation`) say when it ends. It is removed in a
+   release of this package after both the grace period and at least one release with the
+   announcement.
+5. **debug-bridge:** its write fallbacks stay while a major in the write window has no local API
+   writes (Zotero 9 and older). When none does, the
+   [deprecation plan](zotero-local-api-spike.md#debug-bridge-deprecation-plan) moves to stage 4;
+   `find-pdf` then needs its own route, decided at that point.
+
+The decisions are recorded in one place, `ZOTERO_MAJORS` in `src/zotero_pdf_text/zotero_version.py`
+(each major's first release date and whether its reads and writes are `supported`, `deprecated` or
+`dropped`). The notices are generated from it, and `tests/test_zotero_support_policy.py` checks it
+against this rule: it fails when a status is not allowed on today's date (so a grace period that
+has run out turns CI red until the deprecation is announced), when writes are claimed for a major
+without a live CI run, when the newest verified major is missing, and when a deprecation was
+announced in a release before the newest one (its bold marker, e.g. `**Writes on Zotero 7**`)
+and the newest release's date (from its CHANGELOG heading) is past the grace period, but the
+major is still not `dropped`. That last check compares release dates, not today's date, so it
+can only turn red on a release commit. Dates are UTC. Change support only by editing
+that table, with the maintainer's approval.
+
+| Zotero | first release | reads | writes | may be removed from |
+|---|---|---|---|---|
+| 7 | 2024-08-09 | deprecated | deprecated | writes: 2026-10-10 (passed); reads: 2027-02-16 |
+| 8 | 2026-01-21 | supported | deprecated | writes: 2027-02-16 |
+| 9 | 2026-04-10 | supported | supported | when Zotero 11 and 12 are out |
+| 10 | 2026-08-17 | supported | supported | when Zotero 12 and 13 are out |
+
+Writes on Zotero 7 and 8 were never live-tested; reads on Zotero 7 were announced early, on the
+maintainer's decision of 2026-12-02.
 
 ## Matrix
 
@@ -88,13 +131,17 @@ own database:
 - `status`: `supported`, `newer_than_verified` (userdata above 131 or compatibility above 9),
   `older_than_supported` (userdata below 123, i.e. before Zotero 7) or `unknown` (no stamps).
 - `warning`: a sentence explaining any status other than `supported`, otherwise null.
+- `deprecation`: a sentence when the release's major is deprecated under "When support ends",
+  otherwise null. A major marked `dropped` turns `status` into `older_than_supported`.
 
 `check-setup` also asks a running Zotero for its release (`zotero_local_api`, from the
 `X-Zotero-Version` header), which names the Zotero actually running rather than the last one to
 open the database. It needs the local API enabled for anything beyond the version.
 
-Support is judged on the schema numbers, not the release string, because the schema is what the
-SQL depends on and several releases share one userdata step. The read uses the same throwaway
+Schema support is judged on the schema numbers, not the release string, because the schema is
+what the SQL depends on and several releases share one userdata step. The support policy is the
+exception: deprecated and dropped majors are recognized from `last_opened_by` (7.x and 8.x share
+userdata 123). The read uses the same throwaway
 copy of the database as the rest of the audit; `check-setup` makes its own copy and only warns,
 never fails.
 
@@ -103,7 +150,9 @@ never fails.
 1. Fetch `resource/schema/userdata.sql` for the new tag from github.com/zotero/zotero and diff it
    against the newest verified release. Check every changed table against the SQL in
    `zotero_db.py`, `zotero_metadata.py` and `ingestion.py`.
-2. Add the release to `RELEASES` in `tests/test_zotero_version.py`, with any added columns in
+2. For a new major, add it to `ZOTERO_MAJORS` in `zotero_version.py` with its x.0.0 date, and
+   update the table under "When support ends": the majors it pushes out get dates. Add the
+   release to `RELEASES` in `tests/test_zotero_version.py`, with any added columns in
    `build_zotero_db`, and raise the constants in `zotero_version.py`. The drift-guard test fails
    until both agree.
 3. Pin the new release's tarball checksum (Zotero publishes none: download it once and record its
