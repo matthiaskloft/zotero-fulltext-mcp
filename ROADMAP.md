@@ -44,8 +44,8 @@ publication; optional Zotero writes remain explicitly separated.
 
 ## Open work
 
-Four workstreams follow pipeline order; a fifth, testing and validation, spans them. Existing
-task IDs are retained; E2/S3b and E3/S3a are aliases. S4's remaining work is split into
+Five workstreams follow pipeline order; a sixth, testing and validation, spans them. Existing
+task IDs are retained, also when a row moves to another track (M5, M8); E2/S3b and E3/S3a are aliases. S4's remaining work is split into
 S4-structure and S4-lexical; S4a still means context assembly. Completed foundations are in the
 [archive](docs/roadmap-archive.md).
 
@@ -71,6 +71,7 @@ Ownership: PDF-to-Markdown/reference fidelity. Detailed decisions and acceptance
 | **E4** | Optional GROBID reference parsing and artifact-based validation | Planned | E1, reviewed reference expectations from E2 | [#83](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/83) extraction scope |
 | **E5** | Full-page OCR for scanned PDFs without a text layer | Planned | E1/E2 to measure OCR quality | [#147](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/147) |
 | **E6** | Convert non-PDF attachments (EPUB, HTML snapshots, PPTX) into the same Markdown and index | Planned | E1/E2 to measure conversion quality | [#174](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/174) |
+| **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 
 ### Chunking and retrieval
 
@@ -101,22 +102,32 @@ from transcription repair (E3), and coordinate index rebuilds with S4-lexical wh
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
 | **Z6** | Read annotations embedded in the PDF file itself, not only those stored in Zotero's database | Planned (idea) | Z4 | [#228](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/228) |
+| **M8** | Remove the debug-bridge runtime fallbacks and decide find-pdf's route (stage 4 of the deprecation plan) | Planned; not before Zotero 9 leaves the write window (183 days after Zotero 11 ships), which `tests/test_zotero_support_policy.py` flags | Version support rule ([zotero-compatibility.md](docs/zotero-compatibility.md#when-support-ends)) | [#231](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/231) |
 
 Z1–Z5 are done; see the [archive](docs/roadmap-archive.md#completed-task-rows-since-the-2026-11-reorganization).
 
-### Optional writes and user workflows
+### Zotero writes and curation
 
-Ownership: explicitly enabled mutations and reader-owned sidecars. Default MCP remains read-only.
-Live collection/tag/note browsing belongs to the companion Zotero MCP server.
+Ownership: anything that changes Zotero, or publishes derived output, on the user's approval,
+and the approval gates themselves. Default MCP remains read-only. Live collection/tag/note
+browsing belongs to the companion Zotero MCP server. M3 ships in two batches: WP1–WP3
+(read-only state, jobs and proposals; no write reachable from MCP), then WP4–WP6 (approval,
+apply, repair actions and end-to-end tests).
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
 | **M3** | Opt-in curation group on the existing server: state, jobs, review/approval and guarded apply; default remains read-only | Partial: WP0 done, see the [elicitation support matrix](docs/elicitation-support.md). WP4 amended to two approval channels writing one record store: `curation approve` (primary, built first) and in-conversation forms (convenience; the desktop Code tab declines them). Neither channel proves a human decided. WP1 parts 1–2 done: `dry-run` reports missing and foreign links, and a seeding script builds a library with known defects (plain SQLite or real Zotero). Part 3 next: `curation_status`, `list_curation_items`, `guide('curation')`; #34 superseded | #134 WP1–WP6; coordinate Z5 before write implementation where practical | [#134](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/134) |
-| **M4** | Reader comments in a sidecar, linked to verified source passages | Planned | Stable locators/lifecycle across S4-structure; embeddings optional | [#2](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/2), [#3](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/3) |
-| **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 | **M6** | Approval-gated writing of text highlights and comments into Zotero PDF attachments | Planned | Z5 write path; M3 approval gates | [#155](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/155) |
+
+### Reader notes and exports
+
+Ownership: files the reader owns that sit beside the index and never touch Zotero: their own
+comments linked to source passages, and exports for other tools.
+
+| ID | Deliverable | Status | Dependencies | Issue |
+|---|---|---|---|---|
+| **M4** | Reader comments in a sidecar, linked to verified source passages | Planned | Stable locators/lifecycle across S4-structure; embeddings optional | [#2](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/2), [#3](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/3) |
 | **M7** | Export a citation-key-to-PDF link map for evidence-ledger-mcp | Planned | — | [#163](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/163) |
-| **M8** | Remove the debug-bridge runtime fallbacks and decide find-pdf's route (stage 4 of the deprecation plan) | Planned; not before Zotero 9 leaves the write window (183 days after Zotero 11 ships), which `tests/test_zotero_support_policy.py` flags | Version support rule ([zotero-compatibility.md](docs/zotero-compatibility.md#when-support-ends)) | [#231](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/231) |
 
 ### Testing and validation
 
