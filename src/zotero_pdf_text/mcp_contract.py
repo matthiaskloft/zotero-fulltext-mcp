@@ -24,6 +24,7 @@ try:
 except ImportError:
     from typing import TypedDict
 
+from .annotation_links import ChunkLink, LinkKey, link_annotations, link_key
 from .annotations import (
     ANNOTATION_TYPE_NAMES,
     COLOR_NAMES,
@@ -573,7 +574,7 @@ class LibraryHealth(TypedDict):
     inventory_available: bool
     inventory_error: str | None
     # Zotero's own version stamps for the audited database: `last_opened_by`, `userdata_schema`,
-    # `compatibility`, `status` and `warning`. Null when `inventory_available` is false.
+    # `compatibility`, `status`, `warning` and `deprecation`. Null when `inventory_available` is false.
     zotero_version: dict[str, object] | None
     ineligible_items: int
     source_provenance_unknown: int
@@ -590,6 +591,25 @@ class AnnotationStoreSummary(TypedDict):
     annotations: int | None
     attachments: int | None
     unavailable_reason: str | None
+
+
+class AnnotationChunkLink(TypedDict):
+    """Where a highlight's text was found in the published index, computed per request.
+
+    status: exact (found once on the annotation's PDF page at word boundaries, or several times
+    inside one chunk), approximate (found once but starting or ending inside a word, text capped
+    at 3,000 characters, or only its opening and closing words found in order), ambiguous (found
+    in several chunks), none (not found on that page, or not confirmed by the chunk's text),
+    unavailable (no page boundaries for that PDF, an index older than page maps, or no PDF page),
+    not_indexed. chunk_index and chunk_sha256 are set for exact and approximate; start_char and
+    end_char (record offsets, like chunk offsets) when the match has one place.
+    """
+
+    status: str
+    chunk_index: int | None
+    chunk_sha256: str | None
+    start_char: int | None
+    end_char: int | None
 
 
 class AnnotationResult(TypedDict):
@@ -612,7 +632,7 @@ class AnnotationResult(TypedDict):
     date_modified: str
     external: bool
     indexed: bool | None
-    chunk_link: None
+    chunk_link: AnnotationChunkLink | None
     provenance: BibliographyProvenance
 
 
@@ -1381,10 +1401,10 @@ def create_server(
         File-level findings are unaffected. `library_unavailable_reason` is null in that
         case, because a comparison was produced.
 
-        Its counts overlap: one attachment can hold several statuses at once, so they do not
+        Its counts overlap: one attachment can hold several statuses, so they do not
         sum to `attachments_compared`. `source_provenance_unknown` states how much of the
         drift answer is not computable yet. `zotero_version` names the Zotero that last opened
-        the database; pass on its `warning` when present.
+        the database; relay its `warning` and `deprecation` if set.
 
         Read-only; moves, rewrites and re-converts nothing. The index half is measured on
         every call. The audit half is reused for a short period because it copies and hashes
@@ -1542,7 +1562,10 @@ def create_server(
             query or at least one filter. pdf_pages are measured physical PDF pages; page_label is
             the label printed in the PDF. indexed null means the index cannot be matched safely
             (another Zotero library uses the same key): do not read that PDF by attachment_key.
-            chunk_link is reserved and currently always null.
+            chunk_link (highlights and underlines only) locates the text in the index:
+            status exact or approximate gives chunk_index for get_fulltext_chunk; ambiguous, none,
+            unavailable and not_indexed give none. null for other types, empty text, or indexed
+            null.
             refreshed_at says when the store was copied from Zotero: newer annotations are absent
             until the user runs refresh-annotations. Page through with offset and next_offset.
             """
@@ -1619,6 +1642,10 @@ def create_server(
 _CLI = "python -m zotero_pdf_text"
 _REREGISTER = "then re-register the server and restart the MCP client."
 _PLUGINS = "(Zotero running with the optional write-side plugins described in the README)"
+_LOCAL_API_OR_PLUGIN = (
+    "(Zotero running, with Zotero 10's local API write access or the optional write-side plugin; "
+    "the CLI's check-setup reports which one works; ZotMoov required)"
+)
 _CLI_INVOCATION = (
     f"Run CLI commands as `{_CLI} <command>` with the Python of the environment this MCP server is "
     "installed in; the `zotero-pdf-text` console script in that environment is equivalent. Use "
@@ -1903,7 +1930,8 @@ def _write_operations(*, enable_retry_timeout: bool) -> list[WriteOperation]:
             how_to_enable_or_run=(
                 f"{_CLI} import-doi --doi <DOI> [--collection <Parent/Child>] "
                 "[--with-pdf [--pdf-url <direct-pdf-url>]] "
-                "(Zotero must be running; --with-pdf also needs the write-side plugins described in the README)."
+                "(Zotero must be running; --with-pdf runs find-pdf, which needs the optional write-side plugin "
+                "described in the README.)"
             ),
         ),
         WriteOperation(
@@ -1937,7 +1965,7 @@ def _write_operations(*, enable_retry_timeout: bool) -> list[WriteOperation]:
                 "unsettled or unknown (either source), check Zotero and never rerun."
             ),
             how_to_enable_or_run=(
-                f"{_CLI} link-pdf --key <item key> --file <pdf> | --url <direct-pdf-url> {_PLUGINS}"
+                f"{_CLI} link-pdf --key <item key> --file <pdf> | --url <direct-pdf-url> {_LOCAL_API_OR_PLUGIN}"
             ),
         ),
         WriteOperation(
@@ -2367,29 +2395,32 @@ def _annotations_response(
             "annotations_unavailable",
             "The annotation store cannot be read. Ask the user to run the CLI's refresh-annotations command.",
         ) from None
-    indexed = _indexed_attachment_keys(
-        db_path, {record.attachment_key for record in records if not record.attachment_key_shared}
-    )
+    indexed, links = _index_view(db_path, records)
     return AnnotationsResponse(
         no_results=not records,
         has_more=has_more,
         next_offset=offset + len(records) if has_more else None,
         refreshed_at=refreshed_at,
-        annotations=[serialize_annotation(record, indexed) for record in records],
+        annotations=[serialize_annotation(record, indexed, links.get(link_key(record))) for record in records],
     )
 
 
-def _indexed_attachment_keys(db_path: Path, keys: set[str]) -> set[str] | None:
-    """Which of `keys` the published index holds, or None when the index cannot be read."""
-    if not keys:
-        return set()
+def _index_view(
+    db_path: Path, records: list[AnnotationRecord]
+) -> tuple[set[str] | None, dict[LinkKey, ChunkLink]]:
+    """Which attachment keys the index holds and the highlights' chunk links, from one
+    connection; (None, {}) when the index cannot be read."""
+    if not records:
+        return set(), {}
     try:
-        return set(indexed_state_by_attachment(_resolve_request_db(db_path), keys))
+        return link_annotations(_resolve_request_db(db_path), records)
     except (PublicMcpError, IndexSchemaUnsupportedError, OSError, sqlite3.DatabaseError):
-        return None
+        return None, {}
 
 
-def serialize_annotation(record: AnnotationRecord, indexed: set[str] | None) -> AnnotationResult:
+def serialize_annotation(
+    record: AnnotationRecord, indexed: set[str] | None, link: ChunkLink | None = None
+) -> AnnotationResult:
     return AnnotationResult(
         annotation_key=record.annotation_key,
         library_id=record.library_id,
@@ -2412,7 +2443,15 @@ def serialize_annotation(record: AnnotationRecord, indexed: set[str] | None) -> 
         # A key another library also uses cannot be matched to the index, which records no
         # library: say unknown rather than claim the index holds this PDF.
         indexed=None if indexed is None or record.attachment_key_shared else record.attachment_key in indexed,
-        chunk_link=None,
+        chunk_link=None
+        if link is None
+        else AnnotationChunkLink(
+            status=link.status,
+            chunk_index=link.chunk_index,
+            chunk_sha256=link.chunk_sha256,
+            start_char=link.start_char,
+            end_char=link.end_char,
+        ),
         provenance={"content_trust": "untrusted_source", "source_kind": "zotero_annotation"},
     )
 

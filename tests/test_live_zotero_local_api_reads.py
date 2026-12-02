@@ -1,6 +1,6 @@
 """The local API read client gives the same answers as debug-bridge, in a real Zotero.
 
-Runs only in the isolated container (Zotero 9.0.6 and 10.0.8 in CI). Items are created through
+Runs only in the isolated container (Zotero 8.0.4, 9.0.6 and 10.0.8 in CI). Items are created through
 debug-bridge, which works on every supported release, then each read is answered twice: by
 `zotero_local_api` and by the debug-bridge path it replaces.
 """

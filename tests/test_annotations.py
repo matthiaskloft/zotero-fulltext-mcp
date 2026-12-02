@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -303,7 +304,9 @@ class FakeFastMCP:
         return register
 
 
-def _index(index_root: Path, attachment_key: str = "BBBB2222") -> Path:
+def _index(
+    index_root: Path, attachment_key: str = "BBBB2222", text: str = "Body text.", page_map: object = None
+) -> Path:
     index_root.mkdir(parents=True, exist_ok=True)
     jsonl = index_root / "zotero_text_index.jsonl"
     record = {
@@ -311,7 +314,8 @@ def _index(index_root: Path, attachment_key: str = "BBBB2222") -> Path:
         "creators": "Ann Example", "year": "2026", "doi": "", "citation_key": "example2026", "source_path": "",
         "markdown_path": "", "markdown_sha256": "", "extraction_tool": "pymupdf4llm.to_markdown",
         "char_count": 10, "word_count": 2, "page_count": "1", "classification": "mapped_verified",
-        "identity_status": "verified", "identity_rule": "doi_exact", "has_math": False, "text": "Body text.",
+        "identity_status": "verified", "identity_rule": "doi_exact", "has_math": False, "text": text,
+        "page_map": page_map,
     }
     jsonl.write_text(json.dumps(record) + "\n", encoding="utf-8")
     db_path = index_root / "zotero_text_index.sqlite"
@@ -366,10 +370,36 @@ class AnnotationToolTests(unittest.TestCase):
         self.assertEqual(result["page_label"], "17")
         self.assertEqual(result["provenance"], {"content_trust": "untrusted_source", "source_kind": "zotero_annotation"})
         self.assertIs(result["indexed"], True)
-        self.assertIsNone(result["chunk_link"])
+        # The test index records no page boundaries for this PDF.
+        self.assertEqual(
+            result["chunk_link"],
+            {"status": "unavailable", "chunk_index": None, "chunk_sha256": None, "start_char": None, "end_char": None},
+        )
         self.assertTrue(response["refreshed_at"])
         group = self.server.tools["search_annotations"](query="estimation")["annotations"]
         self.assertEqual([(r["annotation_key"], r["indexed"]) for r in group], [("ANNO0018", False)])
+
+    def test_a_highlight_links_to_the_chunk_that_get_fulltext_chunk_returns(self):
+        pages = ["Front matter.\n\n", "Latent growth models con-\nverge quickly here.\n"]
+        page_map = [[4, 0, len(pages[0])], [5, len(pages[0]), len(pages[0]) + len(pages[1])]]
+        shutil.rmtree(self.db_path.parent)
+        self.db_path = _index(self.db_path.parent, text="".join(pages), page_map=page_map)
+        server = create_server(self.db_path, enable_annotations=True, mcp_factory=FakeFastMCP)
+        refresh_annotation_store(self.zotero_db, self.db_path.parent)
+        [result] = server.tools["search_annotations"](query="latent growth")["annotations"]
+        link = result["chunk_link"]
+        self.assertEqual(link["status"], "exact")
+        # The hash verifies the chunk: a stale one would answer stale_locator instead.
+        chunk = server.tools["get_fulltext_chunk"](
+            attachment_key="BBBB2222", chunk_index=link["chunk_index"], chunk_sha256=link["chunk_sha256"]
+        )
+        start = link["start_char"] - chunk["start_char"]
+        self.assertEqual(
+            chunk["text"][start : link["end_char"] - chunk["start_char"]], "Latent growth models con-\nverge quickly"
+        )
+        # Notes have nothing to locate.
+        [note] = server.tools["search_annotations"](types=["note"])["annotations"]
+        self.assertIsNone(note["chunk_link"])
 
     def test_a_key_shared_across_libraries_is_never_reported_as_indexed(self):
         # The group library's PDF takes the personal PDF's key: legal in Zotero, where keys are
@@ -381,6 +411,7 @@ class AnnotationToolTests(unittest.TestCase):
         results = self.server.tools["search_annotations"](attachment_key="BBBB2222", limit=20)["annotations"]
         self.assertEqual({r["library_id"] for r in results}, {1, 2})
         self.assertEqual({r["indexed"] for r in results}, {None})
+        self.assertEqual({json.dumps(r["chunk_link"]) for r in results}, {"null"})
 
     def test_get_annotations_lists_one_item_in_reading_order_and_pages(self):
         refresh_annotation_store(self.zotero_db, self.db_path.parent)

@@ -632,6 +632,36 @@ holds `schema_version` (1), `refreshed_at` (UTC), the `annotations` and `attachm
 the `zotero_version` stamps of the database copy. A store with another schema version is refused
 (`annotations_store_unsupported`) until it is refreshed.
 
+### Highlight-to-chunk links
+
+`chunk_link` is not stored: each `search_annotations`/`get_annotations` response computes it
+against the published index, in the same read-only connection that answers `indexed`, so a
+rebuild that moves chunk boundaries can never leave a stale link behind. Only highlights and
+underlines with text are linked, and only on an attachment key no other library shares.
+
+The search covers the annotation's PDF pages (`pdf_page_start` to `pdf_page_end`) in the index's
+`pages` table. Both texts are reduced to a skeleton of letters and digits, case-folded and
+compatibility-decomposed per character (so ligatures, accents, `ß`, whitespace, line-break
+hyphens, punctuation and Markdown emphasis do not matter); images (alt text included) and inline
+HTML tags and comments, and the fallback extractor's `## Page N` markers are blanked out of the
+page text first. Each skeleton character keeps its offset in the stored text (a decomposed accent
+after the last letter is included), so a match maps back to record offsets. A match is `exact`
+only where the stored text has a word boundary on both sides. A single match that starts or ends
+inside a word is `approximate` for a highlight of at least 8 skeleton characters and ignored for
+a shorter one, so short highlights in scripts written without spaces (Chinese, Japanese) are not
+linked. A highlight whose text was capped at 3,000 characters is at best `approximate`, its
+offsets covering the capped part. When the whole highlight is not found, `approximate` needs a highlight of at least 72 skeleton characters whose
+first and last 24 each occur exactly once on the page, in order, spanning within 20% of the
+highlight's length.
+
+The linked chunk is the lowest `chunk_index` that holds the whole match (chunks overlap), else
+the chunk where the match starts, and the link is kept only if that chunk's own text contains the
+match (or its opening). Several matches in one chunk still link that chunk, without offsets;
+matches in different chunks are `ambiguous`. On one real library (Zotero 10.0.8, 2,743
+highlights on indexed PDFs), 94% linked (2,542 `exact`, 25 `approximate`), 98 were `ambiguous`
+(mostly highlights of a few words), 77 `none` (about half on one PDF) and 1 `unavailable`; on
+that library every `exact` offset pair cut out exactly the highlighted text.
+
 Annotation text and comments are the user's own notes, and in a group library other people's.
 They are returned only by `search_annotations` and `get_annotations` on a server started with
 `--enable-annotations`; `library_status` reports only the refresh time and counts, and errors
@@ -1175,7 +1205,9 @@ a permission or schema failure (retrying will not help).
 `zotero_version` holds the version stamps Zotero wrote into the audited database:
 `last_opened_by` (release string of the last Zotero that opened it), `userdata_schema`,
 `compatibility`, `status` (`supported`, `newer_than_verified`, `older_than_supported` or
-`unknown`) and `warning` (null when supported). It is read from the same copy as the inventory
+`unknown`), `warning` (null when supported) and `deprecation` (null unless the
+[support policy](zotero-compatibility.md#when-support-ends) has announced the end of support for
+that Zotero major; then a sentence saying what ends and when). It is read from the same copy as the inventory
 and is null whenever `inventory_available` is false. The CLI's `library-status --json` carries the
 same object under the same key. See [Zotero compatibility](zotero-compatibility.md).
 

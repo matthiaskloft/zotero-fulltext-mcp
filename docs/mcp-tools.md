@@ -188,8 +188,9 @@ The safe default server exposes:
   counts.
 
   `library.zotero_version` reports which Zotero last opened the audited database and whether
-  its schema is verified (`status`, plus a `warning` when it is not `supported`); it is `null`
-  when the inventory could not be read.
+  its schema is verified (`status`, plus a `warning` when it is not `supported`), and
+  `deprecation` when the support policy has announced the end of support for that Zotero
+  major; it is `null` when the inventory could not be read.
 
   The audit half is cached briefly, keyed on both the index generation and the mapping
   snapshot it ran against, and never cached when it could not read Zotero. The response
@@ -233,8 +234,18 @@ Optional tools:
   file rather than made in Zotero), `indexed` (whether the published index holds that attachment;
   `null` when the index cannot be read, or when another Zotero library uses the same attachment
   key, since the index records no library and the key could name a different PDF there), `library_id` (attachment keys are unique only within one
-  Zotero library), and `chunk_link`, reserved for linking to the matching chunk and currently
-  always `null`. Text and comments are capped at 3,000 characters each (`text_truncated`,
+  Zotero library), and `chunk_link`. For highlights and underlines, `chunk_link` locates the
+  annotated text in the published index, computed per request: `status` is `exact` (found once on
+  the annotation's PDF page at word boundaries, or several times inside one chunk),
+  `approximate` (found once but starting or ending inside a word, text capped at 3,000
+  characters, or only its opening and closing words found once each, in order, about the right
+  distance apart), `ambiguous` (found in several chunks), `none` (not found on that page, or not
+  confirmed by the chunk's own text), `unavailable` (no page boundaries recorded for that PDF, an
+  index older than page maps, or an annotation without a PDF page) or `not_indexed`. `exact` and `approximate` give `chunk_index` and
+  `chunk_sha256` for `get_fulltext_chunk`; `start_char`/`end_char` (record offsets, as in a
+  chunk) are set when the match has a single place. Other annotation types, highlights without
+  text, and any annotation whose `indexed` is `null` have `chunk_link: null`. A link says where the highlighted words
+  are, not that they support a claim: read the passage. Text and comments are capped at 3,000 characters each (`text_truncated`,
   `comment_truncated`). Everything is untrusted source data, and an annotation is not the paper's
   text: read and cite the passage (`get_page` with `pdf_pages.start`, or `search_within_fulltext`).
   `refreshed_at` says when the store was copied from Zotero; page with `offset` and `next_offset`.

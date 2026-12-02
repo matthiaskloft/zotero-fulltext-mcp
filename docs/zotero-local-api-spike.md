@@ -263,15 +263,20 @@ Stages:
 
 1. **Now:** reads local-API first; write foundation in place.
 2. **Migrate** the remaining rows one PR at a time, each with a live parity test on 9.0.6
-   (bridge path) and 10.0.8 (local API path). Done for every row but find-pdf; next is stage 3.
+   (bridge path) and 10.0.8 (local API path). Done for every row but find-pdf.
 3. **Make debug-bridge optional** once every row but `find_available_pdf_for_item` has a local
    API path: setup docs recommend enabling the local API and running `zotero-local-api
    authorize`; debug-bridge is described as needed only for find-pdf and for writes on Zotero 7
-   to 9; `check-setup` reports which of the two a machine can use.
+   to 9; `check-setup` reports which of the two a machine can use. Done: the README leads with
+   the local API, and `check-setup` has a `write_path` line. Next is stage 4.
 4. **Remove the runtime fallbacks** only when both hold: the support policy no longer promises
-   writes on Zotero 7 to 9, and find-pdf has another route or is declared optional. That is a
-   support-policy decision for the maintainer, recorded in `zotero-compatibility.md` and the
-   changelog. Debug-bridge then remains only in the live test container.
+   writes on Zotero 7 to 9, and find-pdf has another route or is declared optional. Decided
+   2026-12-02: the fallbacks stay as long as a supported write version needs them, which the
+   [version support rule](zotero-compatibility.md#when-support-ends) dates (Zotero 9 leaves
+   the write window 183 days after Zotero 11 ships). The find-pdf route is decided then; one
+   candidate is Zotero's open-access lookup (`services.zotero.org/oa/search`) feeding
+   `link-pdf --url`, which covers open-access PDFs only. Debug-bridge then remains only in the
+   live test container.
 
 ## Open
 

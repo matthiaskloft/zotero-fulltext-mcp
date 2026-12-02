@@ -14,7 +14,11 @@ grader tests are in `tests/test_agent_suite.py` and run with the normal host sui
 
 Prerequisites: the dev environment (`uv sync --extra mcp --extra test --locked`), network access
 for the first run (three public PDFs are fetched and checksum-verified), and Claude Code on
-`PATH`, signed in (`claude` once, interactively). A subscription login works; no API key is needed.
+`PATH`, signed in (`claude` once, interactively). Runs use that subscription login: the runner
+removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from the environment it gives `claude`, and
+stops the suite (`client_error`) if a run still authenticates any other way (the init event's
+`apiKeySource` is not `none`). The cost figures are Claude Code's API-equivalent estimates; on a
+subscription they count against its usage limits. Pass `--use-api-key` to bill an API key instead.
 
 ```console
 python tools/dev_tests.py agent-suite
@@ -91,7 +95,7 @@ Checks (`checks.py`):
 
 Not covered: write workflows and approvals (#134), BibTeX export, the Zotero-container acquisition
 task (still manual, see [manual-agent-workflow.md](manual-agent-workflow.md)), Codex, Copilot
-and Claude Desktop as clients.
+and Claude Desktop as clients. The planned follow-ups are tracked in #209 (roadmap W2–W6).
 
 ## Verdicts and baselines
 

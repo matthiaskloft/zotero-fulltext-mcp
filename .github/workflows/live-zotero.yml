@@ -39,6 +39,8 @@ jobs:
       # checksums; each one was pinned on first download.
       matrix:
         include:
+          - zotero: 8.0.4
+            sha256: be7e77d33a6bdc27db61df558d5868d5bd73de4f1ee42900cb7c267e9c249673
           - zotero: 9.0.6
             sha256: 0db6e8f94bd0d84e862e6ef5c3e217030e173c0cd3c6dfbc836252c650fea3dd
           - zotero: 10.0.8

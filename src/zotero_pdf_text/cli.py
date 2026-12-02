@@ -31,7 +31,7 @@ from .bibtex import (
 )
 from .pre_write_checks import PreWriteCheckUnavailable, check_doi_duplicate, check_existing_pdf
 from .doi_import import import_doi
-from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
+from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT, LocalApiCapabilities
 from .annotations import refresh_annotation_store
 from .artifacts import (
     ArtifactError,
@@ -2757,6 +2757,8 @@ def _print_library_status(status: LibraryStatus) -> None:
             print(f"  Reason: {status['inventory_error']}")
     if zotero_version and zotero_version.get("warning"):
         print(f"Warning: {zotero_version['warning']}")
+    if zotero_version and zotero_version.get("deprecation"):
+        print(f"Warning: {zotero_version['deprecation']}")
     if status.get("ineligible_items"):
         print(
             f"{status['ineligible_items']} attachment(s) are unverified or unmapped and are "
@@ -2894,7 +2896,20 @@ def run_setup_checks(config_path: Path, *, require_mcp: bool = False) -> list[Se
         results.append(SetupCheckResult(name, path.exists(), str(path), required=True))
     if config.zotero_sqlite.is_file():
         results.append(_check_zotero_version(config.zotero_sqlite))
-    results.append(_check_zotero_local_api())
+    from .zotero_local_api import probe as probe_local_api
+
+    caps = probe_local_api()
+    local_api = _check_zotero_local_api(caps)
+    # The running Zotero is usually the one that last opened the database: say its notice once.
+    db_detail = next((r.detail for r in results if r.name == "zotero_version"), "")
+    notice = local_api.detail.partition(". ")[2] if not local_api.ok else ""
+    if notice and notice in db_detail:
+        local_api = SetupCheckResult(
+            local_api.name, False, local_api.detail.replace(notice, "The same deprecation notice as zotero_version applies."),
+            required=False,
+        )
+    results.append(local_api)
+    results.append(_check_write_path(caps))
 
     output_ok, output_detail = _check_output_root_writable(config.output_root)
     results.append(SetupCheckResult("output_root", output_ok, output_detail, required=True))
@@ -2941,7 +2956,10 @@ def _check_zotero_version(zotero_sqlite: Path) -> SetupCheckResult:
     detail = _describe_zotero_version(version.to_dict())
     if version.warning:
         detail = f"{detail}. {version.warning}"
-    return SetupCheckResult("zotero_version", version.status == SUPPORTED, detail, required=False)
+    if version.deprecation:
+        detail = f"{detail}. {version.deprecation}"
+    ok = version.status == SUPPORTED and not version.deprecation
+    return SetupCheckResult("zotero_version", ok, detail, required=False)
 
 
 def _run_zotero_local_api(args: argparse.Namespace) -> int:
@@ -2983,7 +3001,7 @@ def _run_zotero_local_api(args: argparse.Namespace) -> int:
     return emit(payload, f"Zotero {caps.zotero_version}, local API enabled, writes supported; {access}.", 0)
 
 
-def _check_zotero_local_api() -> SetupCheckResult:
+def _check_zotero_local_api(caps: LocalApiCapabilities | None = None) -> SetupCheckResult:
     """Report whether the running Zotero's local API answers; warn, never fail.
 
     The pre-write checks read through it first and fall back to debug-bridge or a copy of
@@ -2991,8 +3009,8 @@ def _check_zotero_local_api() -> SetupCheckResult:
     """
     from .zotero_local_api import probe
 
-    caps = probe()
-    fallback = "pre-write checks fall back to debug-bridge or a copy of zotero.sqlite"
+    caps = caps or probe()
+    fallback = "pre-write checks use debug-bridge if installed, otherwise a copy of zotero.sqlite"
     if not caps.reachable:
         return SetupCheckResult(
             "zotero_local_api", False, f"Zotero not running or not reachable ({caps.error}); {fallback}",
@@ -3002,7 +3020,79 @@ def _check_zotero_local_api() -> SetupCheckResult:
     if not caps.enabled:
         return SetupCheckResult("zotero_local_api", False, f"{running}; {caps.error}; {fallback}", required=False)
     writes = "writes available (Zotero 10+)" if caps.writes_supported else "read-only (writes need Zotero 10)"
-    return SetupCheckResult("zotero_local_api", True, f"{running}; local API enabled, {writes}", required=False)
+    detail = f"{running}; local API enabled, {writes}"
+    from .zotero_version import deprecation_notice, major_support
+
+    support = major_support(caps.zotero_version)
+    notice = deprecation_notice(support) if support else None
+    if notice:
+        return SetupCheckResult("zotero_local_api", False, f"{detail}. {notice}", required=False)
+    return SetupCheckResult("zotero_local_api", True, detail, required=False)
+
+
+# A harmless script: proves the bridge is installed and the token matches, changes nothing.
+_BRIDGE_PING_TIMEOUT_SECONDS = 5
+
+
+def _check_write_path(caps: LocalApiCapabilities) -> SetupCheckResult:
+    """Report which way writes reach Zotero on this machine; warn, never fail.
+
+    Zotero 10's local API with a stored write key comes first; debug-bridge is the optional
+    plugin, still needed for find-pdf and for writes on Zotero 7 to 9. Without either,
+    `zotero-write apply` writes a script to run by hand in Zotero.
+    """
+    from . import zotero_local_api_write as writes
+    from .bibtex import _DEBUG_BRIDGE_TOKEN_ENV, DEFAULT_DEBUG_BRIDGE_ENDPOINT, execute_javascript
+
+    if not caps.reachable:
+        return SetupCheckResult(
+            "write_path", False, "unknown: start Zotero, then run check-setup again", required=False
+        )
+    key_problem = ""
+    has_key = False
+    if caps.enabled and caps.writes_supported and caps.server_id:
+        try:
+            has_key = writes.stored_key(caps.server_id) is not None
+        except writes.LocalApiWriteError as exc:
+            key_problem = str(exc)
+    if not os.environ.get(_DEBUG_BRIDGE_TOKEN_ENV):
+        bridge_ok, bridge = False, f"debug-bridge not configured ({_DEBUG_BRIDGE_TOKEN_ENV} not set)"
+    else:
+        ping = execute_javascript(
+            "return true", endpoint=DEFAULT_DEBUG_BRIDGE_ENDPOINT, timeout=_BRIDGE_PING_TIMEOUT_SECONDS
+        )
+        bridge_ok = ping.ok
+        bridge = "debug-bridge answers" if ping.ok else f"debug-bridge configured but not answering ({ping.error})"
+    find_pdf = "find-pdf works" if bridge_ok else "find-pdf needs debug-bridge"
+
+    if has_key:
+        detail = f"Zotero's local API with write access; {find_pdf}"
+        if not bridge_ok and os.environ.get(_DEBUG_BRIDGE_TOKEN_ENV):
+            detail += f" ({bridge})"
+        if bridge_ok:
+            detail += ", and link-pdf uses it for files over 15 MB"
+        return SetupCheckResult("write_path", True, detail, required=False)
+    if caps.enabled and caps.writes_supported:
+        if caps.server_id:
+            missing = key_problem or "no write access stored"
+            hint = f"{missing}; run `{writes.AUTHORIZE_COMMAND}` to write without a plugin"
+        else:
+            hint = "Zotero sent no server ID, so local API writes cannot be used"
+        if bridge_ok:
+            return SetupCheckResult("write_path", True, f"{bridge}, writes go through it; {hint}", required=False)
+        return SetupCheckResult("write_path", False, f"{hint}; {bridge}; {find_pdf}", required=False)
+    if not caps.enabled:
+        hint = (f"Zotero's local API is off; on Zotero 10, turn it on and run `{writes.AUTHORIZE_COMMAND}` "
+                "to write without a plugin")
+    else:
+        hint = f"Zotero {caps.zotero_version or '(version not reported)'} has no local API writes (Zotero 10+)"
+    if bridge_ok:
+        return SetupCheckResult("write_path", True, f"{bridge}, writes go through it; {hint}", required=False)
+    return SetupCheckResult(
+        "write_path", False,
+        f"none: {hint}; {bridge}. zotero-write apply writes a script to run in Zotero by hand; {find_pdf}",
+        required=False,
+    )
 
 
 def _install_health_checks() -> list[SetupCheckResult]:

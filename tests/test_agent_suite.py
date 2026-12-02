@@ -289,6 +289,22 @@ def test_sanitize_strips_roots_in_all_spellings():
     assert "someone" not in run.sanitize(text, [root])
 
 
+def test_api_keys_are_removed_unless_asked_for(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "test-not-a-token")
+    env = run.clean_env()
+    assert "ANTHROPIC_API_KEY" not in env and "ANTHROPIC_AUTH_TOKEN" not in env
+    assert run.clean_env(keep_api_key=True)["ANTHROPIC_API_KEY"] == "test-not-a-key"
+
+
+def test_run_records_the_auth_source():
+    events = good_events()
+    events[0] = dict(init(), apiKeySource="ANTHROPIC_API_KEY")
+    record = run.grade_run({"status": "graded", "trace": trace_of(events)},
+                           {"checks": [], "expect": {}}, KEYS, index_text())
+    assert record["auth"] == "ANTHROPIC_API_KEY"
+
+
 def test_command_isolates_the_client():
     command = run.claude_command("claude", Path("mcp.json"), "claude-sonnet-5-5", 1.0)
     for flag in ("--setting-sources=", "--strict-mcp-config", "--no-session-persistence", "--verbose"):
