@@ -29,7 +29,11 @@ that schema is verified (see [Zotero compatibility](zotero-compatibility.md)). T
 throwaway copy of `zotero.sqlite` and only warns. `zotero_local_api` reports whether a running
 Zotero answers on its local API, its release (`X-Zotero-Version`) and whether it accepts writes
 (Zotero 10 and later); it also only warns, since the pre-write checks fall back to debug-bridge
-or a copy of the database. Exits non-zero if any required check fails. Optional extras are informational by
+or a copy of the database. `write_path` (also a warning only) says how writes reach Zotero:
+Zotero 10's local API with stored write access, or the optional debug-bridge plugin (checked by
+running a harmless `return true` when `ZOTERO_DEBUG_BRIDGE_TOKEN` is set), or neither, in which
+case `zotero-write apply` writes a script to run by hand. It also says whether `find-pdf`, which
+still needs debug-bridge, works. Exits non-zero if any required check fails. Optional extras are informational by
 default — pass `--require-mcp` to fail if `mcp` isn't installed. Add `--json` for machine-readable
 output. Run this first on a new machine or after editing `config.json`, before `dry-run` or any
 conversion command.
@@ -916,9 +920,11 @@ for newly linked verified PDFs in one step.)
 
 ### Local API write access (Zotero 10)
 
-Zotero 10's local API can take writes, which will replace debug-bridge for them step by step
+Zotero 10's local API takes every write except `find-pdf`, so debug-bridge is optional there (a
+`zotero-write` plan with a find-PDF row still goes through debug-bridge as a whole)
 (plan: [zotero-local-api-spike.md](zotero-local-api-spike.md#debug-bridge-deprecation-plan)).
-`zotero-write apply` uses it once you grant write access (see below). Writes need a key that
+`zotero-write apply` and `link-pdf` use it once you grant write access (see below); `import-doi`
+needs no key. Writes need a key that
 only you can grant, in Zotero:
 
 ```powershell

@@ -14,7 +14,12 @@ All notable changes to this project are documented here. Format loosely follows
   `docs/zotero-compatibility.md` records the release picked per Zotero major (7.0.76 for Zotero 7,
   9.0.77 for 8 to 10) and that Better BibTeX 9 keeps keys in Zotero's `citationKey` field,
   ignoring a `Citation Key:` line in Extra.
-
+- `check-setup` reports a `write_path` line (Z5, #135, deprecation stage 3): whether writes reach
+  Zotero through Zotero 10's local API with stored write access, through the optional debug-bridge
+  plugin (checked with a harmless `return true` when `ZOTERO_DEBUG_BRIDGE_TOKEN` is set), or neither,
+  and whether `find-pdf` works. Warning only. The README setup now leads with the local API and
+  `zotero-local-api authorize`; debug-bridge is described as optional, needed for `find-pdf`, writes
+  on Zotero 7 to 9 and `link-pdf` files over 15 MB.
 - Zotero annotations as read-only evidence (Z4, #139, part 1): `refresh-annotations` copies the
   highlights, underlines, notes and other annotations on PDF attachments from a verified copy of
   `zotero.sqlite` into `zotero_annotations.sqlite` beside the index (type, text, comment, colour,
@@ -24,8 +29,14 @@ All notable changes to this project are documented here. Format loosely follows
   `--enable-annotations` server flag (also on `install-mcp`), `search_annotations` filters and
   searches them by query, colour, type, tag and item, and `get_annotations` lists one item's;
   `library_status.annotations` reports when the store was refreshed and how much it holds.
-  Linking a highlight to its chunk in the converted text is the next part; `chunk_link` is
-  reserved for it and always `null` for now.
+- Highlight-to-chunk links (Z4, #139, part 2): each highlight and underline returned by
+  `search_annotations`/`get_annotations` now carries `chunk_link`, computed per request against
+  the published index: `status` (`exact`, `approximate`, `ambiguous`, `none`, `unavailable`,
+  `not_indexed`), and for a certain match the `chunk_index` and `chunk_sha256` that
+  `get_fulltext_chunk` verifies, plus record offsets when the match has one place. Matching is
+  limited to the annotation's PDF page(s) and ignores case, whitespace, line-break hyphens,
+  punctuation, ligatures, accents, Markdown emphasis, images and inline HTML; unclear matches get
+  no chunk. On one real library 94% of highlights on indexed PDFs linked.
 - Pre-release agent workflow suite (`python tools/dev_tests.py agent-suite`, see
   `docs/agent-workflow-suite.md`): Claude Code (`claude -p`, isolated from the operator's
   settings, plugins and MCP servers) works through five fixed user requests against the real MCP

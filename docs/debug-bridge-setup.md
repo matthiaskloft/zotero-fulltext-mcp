@@ -1,6 +1,14 @@
 # Debug-bridge token setup
 
-The `find-pdf` and `link-pdf` CLI commands drive Zotero through the
+**debug-bridge is optional.** On Zotero 10 with the local API turned on and write access granted
+(`zotero-local-api authorize`), `zotero-write apply`, `link-pdf` and `import-doi` need no
+plugin; see [local API write access](operations.md#local-api-write-access-zotero-10). You need
+debug-bridge only for `find-pdf`, for `import-doi --with-pdf` (which runs it first, also with
+`--pdf-url`), for `zotero-write` plans with a find-PDF row (such a plan goes through the plugin as
+a whole), for writes on Zotero 7 to 9, and for `link-pdf` with files over 15 MB, where it is preferred.
+`check-setup` reports on its `write_path` line which of the two your machine can use.
+
+`find-pdf`, and the writes above when the local API cannot take them, drive Zotero through the
 **debug-bridge** development plugin from the Better BibTeX project.
 Download its XPI from the [debug-bridge release](https://github.com/retorquere/zotero-better-bibtex/releases/tag/debug-bridge)
 and install it in Zotero through Tools → Plugins → gear menu → Install Plugin From File.
