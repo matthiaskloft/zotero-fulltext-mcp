@@ -7,6 +7,12 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- Upgrade check for the release checklist (#247, roadmap W7): `python tools/dev_tests.py
+  upgrade-check vPREV` installs the previous release from its own lockfile into a separate
+  environment, builds the agent-suite fixture library with it, and reads that library with this
+  checkout's MCP server (search, chunk read, `library_status`). It exits non-zero on any failure
+  and prints the server's own error when the index is refused. Check P1 in
+  `docs/release-checklist.md` now names it.
 - Live tests on Zotero 8 (#219): CI runs the live Zotero container against 8.0.4 as well (8.0.5 is
   tagged but not offered for download). Every container test passes there except those needing
   Zotero 10's local API writes, which skip as on 9.0.6. Better BibTeX 9.0.77 keeps keys in the

@@ -71,6 +71,22 @@ installation or account is not a requirement for the infrastructure. Dispatch is
 there is no automated Ollama runner yet. The container is retained until you stop/remove it
 after exporting evidence. A startup failure stops and retains it for diagnosis.
 
+## Upgrade check
+
+```console
+python tools/dev_tests.py upgrade-check v0.17.0
+```
+
+Check P1 of the [release checklist](release-checklist.md). The command downloads the fixture's
+public PDFs if they are not cached, exports the given tag with `git archive` and installs it from
+the tag's own `uv.lock` into a separate environment under `test-results/`. The development `.venv`
+is not touched. That environment builds the agent-suite fixture library with the old CLI, after
+checking that `zotero_pdf_text` really comes from the old install. This checkout's MCP server then
+opens the library over stdio and runs `search_fulltext`, `get_fulltext_chunk` and
+`library_status`. If the server refuses the index at startup, the command prints the server's
+error as a client would receive it. The exit status is non-zero when any step fails. The work
+directory is kept after a failure, and after a pass only with `--keep`. Requires uv on `PATH`.
+
 ## Seeded curation library
 
 `tools/seed_curation_library.py` builds a library with known defects for the curation work
