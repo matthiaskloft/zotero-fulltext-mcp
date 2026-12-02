@@ -56,33 +56,40 @@ def test_each_major_follows_the_rule(entry: zv.MajorSupport) -> None:
     assert order.index(entry.writes) >= order.index(entry.reads), "writes cannot outlive reads"
 
 
-def _announced_before_newest_release() -> str:
-    """CHANGELOG text of every release except the newest one.
+def _newest_release() -> tuple[date | None, str]:
+    """The newest release's date and the CHANGELOG text of every release before it.
 
-    A deprecation is due for removal only once a release has shipped it and a later release is
-    being made: the release convention moves `[Unreleased]` under a new version heading, so the
-    announcing release itself is always the newest one and is not counted.
+    A deprecation is due for removal only in a release made after the one that announced it: the
+    release convention moves `[Unreleased]` under a new dated version heading, so the announcing
+    release is always the newest one and is not counted. The deadline is compared with that
+    newest release's date, not today's, so this check can only change when a release heading is
+    added, never on a calendar day.
     """
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    releases = list(re.finditer(r"^## \[\d+\.\d+\.\d+\]", text, flags=re.MULTILINE))
-    return text[releases[1].start():] if len(releases) > 1 else ""
+    releases = list(
+        re.finditer(r"^## \[\d+\.\d+\.\d+\](?: - (\d{4}-\d{2}-\d{2}))?", text, flags=re.MULTILINE)
+    )
+    if not releases:
+        return None, ""
+    newest = date.fromisoformat(releases[0].group(1)) if releases[0].group(1) else None
+    return newest, text[releases[1].start():] if len(releases) > 1 else ""
 
 
 @pytest.mark.parametrize("entry", ZOTERO_MAJORS, ids=lambda e: f"zotero{e.major}")
 def test_an_announced_deprecation_is_carried_out(entry: zv.MajorSupport) -> None:
-    """Announced in an earlier release and past its grace period: the release being made drops it."""
-    released = _announced_before_newest_release()
-    today = zv.today()
+    """Announced in an earlier release, and the newest release is dated past the grace period."""
+    released_on, earlier = _newest_release()
     for kind, status, window, marker in (
         ("reads", entry.reads, zv.READ_WINDOW, f"**Reading Zotero {entry.major}**"),
         ("writes", entry.writes, zv.WRITE_WINDOW, f"**Writes on Zotero {entry.major}**"),
     ):
         when = zv.earliest_drop(entry.major, window)
-        if marker in released and when is not None and when <= today:
+        if marker in earlier and when is not None and released_on is not None and when <= released_on:
             assert status == DROPPED, (
-                f"Zotero {entry.major} {kind}: announced in an earlier release and past "
-                f"{when}, so this release removes it. Mark it {DROPPED!r} in ZOTERO_MAJORS and remove "
-                "its code paths, tests and CI entries (with the maintainer's approval)."
+                f"Zotero {entry.major} {kind}: announced in an earlier release, and the newest release "
+                f"({released_on}) is on or after {when}, so this release removes it. Mark it "
+                f"{DROPPED!r} in ZOTERO_MAJORS and remove its code paths, tests and CI entries "
+                "(with the maintainer's approval)."
             )
 
 
@@ -174,6 +181,18 @@ def test_a_shipped_deprecation_past_its_date_must_be_dropped(
     (tmp_path / "CHANGELOG.md").write_text(next_release, encoding="utf-8")
     with pytest.raises(AssertionError, match="so this release removes it"):
         test_an_announced_deprecation_is_carried_out(entry)
+
+    # Writes on Zotero 8 may end on or after 2027-02-16: a release dated before that keeps them
+    # deprecated whatever today's date is, and one dated after it must drop them.
+    eight = next(e for e in ZOTERO_MAJORS if e.major == 8)
+    if eight.writes == DROPPED:
+        return
+    eight_announced = next_release.replace("**Writes on Zotero 7**", "**Writes on Zotero 8**")
+    (tmp_path / "CHANGELOG.md").write_text(eight_announced, encoding="utf-8")
+    test_an_announced_deprecation_is_carried_out(eight)
+    (tmp_path / "CHANGELOG.md").write_text(eight_announced.replace("2027-01-10", "2027-03-01"), encoding="utf-8")
+    with pytest.raises(AssertionError, match="so this release removes it"):
+        test_an_announced_deprecation_is_carried_out(eight)
 
 
 @pytest.mark.parametrize("reads, writes, phrases, absent", [

@@ -45,9 +45,9 @@ against this rule: it fails when a status is not allowed on today's date (so a g
 has run out turns CI red until the deprecation is announced), when writes are claimed for a major
 without a live CI run, when the newest verified major is missing, and when a deprecation was
 announced in a release before the newest one (its bold marker, e.g. `**Writes on Zotero 7**`)
-and the grace period is over but the major is still not `dropped`. That last check can only
-turn red on a release commit, since adding a version heading is what makes the announcing
-release "earlier". Dates are UTC. Change support only by editing
+and the newest release's date (from its CHANGELOG heading) is past the grace period, but the
+major is still not `dropped`. That last check compares release dates, not today's date, so it
+can only turn red on a release commit. Dates are UTC. Change support only by editing
 that table, with the maintainer's approval.
 
 | Zotero | first release | reads | writes | may be removed from |
