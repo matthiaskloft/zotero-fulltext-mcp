@@ -424,7 +424,8 @@ contains:
   Porter-stemmed external-content sibling (`content='abstracts_fts'`), like `chunks_fts_stemmed`.
 - `tags_fts`: one row per distinct tag name of a record (manual and automatic tags), with the
   search-normalized `name`, `record_id` and the tag as written in Zotero (`display`, unindexed).
-  One row per tag is what keeps a tag phrase from matching across two tags.
+  One row per tag is what keeps a tag phrase from matching across two tags. Every tag is
+  indexed, although record output (`get_item_context`) shows at most 30.
   These three tables serve the `abstract` and `tags` search filters (#77 F). They are indexed once
   per record rather than repeated on every chunk row, and are rebuilt with the rest of the index;
   nothing edits `metadata` in place. An index built before them lacks them: other searches work,
@@ -602,8 +603,8 @@ and the result limit:
 - `abstract` and `tags` match the record tables above, not `chunks_fts`: a record qualifies when
   `abstracts_fts` matches all abstract words and `tags_fts` matches every tags entry as a phrase
   within one tag row. With a query these are `record_id IN (...)` restrictions inside the chunk
-  search, applied before ranking and limits, and the query matches body text only; chunk ranking
-  is unchanged. Without a query the search starts from the records, takes chunk 0 of each, and
+  search, applied before ranking and limits, and the query matches body text only, so bm25 scores
+  the text column alone, as with the other field filters. Without a query the search starts from the records, takes chunk 0 of each, and
   orders by the abstract's `bm25` (tags alone tie) and then attachment key; author, title and
   citation-key filters then apply as a restriction to records with a matching chunk row.
   `stemming=true` uses `abstracts_fts_stemmed`; tags always match exactly. `matched_fields` gains

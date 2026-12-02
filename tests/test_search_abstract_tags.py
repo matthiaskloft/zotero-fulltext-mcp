@@ -80,6 +80,9 @@ class AbstractTagIndexTests(unittest.TestCase):
     def test_abstract_text_drops_markup_and_entities(self):
         self.assertEqual(abstract_search_text("<p>We study <i>Bayesian</i> models.</p>"), "We study Bayesian models.")
         self.assertEqual(abstract_search_text("A &amp; B <jats:p>x</jats:p>"), "A & B x")
+        # Comparison signs in prose are not markup.
+        prose = "Effects were small (d < 0.2) for samples of n > 500 participants."
+        self.assertEqual(abstract_search_text(prose), prose)
 
     def test_one_abstract_row_per_record_with_an_abstract_and_one_row_per_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -111,6 +114,8 @@ class AbstractTagSearchTests(unittest.TestCase):
                         ],
                     )
                     self.assertTrue(all(h.matched_tags == [] and h.abstract_snippet == "" for h in hits))
+                    # CLI --json output (to_dict) gains no keys either.
+                    self.assertTrue(all("matched_tags" not in h.to_dict() and "abstract_snippet" not in h.to_dict() for h in hits))
 
     def test_abstract_alone_needs_every_word_and_points_at_chunk_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -138,6 +143,7 @@ class AbstractTagSearchTests(unittest.TestCase):
             hits = search_fts(db, tags=["machine learning"])
             self.assertEqual(_keys(hits), ["A1"])
             self.assertEqual((hits[0].matched_fields, hits[0].matched_tags), (["tags"], ["Machine Learning"]))
+            self.assertEqual(hits[0].to_dict()["matched_tags"], ["Machine Learning"])
             self.assertEqual(set(_keys(search_fts(db, tags=["learning"]))), {"A1", "A2"})
             self.assertEqual(_keys(search_fts(db, tags=["learning machine"])), [])
             self.assertEqual(_keys(search_fts(db, tags=["mach"])), [])

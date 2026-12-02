@@ -150,7 +150,13 @@ class SearchResult:
     abstract_snippet: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        data = asdict(self)
+        # Present only when the abstract or tags filter applied, so other output is unchanged.
+        if "tags" not in self.matched_fields:
+            del data["matched_tags"]
+        if "abstract" not in self.matched_fields:
+            del data["abstract_snippet"]
+        return data
 
 
 @dataclass(frozen=True)
@@ -316,7 +322,9 @@ class SectionsUnavailableError(RuntimeError):
 ABSTRACT_FTS_TABLE = "abstracts_fts"
 STEMMED_ABSTRACT_FTS_TABLE = "abstracts_fts_stemmed"
 TAG_FTS_TABLE = "tags_fts"
-_MARKUP_TAG_RE = re.compile(r"<[^<>]{0,200}>")
+# Tag-shaped markup only (<p>, </i>, <jats:p>, <a href="...">): a bare "<" or ">" in prose such as
+# "d < 0.2 ... n > 500" must survive.
+_MARKUP_TAG_RE = re.compile(r"</?[A-Za-z][\w:.-]*(?:\s[^<>]{0,200})?/?>")
 
 
 class AbstractSearchUnavailableError(RuntimeError):
@@ -430,7 +438,7 @@ def _check_integrity(db_path: Path) -> None:
     con = sqlite3.connect(db_path)
     try:
         rows = con.execute("PRAGMA integrity_check").fetchall()
-        # FTS5's own check: each stemmed index must agree with the rows of the table it reads.
+        # FTS5's own structural check of each stemmed external-content index.
         stemmed_tables = [STEMMED_FTS_TABLE] if has_stemmed_index(con) else []
         if has_record_search(con):
             stemmed_tables.append(STEMMED_ABSTRACT_FTS_TABLE)
@@ -508,10 +516,10 @@ def search_fts(
     of its words in the record's Zotero abstract (like title; stemming applies), so records without
     an abstract never match. tags is a list; each entry must match within a single tag name as a
     whole-word phrase (case- and diacritic-insensitive, automatic tags included, no stemming).
-    They restrict which records qualify and never change how a query ranks chunks; like the other
-    field filters they restrict the query to body text and let it be omitted. Without a query the
-    hit points at chunk 0 and records are ordered by how well the abstract matches (else by
-    attachment key). Hits report the filters in matched_fields, the matching tags in matched_tags
+    They restrict which records qualify; like the other field filters they also restrict the query
+    to body text (so a title-only match drops out and bm25 scores the text column alone) and let
+    it be omitted. Without a query the hit points at chunk 0 and records are ordered by how well
+    the abstract matches (else by attachment key); records without chunks are not returned. Hits report the filters in matched_fields, the matching tags in matched_tags
     and an abstract excerpt in abstract_snippet: Zotero metadata, not text from the PDF. An index
     built before these tables raises AbstractSearchUnavailableError.
     """

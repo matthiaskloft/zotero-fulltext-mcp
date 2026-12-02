@@ -73,12 +73,14 @@ The safe default server exposes:
     entry matches across two tags (`Machine` plus `Learning Theory`). Every entry must match.
     Automatic tags (such as arXiv subject tags) count. Stemming does not apply to tags. This
     differs from `search_annotations`, whose `tags` require the whole tag name.
-  - With a query, the filters only decide which papers qualify: the query matches body text
-    only, as with the other field filters, and passages rank exactly as without the filter.
-    Without a query (alone or with other filters), each hit points at chunk 0 as a navigation
-    start, ordered by how well the abstract matches, or by attachment key for tags alone.
+  - With a query, the filters decide which papers qualify and, as with the other field filters,
+    the query then matches body text only: a paper whose query words occur only in its title or
+    creators drops out, and scores come from body text alone, so the order can differ from the
+    same query without a filter. Without a query (alone or with other filters), each hit points
+    at chunk 0 as a navigation start, ordered by how well the abstract matches, or by attachment
+    key for tags alone; a paper with no indexed text returns no hit.
   - Hits add `"abstract"` and `"tags"` to `matched_fields`, and only then carry `matched_tags`
-    (the paper's matching tags as written in Zotero, in Zotero's order) and `abstract_snippet` (an
+    (the paper's matching tags as written in Zotero, in the order stored with the paper, which is by name) and `abstract_snippet` (an
     excerpt of the abstract with matched words in brackets). The abstract is Zotero catalog text,
     not text from the PDF: it has no pages and is not citable evidence.
   - `reference_lists`, `author`, `title`, `citation_key` and the year filters combine with them;
