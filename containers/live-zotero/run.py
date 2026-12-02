@@ -55,6 +55,8 @@ def configure() -> None:
         "extensions.zotmoov.auto_process_delay": 1000,
         "extensions.autoDisableScopes": 0,
         "extensions.enabledScopes": 15,
+        # Rescan add-ons at every start, so a reused profile volume registers a newly pinned plugin.
+        "extensions.startupScanScopes": 15,
         "app.update.auto": False,
         # Keep the pinned plugins pinned: Better BibTeX's manifest names an update URL.
         "extensions.update.enabled": False,

@@ -72,6 +72,11 @@ if (ids.length) {
     item.addTag('synthetic-test');
     await item.saveTx();
 }
+// A profile volume reused from before Better BibTeX was pinned holds items keyed only in Extra.
+if (item.getField('citationKey') !== p.citation_key) {
+    item.setField('citationKey', p.citation_key);
+    await item.saveTx();
+}
 if (!item.getAttachments().length) {
     await Zotero.Attachments.importFromFile({file: PDF, parentItemID: item.id, contentType: 'application/pdf'});
 }
