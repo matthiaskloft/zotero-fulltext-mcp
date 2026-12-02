@@ -103,6 +103,9 @@ after changing `pyproject.toml` dependencies; commit the updated lockfile in the
    Then run the agent workflow suite (`python tools/dev_tests.py agent-suite --write-baseline
    vX.Y.Z`, see `docs/agent-workflow-suite.md`), paste its `summary.md` into the release PR and
    commit the new baseline. A regression or hard failure blocks the release until explained.
+   Then work through `docs/release-checklist.md`: the base checks apply to every release, the
+   add-on groups apply when the diff since the previous tag touches their paths. Record the
+   result in the release PR.
 6. Once merged to `master` and CI is green, tag the merged release commit and push the tag:
    `git tag vX.Y.Z <merged-commit>` then `git push origin vX.Y.Z`. The release workflow reruns
    CI/live tests, validates the built distributions, and waits for the `pypi` environment approval

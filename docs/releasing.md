@@ -80,7 +80,8 @@ does not support required reviewers, resolve the production approval policy befo
    version/date and README's pinned install examples in a PR. On that branch, run the
    [agent workflow suite](agent-workflow-suite.md) (`python tools/dev_tests.py agent-suite
    --write-baseline vX.Y.Z`), paste its `summary.md` into the PR and commit the baseline. A
-   regression or hard failure blocks the release until it is explained.
+   regression or hard failure blocks the release until it is explained. Then work through the
+   [release review checklist](release-checklist.md) and record its result in the PR.
 2. Merge after review and green CI, then wait for green `master` CI.
 3. Tag that merged commit and push the tag: `git tag vX.Y.Z <merged-commit>` then
    `git push origin vX.Y.Z`. A human/normal Git credential tag push triggers the workflow;
