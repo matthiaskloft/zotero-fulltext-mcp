@@ -6,11 +6,20 @@ It verifies the version, lockfile, citation, README pin and dated changelog, and
 commits outside `master`. Only stable three-part versions are supported.
 
 The workflow reruns the three-OS CI and isolated real-Zotero tests against the actual
-tagged commit. It builds the wheel and sdist, checks metadata with Twine, inspects their
-contents for local runtime/config files, and installs the wheel with `[mcp]` into a clean
+tagged commit. The jobs run in this order: `validate` → `ci`, `live-zotero` → `build` →
+`verify` → `pypi` (tag push) or `testpypi` (manual run) → `github-release` (after `pypi`).
+`build` only builds the wheel and sdist (with the hatchling version pinned in
+`pyproject.toml`), records each file's SHA-256 as a job output and uploads `dist/`.
+`verify` downloads that artifact, checks metadata with the pinned Twine, inspects the
+archives for local runtime/config files, and installs the wheel with `[mcp]` into a clean
 environment using ordinary pip resolution. Both console commands must run outside the
-checkout and `pip check` must pass. Publishing downloads those same checked artifacts;
-it does not rebuild them.
+checkout and `pip check` must pass. Because these checks run in a separate job on a
+downloaded copy, nothing they execute can change the files that are published. Publishing
+downloads the same artifact; it does not rebuild it. `verify`, `pypi`, `testpypi` and
+`github-release` each refuse to continue unless the downloaded files are exactly the files
+and SHA-256 hashes `build` recorded. The `pypi` job also checks through the GitHub API that
+the tagged commit is on `master` before uploading. Every action is pinned to a commit SHA;
+Dependabot (`.github/dependabot.yml`) proposes updates weekly.
 
 ## One-time setup before the first upload
 
@@ -48,7 +57,7 @@ gh run list --workflow release.yml --limit 5
 ```
 
 Use `gh run watch RUN_ID` or open that run in GitHub Actions. `validate`, `ci`, `live-zotero`,
-`build` and `testpypi` must succeed. `pypi` and `github-release` are skipped for a rehearsal.
+`build`, `verify` and `testpypi` must succeed. `pypi` and `github-release` are skipped for a rehearsal.
 Confirm the expected version's wheel and source archive appear on TestPyPI.
 
 To test the uploaded wheel, use a fresh virtual environment. Download the package itself
@@ -110,6 +119,8 @@ build under the same version or move a published tag. Existing GitHub releases a
 | --- | --- |
 | `validate` rejects the tag or metadata | Fix the release PR and prepare a correctly matching new tag; do not move a published tag. Manual rehearsals must use `master`. |
 | CI, live Zotero, metadata or wheel-install checks fail | Inspect that job's logs. Fix and review the cause before publishing; upload jobs remain blocked. |
+| A hash check fails (`diff` output in `verify`, `pypi`, `testpypi` or `github-release`) | The downloaded `release-distributions` artifact differs from what `build` produced. Do not rerun only the failed job and do not upload by hand. Investigate the run (which file, which hash) and treat it as possible tampering; start a fresh run from the same tag only once the cause is understood. |
+| `pypi` reports that the tagged commit is not on `master` | The tag points outside `master`, although `validate` passed. Do not approve or rerun; investigate how the tag and workflow were changed. |
 | Production waits for approval | Approve the `pypi` environment deployment after reviewing the checks. A queued approval is not a failed upload. |
 | Trusted Publishing authentication fails | Check the index account's publisher owner, repository, `release.yml` filename and environment. Verify that the project name is available or belongs to that account. Fix the registration, then rerun the failed upload job if no files were accepted. |
 | Index rejects an existing version/file | Check which files were accepted before retrying. Do not enable blanket skip-existing behavior to conceal differing artifacts; resolve partial uploads or use a new version. |

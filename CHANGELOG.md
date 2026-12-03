@@ -368,6 +368,16 @@ All notable changes to this project are documented here. Format loosely follows
   file cannot be deleted, `forget` still removes the key, from it as well, and warns with the
   file's name; when it can be neither deleted nor rewritten, `forget` fails with a message that
   the key is still used from that file until it is deleted.
+- Release workflow: the `build` job now only builds the distributions, records their SHA-256
+  hashes and uploads them. Twine and the wheel install check run in a new `verify` job on a
+  downloaded copy, so a compromised check tool can no longer change the files before upload.
+  `verify`, `pypi`, `testpypi` and `github-release` stop unless the downloaded files match the
+  recorded hashes exactly, and `pypi` checks again that the tagged commit is on `master`. The
+  build backend (`hatchling==1.33.0`) and Twine (`twine==7.0.0`) are pinned.
+- Every GitHub Action in the release, CI and live Zotero workflows is pinned to a commit SHA
+  (same commits the previous tags pointed to), with Dependabot proposing updates weekly. CI and
+  live Zotero checkouts no longer keep the workflow token in the clone
+  (`persist-credentials: false`).
 
 ## [0.17.0] - 2026-11-24
 

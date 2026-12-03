@@ -18,15 +18,19 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# Job graph: validate -> ci, live-zotero -> build -> verify -> pypi | testpypi -> github-release.
+# `build` only builds, hashes and uploads dist/. Twine and the wheel smoke install run in
+# `verify` on a downloaded copy, so they cannot change what is published. Every job that
+# consumes the artifact checks it against the hashes recorded in `build`'s outputs.
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.11'
       - name: Verify release identity and prepare notes
@@ -36,6 +40,11 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD origin/master
           python tools/release_notes.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
 
   ci:
     needs: validate
@@ -48,53 +57,107 @@ jobs:
   build:
     needs: [ci, live-zotero]
     runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.hashes.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.11'
-      - uses: astral-sh/setup-uv@v3
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
         with:
           version: '0.11.28'
       - run: uv build
-      - run: uv tool run twine check --strict dist/*
-      - run: python tools/check_distribution.py
-      - name: Prepare release notes
+      - name: Record distribution hashes
+        id: hashes
+        working-directory: dist
         env:
-          RELEASE_REF: ${{ github.ref }}
-          RELEASE_EVENT: ${{ github.event_name }}
-        run: python tools/release_notes.py
-      - uses: actions/upload-artifact@v4
+          LC_ALL: C
+        run: |
+          {
+            echo 'sha256<<SHA256_END'
+            sha256sum -- *
+            echo 'SHA256_END'
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-distributions
           path: dist/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          name: release-notes
-          path: release-notes.md
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+        with:
+          version: '0.11.28'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-distributions
+          path: dist/
+      - name: Check distributions against build hashes
+        working-directory: dist
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+          LC_ALL: C
+        run: |
+          printf '%s\n' "$EXPECTED_SHA256" | sed '/^$/d' > "$RUNNER_TEMP/expected.sha256"
+          test -s "$RUNNER_TEMP/expected.sha256"
+          sha256sum -- * | diff "$RUNNER_TEMP/expected.sha256" -
+          sed 's/^[0-9a-f]\{64\} [ *]//' "$RUNNER_TEMP/expected.sha256" | diff - <(ls -A)
+      - run: uv tool run twine==7.0.0 check --strict dist/*
+      - run: python tools/check_distribution.py
 
   pypi:
     if: github.event_name == 'push'
-    needs: build
+    needs: [build, verify]
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/zotero-fulltext-mcp
     permissions:
+      contents: read
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Check the tagged commit is on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          status=$(gh api "repos/$GH_REPO/compare/master...$GITHUB_SHA" --jq .status)
+          echo "master...$GITHUB_SHA: $status"
+          case "$status" in
+            identical|behind) ;;
+            *) echo "The tagged commit is not an ancestor of master."; exit 1 ;;
+          esac
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-distributions
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Check distributions against build hashes
+        working-directory: dist
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+          LC_ALL: C
+        run: |
+          printf '%s\n' "$EXPECTED_SHA256" | sed '/^$/d' > "$RUNNER_TEMP/expected.sha256"
+          test -s "$RUNNER_TEMP/expected.sha256"
+          sha256sum -- * | diff "$RUNNER_TEMP/expected.sha256" -
+          sed 's/^[0-9a-f]\{64\} [ *]//' "$RUNNER_TEMP/expected.sha256" | diff - <(ls -A)
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   testpypi:
     if: github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [build, verify]
     runs-on: ubuntu-latest
     environment:
       name: testpypi
@@ -102,25 +165,45 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-distributions
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Check distributions against build hashes
+        working-directory: dist
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+          LC_ALL: C
+        run: |
+          printf '%s\n' "$EXPECTED_SHA256" | sed '/^$/d' > "$RUNNER_TEMP/expected.sha256"
+          test -s "$RUNNER_TEMP/expected.sha256"
+          sha256sum -- * | diff "$RUNNER_TEMP/expected.sha256" -
+          sed 's/^[0-9a-f]\{64\} [ *]//' "$RUNNER_TEMP/expected.sha256" | diff - <(ls -A)
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
 
   github-release:
-    needs: pypi
+    needs: [build, pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-distributions
           path: dist/
-      - uses: actions/download-artifact@v4
+      - name: Check distributions against build hashes
+        working-directory: dist
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+          LC_ALL: C
+        run: |
+          printf '%s\n' "$EXPECTED_SHA256" | sed '/^$/d' > "$RUNNER_TEMP/expected.sha256"
+          test -s "$RUNNER_TEMP/expected.sha256"
+          sha256sum -- * | diff "$RUNNER_TEMP/expected.sha256" -
+          sed 's/^[0-9a-f]\{64\} [ *]//' "$RUNNER_TEMP/expected.sha256" | diff - <(ls -A)
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-notes
       - name: Publish GitHub release
