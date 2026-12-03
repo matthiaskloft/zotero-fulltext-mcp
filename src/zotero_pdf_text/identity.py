@@ -300,16 +300,45 @@ def resolve_attachment_paths(zotero_path: str | None, linked_root: Path) -> list
     against `linked_root`, i.e. `config.linked_attachments`) and absolute paths. `zotero_path`
     reflects whatever OS Zotero itself ran on when the attachment was linked, not the OS this tool
     happens to run on -- both a Windows drive-letter path and a POSIX absolute path are recognized
-    regardless of the current platform. Returns an empty list for `storage:`-relative paths or
-    anything else this tool does not attempt to resolve on disk.
+    regardless of the current platform. Returns an empty list for `storage:`-relative paths,
+    network paths outside `linked_root` (see `is_network_path`), or anything else this tool does
+    not attempt to resolve on disk.
     """
     zotero_path = zotero_path or ""
     if zotero_path.startswith("attachments:"):
         relative = zotero_path.split(":", 1)[1].replace("/", os.sep).replace("\\", os.sep)
-        return [linked_root / relative]
-    if re.match(r"^[A-Za-z]:[\\/]", zotero_path) or zotero_path.startswith("/"):
-        return [Path(zotero_path)]
-    return []
+        # An anchored `relative` replaces linked_root in the join, so check the joined path.
+        path = linked_root / relative
+    elif re.match(r"^[A-Za-z]:[\\/]", zotero_path) or zotero_path.startswith("/"):
+        path = Path(zotero_path)
+    else:
+        return []
+    if is_network_path(str(path)) and not is_within(path, linked_root):
+        return []
+    return [path]
+
+
+def is_network_path(path: str) -> bool:
+    """True for a path Windows reads as a network (UNC) or device path, decided from the string.
+
+    Any two leading separators of either kind qualify (``\\\\host\\share``, ``//host/share``,
+    ``/\\host``). Looking such a path up on Windows connects to the named host and offers the
+    user's credentials, so a path stored in Zotero in this form is never looked up unless it lies
+    under `linked_attachments`. The rule is applied on every OS, so classification does not
+    depend on where the tool runs.
+    """
+    return len(path) >= 2 and path[0] in "\\/" and path[1] in "\\/"
+
+
+def is_within(path: Path, root: Path) -> bool:
+    """True if `path` is `root` or below it, compared lexically without touching the filesystem.
+
+    ``os.path.abspath`` only rewrites the string (``..`` included); it never resolves links or
+    asks the filesystem, so this is safe for network paths.
+    """
+    candidate = os.path.normcase(os.path.abspath(path))
+    base = os.path.normcase(os.path.abspath(root)).rstrip("\\/")
+    return candidate == base or candidate.startswith(base + os.sep)
 
 
 def safe_folder_id(logical_id: str) -> str:

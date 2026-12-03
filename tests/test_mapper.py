@@ -142,7 +142,7 @@ class MapperTests(unittest.TestCase):
                 creators=["Jane Smith"],
                 creator_surnames=["Smith"],
             )
-            sources = _add_absolute_record_sources([], [record], ".pdf")
+            sources = _add_absolute_record_sources([], [record], ".pdf", linked_root=root / "lib")
             self.assertEqual(len(sources), 1)
             self.assertEqual(sources[0].path, source_path)
             self.assertEqual(sources[0].suffix, ".pdf")
