@@ -15,11 +15,12 @@ import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import patch
 
 from zotero_pdf_text import annotation_links, fts, identity, image_ocr, quality
 
 SIZE = 200_000
-# Each case runs in 0.25 s or less; before the fix most took from 2 s to well over a minute.
+# Each case runs in about 0.5 s or less; before the fix most took from 2 s to well over a minute.
 BUDGET_SECONDS = 1.0
 
 
@@ -32,6 +33,9 @@ IMAGE_SHAPES = {
     "unterminated": UNTERMINATED_IMAGES,
     "nested parentheses": _repeat("![x]((a)") + ")",
     "angle brackets": _repeat("![x](<") + ")",
+    # Every "<" finds the same ">", so every destination starts its scan at the same place.
+    "angle brackets sharing one >": _repeat("![x](<", SIZE // 2) + ">" + "(" * (SIZE // 2),
+    "spaced angle brackets sharing one >": _repeat("![x]( \t<", SIZE // 2) + ">" + "(" * (SIZE // 2),
     "open titles": _repeat('![x](a "b ') + ")",
     "mixed titles": _repeat("![x](a \"b ![x](a 'c ") + ")",
     "titles on the next line": _repeat('![x](a\n"t" ![x](b ') + ")",
@@ -68,6 +72,11 @@ class TimeBudgetTests(unittest.TestCase):
         for shape, text in {
             "one line": "# " * (SIZE // 2) + "x",
             "many lines": _repeat("# " * 2000 + "x\n"),
+            # A long title reaches the heading-name patterns.
+            "digits title": "# " + "1" * SIZE,
+            "angle brackets title": "# " + "<" * SIZE,
+            "numbered title": "# " + _repeat("1."),
+            "many digit titles": _repeat("# " + "1" * 400 + "\n"),
         }.items():
             with self.subTest(shape=shape):
                 self.assert_fast(
@@ -77,11 +86,33 @@ class TimeBudgetTests(unittest.TestCase):
 
     def test_image_stripping_for_quality_and_identity(self):
         self.assert_fast("score_extraction", lambda: quality.score_extraction(UNTERMINATED_IMAGES, 1))
+        for shape, text in {
+            "parentheses in a token": "x" + "(" * SIZE + "x",
+            "dashes in a token": "a" + "-" * SIZE + "b",
+            "underscores in a token": "a" + "_" * SIZE + "b",
+        }.items():
+            with self.subTest(shape=shape):
+                self.assert_fast(f"score_extraction, {shape}", lambda text=text: quality.score_extraction(text, 1))
         self.assert_fast("strip_markdown_images", lambda: identity.strip_markdown_images(UNTERMINATED_IMAGES))
         self.assert_fast("strip_markdown_images, alt", lambda: identity.strip_markdown_images("![" * (SIZE // 2)))
         self.assert_fast("sanitize_ocr_output", lambda: image_ocr.sanitize_ocr_output(UNTERMINATED_IMAGES))
         with tempfile.TemporaryDirectory() as tmp:
             self.assert_fast("find_crop_refs", lambda: image_ocr.find_crop_refs(UNTERMINATED_IMAGES, Path(tmp)))
+
+    def test_finding_crop_references(self):
+        cases = {
+            "image lines": _repeat("![x](a)\n"),
+            "image lines and blank lines": _repeat("![x](a)\n\n"),
+            "one destination with title quotes": "![x](" + _repeat(' "a') + ")",
+            "destinations of title quotes": _repeat("![x](" + _repeat(' "a', 2000) + ")\n"),
+        }
+        # Each reference looks for its file once; that is linear, and left out to time the scans.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(image_ocr, "read_png_size", lambda _path: None):
+            for shape, text in cases.items():
+                with self.subTest(shape=shape):
+                    self.assert_fast(
+                        f"find_crop_refs, {shape}", lambda text=text: image_ocr.find_crop_refs(text, Path(tmp))
+                    )
 
     def test_index_build_of_one_crafted_record(self):
         record = {
@@ -130,6 +161,18 @@ class SameResultsTests(unittest.TestCase):
             [text[start:end] for start, _alt, end in fts._image_references(text)],
             ["![b](y)", "![c](<z w>)", "![d](e\n  'title')", "![f](g (h) i)"],
         )
+
+    def test_bounded_destinations_sharing_one_angle_bracket(self):
+        # Three destinations share the ">"; the bound keeps those that close within it.
+        text = "![a](<![b](<![c](<x> y)"
+        self.assertEqual(
+            [text[start:end] for start, _alt, end in fts._image_references(text)], ["![a](<![b](<![c](<x> y)"]
+        )
+        self.assertEqual(
+            [text[start:end] for start, _alt, end in fts._image_references(text, max_destination_chars=10)],
+            ["![c](<x> y)"],
+        )
+        self.assertEqual(list(fts._image_references(text, max_destination_chars=5)), [])
 
     def test_markdown_image_spans_match_the_pattern(self):
         text = "![a](x) ![b![c](y) ![d]z ![e](w\n) ![f](unclosed"

@@ -77,6 +77,17 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
 
 
 class QualityScoreTests(unittest.TestCase):
+    def test_token_edges_are_stripped_as_before(self):
+        import re
+
+        from zotero_pdf_text.quality import _strip_token_edges
+
+        old = re.compile(r"^[\W_]+|[\W_]+$")
+        for token in ("", "(", "__", "(word)", "_x_", "a.b", "--a--b--", "\u00e9t\u00e9,", "x" + "(" * 50 + "x",
+                      "\u00b2a\u0301\u00b2", "\ufffd", "1.", ".1"):
+            with self.subTest(token=token):
+                self.assertEqual(_strip_token_edges(token), old.sub("", token))
+
     def test_normal_text_is_good(self):
         score, label, signals = score_extraction(PROSE * 3, "2")
         self.assertEqual(label, QUALITY_GOOD)

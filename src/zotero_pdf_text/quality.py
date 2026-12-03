@@ -46,9 +46,26 @@ UNUSABLE_BELOW_SCORE = 0.15
 UNUSABLE_BELOW_CHARS = 200
 
 _WORDLIKE = re.compile(r"^[^\W\d_]{2,}$")
-_TOKEN_EDGE = re.compile(r"^[\W_]+|[\W_]+$")
+_EDGE_RUN = re.compile(r"[\W_]*")
 # U+FFFD plus the Private Use Areas, where a failed font mapping leaves its glyph codes.
 _GARBAGE_CHARS = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd]")
+
+
+def _edge_run_length(text: str) -> int:
+    match = _EDGE_RUN.match(text)
+    return match.end() if match else 0
+
+
+def _strip_token_edges(token: str) -> str:
+    """``token`` without its leading and trailing non-word characters and underscores.
+
+    Both ends are read with an anchored match: an unanchored ``[\\W_]+$`` retries at every
+    character of a long punctuation run and reads on to its end, quadratic time on one long token.
+    """
+    lead = _edge_run_length(token)
+    if lead == len(token):
+        return ""
+    return token[lead : len(token) - _edge_run_length(token[::-1])]
 
 
 def quality_signals(text: str, page_count: str | int | None) -> dict[str, float]:
@@ -59,7 +76,7 @@ def quality_signals(text: str, page_count: str | int | None) -> dict[str, float]
     tokens = body.split()
     wordlike = 0
     for token in tokens:
-        if _WORDLIKE.match(_TOKEN_EDGE.sub("", token)):
+        if _WORDLIKE.match(_strip_token_edges(token)):
             wordlike += 1
     garbage = len(_GARBAGE_CHARS.findall(body))
     return {

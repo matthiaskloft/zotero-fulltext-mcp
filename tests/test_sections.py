@@ -187,6 +187,15 @@ class DetectorGapTests(unittest.TestCase):
         self.assertEqual(normalize_heading("N O T E S"), "n o t e s")
         self.assertEqual(normalize_heading("Teil I Die Welt"), "teil i die welt")
 
+    def test_only_the_start_of_a_long_heading_is_read(self):
+        from zotero_pdf_text.sections import MAX_HEADING_TITLE_CHARS
+
+        prose = "a" * (MAX_HEADING_TITLE_CHARS - len("Introduction "))
+        self.assertEqual(normalize_heading(f"Introduction {prose}"), f"introduction {prose}")
+        self.assertEqual(normalize_heading(f"Introduction {prose} and more"), f"introduction {prose}")
+        self.assertEqual(normalize_heading("1" * 50_000), "1" * MAX_HEADING_TITLE_CHARS)
+        self.assertNotRegex(normalize_heading("1" * 50_000 + " References"), REFERENCES_HEADING_RE)
+
     def test_entry_markers_in_bold_blockquote_and_labels(self):
         for entry in (
             "**12.** Marlow Q, Quill R. A title. J Tests 2019;1:2-3.",

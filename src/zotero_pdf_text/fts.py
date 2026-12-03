@@ -2192,7 +2192,9 @@ _DESTINATION_STOPS: dict[str | None, re.Pattern[str]] = {
 }
 
 
-def _scan_destination(text: str, start: int, image_parens: set[int], known: dict[_ScanKey, _ScanResult]) -> _ScanResult:
+def _scan_destination(
+    text: str, start: int, image_parens: set[int], known: dict[_ScanKey, _ScanResult], limit: int
+) -> _ScanResult:
     """Read an image destination from ``start`` until the ``)`` that closes it.
 
     Destinations may hold balanced parentheses (``OneDrive (Work)/fig.png``) and carry an optional
@@ -2208,8 +2210,11 @@ def _scan_destination(text: str, start: int, image_parens: set[int], known: dict
     computed once, so all the scans of a text take linear time between them, where reading each
     on its own made a line of unterminated references cost quadratic time. Pending scans wait on
     a stack, not in recursion, since one can wait on the next across a whole line.
+
+    The scan reads no character at or past ``limit`` and fails when it would have to. A result
+    cut short by the limit is kept in ``known`` too: it is reused only by scans with a lower limit
+    (see _image_destination_ends), which would be cut short as well.
     """
-    n = len(text)
     keys: list[_ScanKey | None] = [None]
     frames: list[_ScanFrame] = [(start, None, False, 0)]
     while True:
@@ -2219,7 +2224,7 @@ def _scan_destination(text: str, start: int, image_parens: set[int], known: dict
         result: _ScanResult | None = None
         waiting = False
         while result is None:
-            found = _DESTINATION_STOPS[quote].search(text, i)
+            found = _DESTINATION_STOPS[quote].search(text, i, limit)
             if found is None:
                 result = (None, False)
                 break
@@ -2242,9 +2247,9 @@ def _scan_destination(text: str, start: int, image_parens: set[int], known: dict
                 continue
             if char == "\n":
                 following = i + 1
-                while following < n and text[following] in " \t":
+                while following < limit and text[following] in " \t":
                     following += 1
-                if following >= n or text[following] == "\n":
+                if following >= limit or text[following] == "\n":
                     result = (None, False)
                     break
                 if quote is None:
@@ -2259,7 +2264,7 @@ def _scan_destination(text: str, start: int, image_parens: set[int], known: dict
             elif quote is not None:
                 if char == quote:
                     quote = None
-            elif char == "\\" and i + 1 < n:
+            elif char == "\\" and i + 1 < limit:
                 i += 1
             elif char in "\"'" and text[i - 1] in " \t":
                 quote = char
@@ -2335,8 +2340,13 @@ def _image_destination_ends(text: str, max_chars: int | None) -> dict[int, int |
     Each ``(`` an ``![...]`` leads to opens a destination, optionally wrapped in ``<...>`` (which
     may not span lines). The value is None when the destination is unterminated, or longer than
     ``max_chars`` when that bound is given. The scans share their results (see _scan_destination),
-    and the first ``>`` or line break after each ``(`` is carried backwards rather than searched
-    for again, so a long line of unterminated references takes linear time.
+    destinations that start at the same index (every ``<`` before one ``>``) share one scan, and
+    the first ``>`` or line break after each ``(`` is carried backwards rather than searched for
+    again, so a long line of unterminated references takes linear time.
+
+    With a bound, no scan reads past it: the bound is each scan's ``limit``. The destinations are
+    read last to first, so each limit is lower than those of the scans before it, and a shared
+    result that one limit cut short is cut short by every later one too.
     """
     open_parens: list[int] = []
     pos = 0
@@ -2349,6 +2359,7 @@ def _image_destination_ends(text: str, max_chars: int | None) -> dict[int, int |
         pos = alt_end
     image_parens = set(open_parens)
     known: dict[_ScanKey, _ScanResult] = {}
+    scanned: dict[int, int | None] = {}
     ends: dict[int, int | None] = {}
     angle_stop = len(text)
     searched_from = len(text)
@@ -2357,17 +2368,24 @@ def _image_destination_ends(text: str, max_chars: int | None) -> dict[int, int |
         if match:
             angle_stop = match.start()
         searched_from = open_paren + 1
+        limit = len(text) if max_chars is None else min(len(text), open_paren + 1 + max_chars)
         i = open_paren + 1
         while i < len(text) and text[i] in " \t":
             i += 1
-        end: int | None = None
+        scan_start: int | None = None
         if not text.startswith("<", i):
-            end = _scan_destination(text, i, image_parens, known)[0]
-        elif angle_stop < len(text) and text[angle_stop] == ">":
-            end = _scan_destination(text, angle_stop + 1, image_parens, known)[0]
+            scan_start = i
+        elif angle_stop < limit and text[angle_stop] == ">":
+            scan_start = angle_stop + 1
+        end: int | None = None
+        if scan_start is not None:
+            if scan_start not in scanned:
+                scanned[scan_start] = _scan_destination(text, scan_start, image_parens, known, limit)[0]
+            end = scanned[scan_start]
         # A scan bounded at max_chars reads what the unbounded one reads until it closes or passes
-        # the bound, so it succeeds exactly when the unbounded one closes within the bound.
-        if end is not None and max_chars is not None and end > open_paren + 1 + max_chars:
+        # the bound, so it succeeds exactly when the unbounded one closes within the bound. A
+        # shared result may come from a scan with a higher limit.
+        if end is not None and end > limit:
             end = None
         ends[open_paren] = end
     return ends

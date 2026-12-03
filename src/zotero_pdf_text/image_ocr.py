@@ -13,6 +13,7 @@ position.
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import hashlib
 import json
@@ -37,7 +38,7 @@ from .artifacts import (
 )
 from .config import ImageOcrSettings
 from .converter import _with_front_matter
-from .fts import get_item_context
+from .fts import MAX_IMAGE_DESTINATION_CHARS, get_item_context
 from .identity import (
     MARKDOWN_IMAGE_RE,
     front_matter_fields,
@@ -231,6 +232,9 @@ def link_basename(link: str) -> str:
     separators are normalised explicitly: ``Path(r"C:\\a\\b.png").name`` returns the entire
     string on POSIX, so relying on pathlib alone would silently fail on non-Windows CI.
     """
+    if len(link) > MAX_IMAGE_DESTINATION_CHARS:
+        # Not a path this project writes; the title pattern below is quadratic on a long target.
+        return ""
     target = link.strip()
     if target.startswith("<") and target.endswith(">"):
         target = target[1:-1].strip()
@@ -252,30 +256,50 @@ def _link_target(markup: str) -> str:
     return markup[open_paren:-1]
 
 
-def _neighbouring_lines(body: str, start: int, end: int, *, forward: bool, count: int) -> list[str]:
-    """Return up to ``count`` non-blank lines outward from a span, nearest first.
+def _is_neighbour(stripped: str) -> bool:
+    """Whether a stripped line can be a caption neighbour: not blank and not a lone image."""
+    return bool(stripped) and not MARKDOWN_IMAGE_RE.fullmatch(stripped)
 
-    More than one is needed because a caption label can sit a full line beyond its own title --
-    "Table 1", a blank line, the italicised title, then the crop -- so the label that says which
-    *kind* of element this is falls outside the nearest line. See CAPTION_TITLE_RE.
+
+class _Lines:
+    """The lines of a body, read once: where each starts, and which can be a caption neighbour.
+
+    Reading the body around each image again took quadratic time on a body of many images.
     """
-    segment = body[end:] if forward else body[:start]
-    lines = segment.split("\n")
-    ordered = lines if forward else reversed(lines)
-    found: list[str] = []
-    for line in ordered:
-        stripped = line.strip()
-        if stripped and not MARKDOWN_IMAGE_RE.fullmatch(stripped):
-            found.append(stripped)
-            if len(found) == count:
-                break
-    return found
 
+    def __init__(self, body: str) -> None:
+        self.body = body
+        self.starts = [0]
+        position = body.find("\n")
+        while position != -1:
+            self.starts.append(position + 1)
+            position = body.find("\n", position + 1)
+        stripped = (line.strip() for line in body.split("\n"))
+        self.neighbours = [(index, line) for index, line in enumerate(stripped) if _is_neighbour(line)]
+        self.neighbour_indexes = [index for index, _ in self.neighbours]
 
-def _neighbouring_line(body: str, start: int, end: int, *, forward: bool) -> str:
-    """Return the nearest non-blank line after (or before) a span, for caption detection."""
-    lines = _neighbouring_lines(body, start, end, forward=forward, count=1)
-    return lines[0] if lines else ""
+    def around(self, start: int, end: int, *, forward: bool, count: int) -> list[str]:
+        """Return up to ``count`` non-blank lines outward from a span, nearest first.
+
+        The part of the span's own line before (or after) it counts as the nearest line. More than
+        one is needed because a caption label can sit a full line beyond its own title -- "Table
+        1", a blank line, the italicised title, then the crop -- so the label that says which
+        *kind* of element this is falls outside the nearest line. See CAPTION_TITLE_RE.
+        """
+        if forward:
+            line = bisect.bisect_right(self.starts, end) - 1
+            line_end = self.starts[line + 1] - 1 if line + 1 < len(self.starts) else len(self.body)
+            nearest = self.body[end:line_end].strip()
+            first = bisect.bisect_right(self.neighbour_indexes, line)
+            beyond = self.neighbours[first : first + count]
+        else:
+            line = bisect.bisect_right(self.starts, start) - 1
+            nearest = self.body[self.starts[line] : start].strip()
+            first = bisect.bisect_left(self.neighbour_indexes, line)
+            beyond = self.neighbours[max(0, first - count) : first][::-1]
+        found = [nearest] if _is_neighbour(nearest) else []
+        found.extend(text for _, text in beyond)
+        return found[:count]
 
 
 def is_caption_title(line: str) -> bool:
@@ -297,9 +321,11 @@ def find_crop_refs(body: str, images_dir: Path) -> list[CropRef]:
     belong to a different machine than the one running this command.
     """
     refs: list[CropRef] = []
+    lines = _Lines(body)
     for start, end in markdown_image_spans(body):
         markup = body[start:end]
-        preceding = _neighbouring_lines(body, start, end, forward=False, count=2)
+        preceding = lines.around(start, end, forward=False, count=2)
+        following = lines.around(start, end, forward=True, count=1)
         link = _link_target(markup)
         basename = link_basename(link)
         png_path: Path | None = None
@@ -324,7 +350,7 @@ def find_crop_refs(body: str, images_dir: Path) -> list[CropRef]:
                 width=width,
                 height=height,
                 text_before=preceding[0] if preceding else "",
-                text_after=_neighbouring_line(body, start, end, forward=True),
+                text_after=following[0] if following else "",
                 byte_size=byte_size,
                 text_lead=preceding[1] if len(preceding) > 1 else "",
             )
