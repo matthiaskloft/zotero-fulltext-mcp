@@ -379,7 +379,7 @@ All notable changes to this project are documented here. Format loosely follows
   either, so the notes artifact cannot change the checked distributions.
 - Every GitHub Action in the release, CI and live Zotero workflows is pinned to a commit SHA
   (same commits the previous tags pointed to), with Dependabot proposing updates weekly, also for
-  the Python dependencies in `pyproject.toml` and `uv.lock`. CI and
+  the Python dependencies (Dependabot's `uv` ecosystem). CI and
   live Zotero checkouts no longer keep the workflow token in the clone
   (`persist-credentials: false`).
 - Scans of converted text that took time growing with the square of the length of one crafted

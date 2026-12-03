@@ -5,9 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
-  # Python dependencies in pyproject.toml and uv.lock. Pins inside workflow `run:` steps (twine,
-  # the uv version) are not covered, nor, as far as the docs say, the hatchling pin in
-  # [build-system]; check those by hand.
+  # Python dependencies of the uv project. Pins inside workflow `run:` steps (twine, the uv
+  # version) are not watched by any entry here, and the hatchling pin in [build-system] may not
+  # be either; check those by hand.
   - package-ecosystem: uv
     directory: /
     schedule:

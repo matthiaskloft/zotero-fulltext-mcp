@@ -175,6 +175,35 @@ class SameResultsTests(unittest.TestCase):
         )
         self.assertEqual(list(fts._image_references(text, max_destination_chars=5)), [])
 
+    @staticmethod
+    def _old_neighbouring_lines(body: str, start: int, end: int, *, forward: bool, count: int) -> list[str]:
+        # image_ocr's per-reference version before the lines were read once.
+        lines = (body[end:] if forward else body[:start]).split("\n")
+        found: list[str] = []
+        for line in lines if forward else reversed(lines):
+            stripped = line.strip()
+            if stripped and not identity.MARKDOWN_IMAGE_RE.fullmatch(stripped):
+                found.append(stripped)
+                if len(found) == count:
+                    break
+        return found
+
+    def test_crop_reference_neighbours_match_the_old_reading(self):
+        body = (
+            "Table 1\r\n\r\n_A title_\n![a](x.png)\n\n![b](y.png)\ntext ![c](z.png) after\n"
+            "  \n![d](w.png \"t\")\n\nFigure 2. Caption\n![e](v.png)"
+        )
+        refs = image_ocr.find_crop_refs(body, Path("missing-images-dir"))
+        self.assertEqual(len(refs), 5)
+        for ref in refs:
+            with self.subTest(markup=ref.markup):
+                start, end = ref.span
+                before = self._old_neighbouring_lines(body, start, end, forward=False, count=2)
+                after = self._old_neighbouring_lines(body, start, end, forward=True, count=1)
+                self.assertEqual(ref.text_before, before[0] if before else "")
+                self.assertEqual(ref.text_lead, before[1] if len(before) > 1 else "")
+                self.assertEqual(ref.text_after, after[0] if after else "")
+
     def test_markdown_image_spans_match_the_pattern(self):
         text = "![a](x) ![b![c](y) ![d]z ![e](w\n) ![f](unclosed"
         self.assertEqual(
