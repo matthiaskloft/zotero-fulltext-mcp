@@ -952,6 +952,102 @@ def _write_raw_markdown(args, **kwargs):
     Path(args[4]).write_text("# Extracted\n\nBody text", encoding="utf-8")
 
 
+class PyMuPDFThreadSafetyTests(unittest.TestCase):
+    """PyMuPDF does not support concurrent use from several threads (#242).
+
+    `convert --workers N` runs rows on a thread pool, and the drawing-density sample opens each
+    PDF in-process, so the sample must never run on two worker threads at once.
+    """
+
+    def test_drawing_density_samples_never_overlap_across_workers(self):
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        state = {"active": 0, "max_active": 0, "opens": 0}
+        state_lock = threading.Lock()
+
+        class _Document:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                with state_lock:
+                    state["active"] -= 1
+                return False
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                return SimpleNamespace(get_drawings=lambda: [])
+
+        def _open(path):
+            with state_lock:
+                state["opens"] += 1
+                state["active"] += 1
+                state["max_active"] = max(state["max_active"], state["active"])
+            time.sleep(0.05)  # hold the "document" open long enough for other workers to collide
+            return _Document()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            attachments = []
+            for index in range(4):
+                pdf = root / f"paper{index}.pdf"
+                pdf.write_bytes(b"%PDF")
+                attachments.append((f"ATTACH{index}", pdf))
+            report = root / "mapping_report.csv"
+            _write_unverified_mapping_report(report, attachments)
+            config = ProjectConfig(root, root, root, root / "output")
+
+            with (
+                patch("zotero_pdf_text.converter.fitz", SimpleNamespace(open=_open)),
+                patch("zotero_pdf_text.converter.subprocess.run", side_effect=_write_raw_markdown),
+            ):
+                convert_unverified(config, report, workers=4)
+
+        self.assertGreaterEqual(state["opens"], 4)
+        self.assertEqual(state["max_active"], 1)
+
+    def test_in_process_pymupdf_use_is_pinned(self):
+        """Guard: a new in-process PyMuPDF call must be reviewed for thread safety.
+
+        Only these modules import PyMuPDF. `_extract_markdown` and `math_detection` run in the
+        extractor subprocess, `pdf_probe` in the single-threaded mapper and orphan discovery,
+        and inside `converter` only `_sample_drawing_density` touches `fitz`, under the lock.
+        """
+        import ast
+
+        import zotero_pdf_text
+
+        package = Path(zotero_pdf_text.__file__).parent
+        importers = set()
+        for module in package.glob("*.py"):
+            tree = ast.parse(module.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                names = []
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    names = [node.module]
+                if any(name.split(".")[0] in {"pymupdf", "pymupdf4llm", "fitz"} for name in names):
+                    importers.add(module.stem)
+        self.assertEqual(importers, {"converter", "_extract_markdown", "math_detection", "pdf_probe"})
+
+        tree = ast.parse((package / "converter.py").read_text(encoding="utf-8"))
+        users = {
+            function.name
+            for function in ast.walk(tree)
+            if isinstance(function, ast.FunctionDef)
+            for node in ast.walk(function)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in {"fitz", "pymupdf4llm"}
+        }
+        self.assertEqual(users, {"_sample_drawing_density"})
+
+
 class SourceStabilityTests(unittest.TestCase):
     """Provenance must describe the bytes that were actually extracted.
 

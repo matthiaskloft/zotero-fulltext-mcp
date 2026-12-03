@@ -71,7 +71,7 @@ Ownership: PDF-to-Markdown/reference fidelity. Detailed decisions and acceptance
 | **E4** | Optional GROBID reference parsing and artifact-based validation | Planned | E1, reviewed reference expectations from E2 | [#83](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/83) extraction scope |
 | **E5** | Full-page OCR for scanned PDFs without a text layer | Planned | E1/E2 to measure OCR quality | [#147](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/147) |
 | **E6** | Convert non-PDF attachments (EPUB, HTML snapshots, PPTX) into the same Markdown and index | Planned | E1/E2 to measure conversion quality | [#174](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/174) |
-| **E7** | Keep PyMuPDF off `convert`'s worker threads: the drawing-density sample still opens PDFs in-process from several threads, which PyMuPDF does not support | Planned (bug) | — | [#242](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/242) |
+| **E7** | Keep PyMuPDF off `convert`'s worker threads: the drawing-density sample opened PDFs in-process from several threads, which PyMuPDF does not support | Implemented, unreleased: the sample runs under a lock, and a test pins which modules use PyMuPDF | — | [#242](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/242) |
 | **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 
 ### Chunking and retrieval
