@@ -374,20 +374,31 @@ All notable changes to this project are documented here. Format loosely follows
   `verify`, `pypi`, `testpypi` and `github-release` stop unless the downloaded files match the
   recorded hashes exactly (`github-release` also checks the release notes against the hash
   recorded in `validate`), and `pypi` checks again that the tagged commit is on `master`. The
-  build backend (`hatchling==1.33.0`) and Twine (`twine==7.0.0`) are pinned.
+  build backend (`hatchling==1.33.0`) and Twine (`twine==7.0.0`) are pinned. `github-release`
+  downloads the distributions and the release notes, each into its own folder, before it checks
+  either, so the notes artifact cannot change the checked distributions.
 - Every GitHub Action in the release, CI and live Zotero workflows is pinned to a commit SHA
-  (same commits the previous tags pointed to), with Dependabot proposing updates weekly. CI and
+  (same commits the previous tags pointed to), with Dependabot proposing updates weekly, also for
+  the Python dependencies in `pyproject.toml` and `uv.lock`. CI and
   live Zotero checkouts no longer keep the workflow token in the clone
   (`persist-credentials: false`).
-- A PDF whose text holds one long crafted line no longer stalls the index build. Image references
-  (`![x](a.png ` repeated without a closing `)`), heading marks (`# # # ...`) and HTML comments
-  (`<!--` repeated, read with `--enable-annotations`) took time growing with the square of the line
-  length: 200 KB took from seconds to hours in `rebuild-index`, `update-index` and highlight
-  linking, on every rebuild, and the same image references slowed `ocr-images`. These scans now
-  take linear time (at most about 0.2 s for 200 KB) and give
-  the same results as before: chunks, image blanking, quality scores and highlight links were
-  compared on the 97 public benchmark PDFs and the synthetic OCR corpus, in both extractors'
-  output, with no difference. No rebuild is needed.
+- Scans of converted text that took time growing with the square of the length of one crafted
+  line now take linear time, so such a line in a PDF no longer stalls the index build through
+  them: image references (`![x](a.png ` repeated without a closing `)`, or `![x](<` repeated
+  before a single `>`), heading marks (`# # # ...`), a long heading title (`# 1111...`,
+  `# <<<<...`), a long run of punctuation inside one word (scored for extraction quality) and
+  HTML comments (`<!--` repeated, read with `--enable-annotations`). 200 KB took from seconds to
+  hours in `rebuild-index`, `update-index` and highlight linking, on every rebuild. In
+  `ocr-images`, finding the image references of a paper with many images, or with a long image
+  title, did the same. On the shapes in the test suite each of these scans now takes at most
+  about 0.5 s for 200 KB (`ocr-images` adds one file lookup per image). This is no time limit per
+  record: a text shape not covered here can still be slow. The results are the same as before,
+  with two exceptions: only the first 200 characters of a heading are read to decide its section
+  role, and `ocr-images` finds no image file for a destination longer than 1,024 characters. Each
+  changed scan was compared with the code it replaces on generated text; an earlier revision of
+  the image, heading-mark and HTML-comment scans was also compared on the 97 public benchmark PDFs
+  and the synthetic OCR corpus, in both extractors' output, with no difference. No rebuild is
+  needed.
 - A line break in a Zotero field (title, creators, DOI, citation key) no longer breaks out of the
   converted Markdown's front matter. It ended the front matter early, so the lines after it,
   including `source_path` (the PDF's local path), became body text that was indexed and returned
@@ -403,7 +414,10 @@ All notable changes to this project are documented here. Format loosely follows
   `localhost`) directly, ignoring `HTTP_PROXY` and the system proxy settings: before, a configured
   proxy received every crop. A redirect from the OCR server is refused for any host, and an answer
   over 16 MB is an error instead of being read into memory. Another host is still reached through
-  the proxy settings, over plain HTTP; `docs/operations.md` now says so.
+  the proxy settings, over plain HTTP; `docs/operations.md` now says so. Loopback means
+  `localhost` (also written `localhost.`), an address in `127.0.0.0/8`, `::1`, or an IPv4-mapped
+  loopback address (`::ffff:127.0.0.1`), here and for local API writes; `0.0.0.0`, other names
+  ending in `.localhost` and shorthand such as `127.1` are other hosts.
 - Network paths stored in Zotero (`\\host\share\...`, `//host/share/...`, their mixed-separator
   forms and the other prefixes Windows sends to a network host, also behind `attachments:`) are
   no longer looked up unless they lie under
