@@ -281,5 +281,24 @@ class LegacyIndexTests(unittest.TestCase):
             self.assertTrue(stats["schema_current"])
 
 
+
+class McpTermCountTests(unittest.TestCase):
+    """The MCP layer counts query and filter words the way search_fts does."""
+
+    def test_a_symbol_only_query_or_filter_is_accepted(self):
+        from zotero_pdf_text import mcp_contract
+
+        self.assertEqual(mcp_contract._validate_query("\u2122"), "\u2122")
+        self.assertEqual(mcp_contract._validate_search_filter("\u33cf", "title"), "\u33cf")
+        self.assertEqual(fts.split_search_terms("10\u33cf psychometr*"), ["10\u33cf", "psychometr"])
+
+    def test_punctuation_alone_is_still_rejected(self):
+        from zotero_pdf_text import mcp_contract
+
+        for call in (lambda: mcp_contract._validate_query("?!"), lambda: mcp_contract._validate_search_filter("--", "title")):
+            with self.assertRaises(mcp_contract.PublicMcpError):
+                call()
+
+
 if __name__ == "__main__":
     unittest.main()

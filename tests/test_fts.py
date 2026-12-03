@@ -298,7 +298,7 @@ class FtsTests(unittest.TestCase):
             replacement = get_fulltext(sqlite_db, attachment_key="ATTACH1", chunk_index=0)
             self.assertEqual((replacement.start_char, replacement.end_char, replacement.text), (2, 22, "replacement evidence"))
 
-    def test_search_candidate_query_is_capped(self):
+    def test_search_query_limit_is_the_result_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             jsonl = root / "index.jsonl"
@@ -322,10 +322,10 @@ class FtsTests(unittest.TestCase):
 
             with patch("zotero_pdf_text.fts.sqlite3.connect", side_effect=connect_with_recording):
                 search_fts(sqlite_db, "cultural", limit=1)
-                self.assertEqual(_RecordingConnection.captured_limit, 50)
+                self.assertEqual(_RecordingConnection.captured_limit, 1)
                 search_fts(sqlite_db, "cultural", limit=100)
 
-            self.assertEqual(_RecordingConnection.captured_limit, 500)
+            self.assertEqual(_RecordingConnection.captured_limit, 100)
 
     def test_search_deduplicates_long_title_matches_before_applying_the_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1628,11 +1628,11 @@ class SearchFilterTests(unittest.TestCase):
             self.assertEqual(self._keys(everything), {"A", "B", "F"})
             self.assertEqual(self._keys(search_fts(db, None, author="doe", year_from=2000)), {"F"})
 
-    def test_filters_apply_before_candidate_limit(self):
+    def test_filters_apply_before_the_limit(self):
         noise = [
             _filter_record(f"N{i:03d}", creators="Noise Author", year="1990", title="Heuristics heuristics heuristics",
                            text="heuristics " * 30)
-            for i in range(fts_module.MIN_SEARCH_CANDIDATES + 10)
+            for i in range(60)
         ]
         target = _filter_record("TARGET", creators="Target Writer", year="2015", title="Other", text="A heuristics remark.")
         with tempfile.TemporaryDirectory() as tmp:
