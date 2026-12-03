@@ -5,6 +5,12 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Changed
+
+- `benchmarks/preprints/sources.json` pins the SHA-256 of all four preprints, so
+  `tools/build_preprint_benchmark.py` fetches and rebuilds them again; rebuilding from the pinned
+  PDFs reproduces the committed crops and geometry unchanged. Benchmark-side only.
+
 ## [0.18.0] - 2026-12-03
 
 ### Added

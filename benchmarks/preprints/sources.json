@@ -8,7 +8,7 @@
       "venue": "PsyArXiv / Psychometrika (open preprint)",
       "doi": "10.1017/psy.2025.10058",
       "osf_id": "dzvw2",
-      "sha256": null,
+      "sha256": "5e33507cbc81a8408771a620397f39f8562eb08a9ef152e049b334af340b74e2",
       "note": "One evolving OSF preprint: early versions are titled 'Interval Truth Model', the latest (v5) 'Interval Consensus Model'. osf.io/dzvw2/download returns the latest version, so this single key covers both titles of the Psychometrika-trio pair.",
       "license": "author preprint; crops redistributed with author's permission"
     },
@@ -19,7 +19,7 @@
       "venue": "Psychometrika (open preprint)",
       "doi": "10.1007/s11336-023-09924-7",
       "osf_id": "h4f8a",
-      "sha256": null,
+      "sha256": "977d23a65d57db2c70e19decf56b936376645f2cb49d0b26874105b21bceb586",
       "license": "author preprint; crops redistributed with author's permission"
     },
     "discriminant_validity": {
@@ -29,7 +29,7 @@
       "venue": "Educational and Psychological Measurement (open preprint)",
       "doi": "10.1177/00131644241283400",
       "osf_id": "esvxk",
-      "sha256": null,
+      "sha256": "37017c721866274b080e59948e3d72000ebc95225b2d2f7461299b558d80b7f8",
       "license": "author preprint; crops redistributed with author's permission"
     },
     "dual_range_slider": {
@@ -39,7 +39,7 @@
       "venue": "Behavior Research Methods (open preprint)",
       "doi": "10.3758/s13428-024-02394-4",
       "osf_id": "pa4m3",
-      "sha256": null,
+      "sha256": "38cca1e48b4b7b4184a7a0d1178e7f798e804268c93cd9f1c9a0eeb23b9cb6cf",
       "license": "author preprint; crops redistributed with author's permission"
     }
   }
