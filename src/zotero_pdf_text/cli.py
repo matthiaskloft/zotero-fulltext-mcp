@@ -88,6 +88,7 @@ from .lock import PipelineLockedError, pipeline_write_lock
 from .output_status import output_status
 from . import index_repair, provenance_reconvert
 from .mapper import run_dry_run
+from .pdf_probe import PdfProbeUnavailableError
 from .mcp_contract import (
     ANNOTATION_MCP_TOOL_NAMES,
     BIBTEX_MCP_TOOL_NAME,
@@ -1244,7 +1245,7 @@ def main(argv: list[str] | None = None) -> int:
         validate_config(config)
         try:
             run_dir = run_dry_run(config)
-        except (SnapshotUnsafeError, SnapshotUnstableError) as exc:
+        except (SnapshotUnsafeError, SnapshotUnstableError, PdfProbeUnavailableError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(f"Dry-run complete: {run_dir}")

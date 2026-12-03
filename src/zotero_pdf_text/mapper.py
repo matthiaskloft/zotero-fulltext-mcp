@@ -24,7 +24,7 @@ from .identity import (
     safe_folder_id,
 )
 from .layout import RUN_INFO_FILENAME, new_run_dir
-from .pdf_probe import extract_early_text
+from .pdf_probe import PdfProbeUnavailableError, extract_early_text
 from .zotero_db import AttachmentRecord, load_attachment_records, snapshot_database
 
 try:
@@ -462,6 +462,8 @@ def _mapped_row(
             year_evidence=evidence.year_evidence,
             observed_dois=";".join(evidence.observed_dois),
         )
+    except PdfProbeUnavailableError:
+        raise
     except Exception as exc:
         return _row(
             classification="error",
@@ -523,6 +525,8 @@ def _metadata_candidate_row(
             year_evidence=evidence.year_evidence,
             observed_dois=";".join(evidence.observed_dois),
         )
+    except PdfProbeUnavailableError:
+        raise
     except Exception as exc:
         return _row(
             classification="error",

@@ -36,6 +36,11 @@ class PdfProbeTimeoutError(PdfProbeError):
     pass
 
 
+class PdfProbeUnavailableError(RuntimeError):
+    """The worker process could not start, so no PDF can be probed. Not a per-PDF failure:
+    callers let it end the run instead of marking every PDF unreadable."""
+
+
 def extract_early_text(path: Path, *, pages: int, max_page_chars: int) -> tuple[str, int]:
     """Text of the first `pages` pages (each cut to `max_page_chars`) and the page count."""
     reply = _WORKER.request(
@@ -110,11 +115,13 @@ class _ProbeWorker:
             try:
                 line = self._replies.get(timeout=max(0.0, deadline - time.monotonic()))
             except queue.Empty:
-                raise PdfProbeError(
+                raise PdfProbeUnavailableError(
                     f"PDF probe worker did not start within {WORKER_START_TIMEOUT_SECONDS} seconds"
                 ) from None
             if line is None:
-                raise PdfProbeError("PDF probe worker exited during start-up")
+                raise PdfProbeUnavailableError(
+                    f"PDF probe worker exited during start-up ({' '.join(self._argv)})"
+                )
             try:
                 if json.loads(line) == {"status": _READY}:
                     return

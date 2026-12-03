@@ -20,7 +20,7 @@ from .orphan_candidates import (
     mark_status,
     write_run_candidates,
 )
-from .pdf_probe import extract_early_text
+from .pdf_probe import PdfProbeUnavailableError, extract_early_text
 from .zotero_db import ParentCandidateRecord, load_items_without_pdf_attachment
 
 CANDIDATES_RELATIVE_PATH = Path(REVIEW_DIRNAME) / "orphan_candidates.jsonl"
@@ -82,6 +82,8 @@ def run_orphan_discovery(
                 pages=config.early_pages,
                 max_page_chars=config.max_page_chars,
             )
+        except PdfProbeUnavailableError:
+            raise
         except Exception as exc:
             logging.warning("Skipping unreadable orphan PDF %s: %s", source_path, exc)
             continue

@@ -121,6 +121,27 @@ class PdfProbeWorkerFailureTests(unittest.TestCase):
                 rows = build_mapping_rows(config, [_record("KEY", "attachments:paper.pdf")], [source], [])
         self.assertEqual((rows[0].classification, rows[0].identity_rule), ("error", "pdf_probe_failed"))
         self.assertIn("exceeded 60 seconds", rows[0].error)
+    def test_a_worker_that_cannot_start_ends_the_run(self):
+        # Not a per-PDF failure: dry-run must not mark every PDF unreadable and exit 0.
+        worker = self._worker("import sys; sys.exit(1)")
+        with self.assertRaisesRegex(pdf_probe.PdfProbeUnavailableError, "start-up"):
+            worker.request({"op": "early_text"}, timeout=60)
+
+    def test_dry_run_lets_an_unavailable_worker_end_the_run(self):
+        from zotero_pdf_text.config import ProjectConfig
+        from zotero_pdf_text.mapper import SourceFile, build_mapping_rows
+
+        from test_mapper import _record
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = SourceFile(path=root / "paper.pdf", suffix=".pdf", size=4, modified="2026-12-01T12:00:00", sha256="abc")
+            config = ProjectConfig(root, root, root, root / "out")
+            unavailable = pdf_probe.PdfProbeUnavailableError("PDF probe worker exited during start-up")
+            with patch("zotero_pdf_text.mapper.extract_early_text", side_effect=unavailable):
+                with self.assertRaises(pdf_probe.PdfProbeUnavailableError):
+                    build_mapping_rows(config, [_record("KEY", "attachments:paper.pdf")], [source], [])
+
 
 
 if __name__ == "__main__":

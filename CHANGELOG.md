@@ -436,7 +436,8 @@ All notable changes to this project are documented here. Format loosely follows
   process with a 60-second limit per PDF, like conversion itself; one worker serves a whole run.
   A PDF that exceeds the limit or crashes the worker is reported as before for an unreadable PDF
   (`error` with `pdf_probe_failed` in the mapping report, skipped by `find-orphan-parents`, no
-  drawing-density increase in conversion). The conversion timeout scaled from page count and
+  drawing-density increase in conversion). If the worker cannot start at all, `dry-run` and
+  `find-orphan-parents` stop with an error instead of marking every PDF unreadable. The conversion timeout scaled from page count and
   drawing density is capped at 2 hours, because the page count is whatever the PDF declares; a
   paper that needs longer ends as a timeout candidate (`list_timeout_candidates`) and
   `retry-timeout` still gives it a longer limit. The drawing sample is no longer taken for papers
