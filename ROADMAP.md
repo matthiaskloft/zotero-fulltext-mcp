@@ -1,24 +1,29 @@
 # Development Roadmap
 
 What to work on next, and why. Reviewed against local code on **2026-12-03**;
-latest published release: **0.17.0** (2026-11-24); Zotero track work and section roles since then are unreleased. Status describes implementation, not live GitHub issue/alert state.
+latest release: **0.18.0** (released 2026-12-03). Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
 
 Read-only Zotero PDFs → Markdown → immutable SQLite FTS5 generations → MCP/CLI search.
 Implemented: metadata filters, prefix, proximity and opt-in stemmed search, DOI/ISBN lookup (0.17.0),
-section roles with an opt-in reference-list filter and opt-in abstract and tag filters (unreleased),
-opt-in read-only Zotero annotations and Zotero writes through the local API (unreleased),
+section roles with an opt-in reference-list filter and opt-in abstract and tag filters (0.18.0),
+opt-in read-only Zotero annotations and Zotero writes through the local API (0.18.0),
 quality/language heuristics, physical page maps where measured,
 verified passage locators, passage images, library audits, crash-safe publication and retrieval
-benchmark harnesses. Production chunks use structure-v1: 1500 characters with up to 150 overlap
-within split paragraphs. Semantic retrieval and automatic context assembly remain planned.
+benchmark harnesses. Production chunks use structure-v2: 1500 characters with up to 150 overlap
+within split paragraphs, never crossing a section-role boundary. Semantic retrieval and automatic context assembly remain planned.
 
 Released in 0.16.0: Marker whole-paper reconversion and its ML dependencies removed (existing
 Marker records remain readable; remove obsolete `--enable-reconvert` registration flags). Released
 in 0.16.1: the E1 extraction-evaluation schemas, scorer and olmOCR-bench adapter, plus the E2 pilot
 manifest and draft tooling. Released in 0.17.0: observation exporter, run harness and
 agent-reviewed pilot labels for E2, and #77 prefix/`near`/stemmed search and `lookup_identifier`.
+Released in 0.18.0: Z1–Z5 (Zotero 8–10 live tests, version support rule, search normalization,
+read-only annotations, writes through Zotero 10's local API), section roles with `structure-v2`
+and the `reference_lists` option, abstract and tag filters, the first E2 baseline, the agent
+workflow suite (W1) and upgrade check (W7), `dry-run` link and broken-file reports (M3 WP1
+parts 1–3a), and security hardening of requests, the release workflow and text scans.
 
 Updating the package does not rebuild existing indexes or backfill page maps. Re-chunking can
 invalidate locators; older extractions need reconversion for measured pages. See
@@ -71,7 +76,8 @@ Ownership: PDF-to-Markdown/reference fidelity. Detailed decisions and acceptance
 | **E4** | Optional GROBID reference parsing and artifact-based validation | Planned | E1, reviewed reference expectations from E2 | [#83](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/83) extraction scope |
 | **E5** | Full-page OCR for scanned PDFs without a text layer | Planned | E1/E2 to measure OCR quality | [#147](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/147) |
 | **E6** | Convert non-PDF attachments (EPUB, HTML snapshots, PPTX) into the same Markdown and index | Planned | E1/E2 to measure conversion quality | [#174](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/174) |
-| **E7** | Keep PyMuPDF off `convert`'s worker threads: the drawing-density sample opened PDFs in-process from several threads, which PyMuPDF does not support | Implemented, unreleased: the sample runs under a lock, and a test pins which modules use PyMuPDF | — | [#242](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/242) |
+| **E7** | Keep PyMuPDF off `convert`'s worker threads: the drawing-density sample opened PDFs in-process from several threads, which PyMuPDF does not support | Implemented (0.18.0): the sample runs under a lock, and a test pins which modules use PyMuPDF | — | [#242](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/242) |
+| **E8** | Apply the v0.18.0 network-path guard to `source_path` values read from mapping reports and indexes written by earlier versions (conversion, audit, repair, provenance reconversion) | Planned: today the CHANGELOG asks users to rerun `dry-run` | — | [#261](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/261) |
 | **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 
 ### Chunking and retrieval
@@ -85,10 +91,11 @@ repeated headers and assembled context retain source mappings and count toward c
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
 | **S1a** | Reviewed evidence judgments, agent trials and size/boundary/overlap sweeps | Validation pending: harness and first measurements shipped. Also the evidence for making stemming the default or searching abstracts without the filter (from the archived S4-lexical) | Frozen Markdown; E1/E2 baseline before default promotion | [#107](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/107) |
-| **S4-structure** | Source-block IDs, hierarchy, neighbor links, section labels and production token budgets; preserve equations/captions/table rows | Partial: pages, spans, heading paths, character chunks and section roles (front matter/body/references/appendix with confidence, `structure-v2`, unreleased) shipped | S1a; E1/E2 before default promotion | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) prerequisites |
+| **S4-structure** | Source-block IDs, hierarchy, neighbor links, section labels and production token budgets; preserve equations/captions/table rows | Partial: pages, spans, heading paths, character chunks and section roles (front matter/body/references/appendix with confidence, `structure-v2`, 0.18.0) shipped | S1a; E1/E2 before default promotion | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) prerequisites |
 | **S4a** | Bounded parent/neighbor/caption context and deduplicated path assembly, with per-span citations and explicit gaps | Planned: manual navigation exists | S1a, S4-structure | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) assembly scope |
 | **S4-latency** | Bound the cost of common-term queries (every matching chunk is ranked before the per-record step) without changing results | Planned: p50 about 75 ms but p95 about 10-14 s on a real library; options in the issue | — | [#254](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/254) |
-| **S5** | Section filtering and reference-entry search; raw bibliography search may precede parsed-entry search | Partial (unreleased): `reference_lists` option (include/exclude/only) for agents, including raw reference-list search; default stays `include`. A reviewed draft question set (42 questions; owner review pending) shows that about a third of the top-20 passages for topic queries are other papers' bibliography entries, that `exclude` removes nearly all of them, and that "who cites X" needs `only`. It cannot show whether those entries push the right paper down, so excluding by default needs a set built for that question (rules in #107). The most common reference-list detection gaps found on a real library (lists labelled `body`/`appendix`, non-list text labelled `references`) are fixed (#246); rarer patterns remain open there. `benchmarks/retrieval.py --sections` runs the comparison. Parsed entry-level search is planned. | S4-structure section labels; E4 for parsed entries | [#246](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/246) |
+| **S8** | Linear-time chunking, index build and `ocr-images` crop-reference finding on the long-input text shapes still slower than linear; decide on a per-record time budget for the index build | Planned: slow shapes already predate 0.18.0; the `ocr-images` fix needs a cap that changes results | — | [#260](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/260) |
+| **S5** | Section filtering and reference-entry search; raw bibliography search may precede parsed-entry search | Partial (0.18.0): `reference_lists` option (include/exclude/only) for agents, including raw reference-list search; default stays `include`. A reviewed draft question set (42 questions; owner review pending) shows that about a third of the top-20 passages for topic queries are other papers' bibliography entries, that `exclude` removes nearly all of them, and that "who cites X" needs `only`. It cannot show whether those entries push the right paper down, so excluding by default needs a set built for that question (rules in #107). The most common reference-list detection gaps found on a real library (lists labelled `body`/`appendix`, non-list text labelled `references`) are fixed (#246); rarer patterns remain open there. `benchmarks/retrieval.py --sections` runs the comparison. Parsed entry-level search is planned. | S4-structure section labels; E4 for parsed entries | [#246](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/246) |
 | **S6** | Optional semantic paper discovery with an independently published local embedding index/tool | Planned: no production backend | Existing metadata/evaluation; S4-structure for passage extension | [#1](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/1) |
 | **S6a** | Fixed-span leaf versus ancestor-context embeddings and lexical/semantic/hybrid passage ranking | Planned, conditional on passage-retrieval benefit | S1a, S4a, S6 | [#109](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/109) |
 | **S6b** | Late versus independent embeddings on fixed spans/model weights, keeping assembly fixed | Planned experiment | S1a, S6a | [#110](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/110) |
@@ -138,13 +145,14 @@ run) stays with its feature's track.
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
-| **W1** | Pre-release agent workflow suite: fixed user requests, Claude Code against the real MCP server, graded from the tool trace and index | Implemented, unreleased: harness, five scenarios, grader tests, [docs](docs/agent-workflow-suite.md), first baseline (15/15 on Sonnet) and three mutation checks, each caught in every run. Follow-ups in W2–W6 | Signed-in Claude Code for runs | [#209](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/209) |
+| **W1** | Pre-release agent workflow suite: fixed user requests, Claude Code against the real MCP server, graded from the tool trace and index | Implemented (0.18.0): harness, five scenarios, grader tests, [docs](docs/agent-workflow-suite.md), first baseline (15/15 on Sonnet) and three mutation checks, each caught in every run. Follow-ups in W2–W6 | Signed-in Claude Code for runs | [#209](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/209) |
 | **W2** | Stronger absent-paper check (the current one is a narrow text rule) | Planned | — | [#222](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/222) |
 | **W3** | GitHub Copilot CLI driver, so the suite can run with a GitHub account only | Planned: spike first (event shape, isolation, request use) | Copilot plan | [#223](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/223) |
 | **W4** | Codex CLI driver | Planned | — | [#224](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/224) |
 | **W5** | Zotero-container acquisition task through the suite driver | Planned | — | [#225](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/225) |
 | **W6** | Approval-gated write scenarios | Planned | M3/#134 headless approval channel; probably W5 | [#226](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/226) |
-| **W7** | Upgrade check for the [release checklist](docs/release-checklist.md) (P1): one command that builds the fixture library with the previous release and reads it with the current checkout | Implemented, unreleased: `python tools/dev_tests.py upgrade-check vPREV` | — | [#247](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/247) |
+| **W7** | Upgrade check for the [release checklist](docs/release-checklist.md) (P1): one command that builds the fixture library with the previous release and reads it with the current checkout | Implemented (0.18.0): `python tools/dev_tests.py upgrade-check vPREV` | — | [#247](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/247) |
+| **W8** | Hash-pin the build backend and its dependencies in the release workflow's trusted `build` job; decide how the uv, Twine and build pins are kept current | Planned; verify with a TestPyPI rehearsal | — | [#259](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/259) |
 
 ## Completed work and decision records
 
