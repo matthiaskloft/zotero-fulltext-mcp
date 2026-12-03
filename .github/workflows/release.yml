@@ -199,6 +199,12 @@ jobs:
         with:
           name: release-distributions
           path: dist/
+      # Both downloads come before both checks, and the notes land in their own folder, so the
+      # notes artifact cannot add or replace a file in dist/ after its hashes are checked.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes
+          path: release-notes/
       - name: Check distributions against build hashes
         working-directory: dist
         env:
@@ -209,15 +215,12 @@ jobs:
           test -s "$RUNNER_TEMP/expected.sha256"
           sha256sum -- * | diff "$RUNNER_TEMP/expected.sha256" -
           sed 's/^[0-9a-f]\{64\} [ *]//' "$RUNNER_TEMP/expected.sha256" | diff - <(ls -A)
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release-notes
       - name: Check release notes against validate hash
         env:
           EXPECTED_NOTES_SHA256: ${{ needs.validate.outputs.notes-sha256 }}
         run: |
           test -n "$EXPECTED_NOTES_SHA256"
-          echo "$EXPECTED_NOTES_SHA256  release-notes.md" | sha256sum --strict --check -
+          echo "$EXPECTED_NOTES_SHA256  release-notes/release-notes.md" | sha256sum --strict --check -
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -231,5 +234,5 @@ jobs:
             fi
             echo "GitHub release already exists; leaving it unchanged."
           else
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "$RELEASE_TAG" --notes-file release-notes.md
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "$RELEASE_TAG" --notes-file release-notes/release-notes.md
           fi
