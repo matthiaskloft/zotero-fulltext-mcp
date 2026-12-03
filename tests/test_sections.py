@@ -176,6 +176,135 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(classify_regions("", [])[0].role, "body")
 
 
+class DetectorGapTests(unittest.TestCase):
+    """Failure patterns measured on a real library (#246), reproduced with synthetic text."""
+
+    def test_letter_spaced_and_letter_numbered_headings(self):
+        for heading in ("### **R E F E R E N C E S**", "### R EFER ENCES", "# **A References**"):
+            with self.subTest(heading=heading):
+                text = f"# Introduction\n\n{PROSE}\n\n{heading}\n\n{_entries(6)}"
+                self.assertEqual(_role_of(text, heading), ("references", "high"))
+        self.assertEqual(normalize_heading("N O T E S"), "n o t e s")
+        self.assertEqual(normalize_heading("Teil I Die Welt"), "teil i die welt")
+
+    def test_entry_markers_in_bold_blockquote_and_labels(self):
+        for entry in (
+            "**12.** Marlow Q, Quill R. A title. J Tests 2019;1:2-3.",
+            "> Marlow, Q. (2019). A title. Journal of Tests, 1, 2-3.",
+            "- [Mar19] Marlow, Q.: A title. Synthetic Press, Springfield (2019)",
+        ):
+            with self.subTest(entry=entry):
+                self.assertTrue(looks_like_entry(entry))
+
+    def test_entries_run_together_under_a_heading(self):
+        run_on = " ".join(
+            f"Marlow, Q. ({1990 + i}). Study {i} of rating scales. Journal of Tests, {i + 1}, 1-9." for i in range(8)
+        )
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{run_on}"
+        self.assertEqual(_role_of(text, "## References"), ("references", "high"))
+
+    def test_prose_with_sentences_opening_like_names_is_not_run_on(self):
+        prose = (
+            "Rating scales drift over time (Quill, 2019). However, Marlow (2020) found no drift in a "
+            "second sample. Moreover, Quill (2021) argued that the design was too small. Indeed, Marlow "
+            "and Quill (2022) agreed on a larger study. Finally, Quill (2023) closed the debate. "
+        ) * 2
+        paragraphs = "\n\n".join([prose] * 3)
+        review = f"# Intro\n\n{PROSE}\n\n## Literature\n\n{paragraphs}\n\n## Method\n\n{PROSE}"
+        self.assertEqual(_role_of(review, "## Literature"), ("body", "low"))
+        after = f"# Intro\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n## 12\n\n{paragraphs}"
+        self.assertEqual(_role_of(after, "## 12"), ("body", ""))
+        initials = (
+            "J. Marlow (2019) found strong effects in the main sample of adults. R. Quill (2020) replicated "
+            "this in children across several schools. K. Marlow (2021) extended it to older adults."
+        )
+        prose = "\n\n".join([PROSE] * 6)
+        review = f"# Intro\n\n{PROSE}\n\n## Literature\n\n{prose}\n\n{initials}\n\n## Method\n\n{PROSE}"
+        self.assertEqual(_role_of(review, "## Literature"), ("body", "low"))
+
+    def test_a_run_on_part_after_a_page_break_stays_in_the_list(self):
+        def run_on(first: int, count: int) -> str:
+            return " ".join(
+                f"Quill, R. ({1900 + i}). A long chapter title about the history of rating scales and the "
+                f"many committees that argued over them. In Marlow, Q. (Ed.), Collected essays on measurement "
+                f"and its institutions, volume {i}, pages {i + 10}-{i + 40}. Springfield Press, Springfield."
+                for i in range(first, first + count)
+            )
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{run_on(0, 3)}\n\n{run_on(3, 7)}"
+        self.assertEqual(_role_of(text, "Quill, R. (1905)"), ("references", "high"))
+
+    def test_entries_just_before_the_heading_join_the_list(self):
+        # A two-column page puts the first entries before the heading, under the previous section.
+        text = (
+            f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n## Acknowledgements\n\nWe thank the raters.\n\n"
+            f"{_entries(4)}\n\n## References\n\n{_entries(6, start_year=2000)}"
+        )
+        self.assertEqual(_role_of(text, "- Marlow, Q. (1990)"), ("references", "high"))
+        self.assertEqual(_role_of(text, "We thank the raters."), ("body", ""))
+        self.assertEqual(_role_of(text, "- Marlow, Q. (2000)"), ("references", "high"))
+
+    def test_unheaded_list_inside_an_appendix_or_before_back_matter(self):
+        inside = f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n# Appendix A\n\n{PROSE}\n\n{_entries(10)}"
+        self.assertEqual(_role_of(inside, "# Appendix A"), ("appendix", "medium"))
+        self.assertEqual(_role_of(inside, "- Marlow, Q. (1990)"), ("references", "medium"))
+        between = f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n{_entries(10)}\n\n# Appendix A\n\n{PROSE}\n\n# Appendix B\n\n{PROSE}"
+        self.assertEqual(_role_of(between, "# Appendix B"), ("appendix", "medium"))
+        # A list followed by a table and back-matter headings, not by an appendix.
+        back_matter = (
+            f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n## Conclusion\n\n{PROSE}\n\n{_entries(10)}\n\n"
+            f"# Table 1\n\n|a|b|\n|---|---|\n|1|2|\n\n## Acknowledgements\n\nWe thank the raters."
+        )
+        self.assertEqual(_role_of(back_matter, "- Marlow, Q. (1990)"), ("references", "medium"))
+        self.assertEqual(_role_of(back_matter, "# Table 1"), ("body", ""))
+
+    def test_the_wrapped_end_of_an_unheaded_lists_last_entry_stays_in_it(self):
+        text = (
+            f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n{PROSE}\n\n{_entries(10)}\n\n"
+            "Springfield: Synthetic Academic Press. https://example.org/measurement-handbook"
+        )
+        self.assertEqual(_role_of(text, "- Marlow, Q. (1990)"), ("references", "medium"))
+        self.assertEqual(_role_of(text, "Springfield: Synthetic"), ("references", "medium"))
+
+    def test_institutional_author_entries_at_the_end_stay_in_the_list(self):
+        reports = "\n\n".join(
+            f"The Rating Consortium ({year}). Technical report on the calibration of rating scales across "
+            "national assessment programmes, including the documentation of rater training, anchor items, "
+            "drift monitoring, scale linking procedures and the reporting standards agreed by the member "
+            "institutes in the consortium. Springfield: Synthetic Academic Institute for Educational "
+            "Measurement, Department of Rating Research."
+            for year in (2005, 2006)
+        )
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{_entries(10)}\n\n{reports}"
+        self.assertEqual(_role_of(text, "The Rating Consortium (2005)"), ("references", "high"))
+        self.assertEqual(_role_of(text, "The Rating Consortium (2006)"), ("references", "high"))
+
+    def test_numbered_notes_are_not_a_reference_list(self):
+        notes = "\n\n".join(
+            f"{i + 1}. Rater drift was coded as in the {1990 + i} wave of the panel study." for i in range(10)
+        )
+        text = f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n## Notes\n\n{notes}\n\n## References\n\n{_entries(6)}"
+        self.assertEqual(_role_of(text, "1. Rater drift"), ("body", ""))
+        self.assertEqual(_role_of(text, "## References"), ("references", "high"))
+
+    def test_text_after_the_last_entry_is_cut_off(self):
+        bio = (
+            "Quill Marlow received a doctorate in measurement and works on rating scales, their drift over "
+            "time and the training of raters in large assessment programmes at a public institute. "
+        ) * 3
+        table = "|Item|Loading|Uniqueness|\n|---|---|---|\n" + "\n".join(f"|T{i}|.{40 + i}|.{50 + i}|" for i in range(20))
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n{table}\n\n{bio}"
+        self.assertEqual(_role_of(text, "## References"), ("references", "high"))
+        self.assertEqual(_role_of(text, "|Item|"), ("body", ""))
+        self.assertEqual(_role_of(text, "Quill Marlow received"), ("body", ""))
+        # Entries the patterns miss carry years, so a list ending in them stays whole.
+        missed = "\n\n".join(
+            f"The Rating Consortium ({2000 + i}). Report {i} on scales, wave {2001 + i}. Springfield, 1-9."
+            for i in range(6)
+        )
+        whole = f"# Introduction\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n{missed}"
+        self.assertEqual(_role_of(whole, "The Rating Consortium (2005)"), ("references", "high"))
+
+
 class ChunkBoundaryTests(unittest.TestCase):
     def test_no_chunk_crosses_a_role_boundary(self):
         text = f"# Introduction\n\n{PROSE}\n\n## Acknowledgements\n\nThanks.\n\n## References\n\n{_entries(6)}\n\n## Appendix\n\nTiny."
