@@ -48,9 +48,6 @@ MAX_QUERY_CHARS = 1_000
 MAX_QUERY_TERMS = 20
 MAX_QUERY_TERM_CHARS = 64
 MAX_SEARCH_RESULTS = 100
-SEARCH_CANDIDATE_MULTIPLIER = 5
-MIN_SEARCH_CANDIDATES = 50
-MAX_SEARCH_CANDIDATES = 500
 SearchMode = Literal["all_terms", "any_terms", "phrase", "near"]
 SEARCH_MODES = frozenset({"all_terms", "any_terms", "phrase", "near"})
 # search_mode "near": every term within this many tokens of the others (FTS5 NEAR). The default is
@@ -87,6 +84,11 @@ def _term_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
     )
     word = rf"(?:\w|[{COMBINING_MARKS}]|[{symbols}])+"
     return re.compile(word + r"(?:\*(?!\w))?"), re.compile(word)
+
+
+def split_search_terms(value: str) -> list[str]:
+    """The words of a query or filter as search_fts counts them, without prefix markers."""
+    return _term_patterns()[1].findall(value)
 
 
 # unicode61 splits words at "_" (Python's \w does not), so the prefix FTS5 actually sees is the
@@ -567,7 +569,6 @@ def search_fts(
         else "chunk_index ASC"
     )
     year_filter, year_params = _year_filter_sql(year_from, year_to)
-    candidate_limit = min(MAX_SEARCH_CANDIDATES, max(limit * SEARCH_CANDIDATE_MULTIPLIER, MIN_SEARCH_CANDIDATES))
     attachment_filter = ""
     rank_filter = "WHERE record_rank = 1"
     con = connect_readonly(db_path)
@@ -595,7 +596,7 @@ def search_fts(
         if body_only and attachment_key is None and not field_terms:
             match_query = f"text : ({match_query})"
         params: tuple[object, ...] = (
-            match_query, *year_params, *record_params, *(section_filter or ()), candidate_limit
+            match_query, *year_params, *record_params, *(section_filter or ()), limit
         )
         if attachment_key is not None:
             # Same lookup as get_fulltext, so hits resolve to the record retrieval will verify.
@@ -677,19 +678,18 @@ def search_fts(
             """,
             params,
         ).fetchall()
-        selected_rows = rows[:limit]
         chunk_facts_by_chunk_id = _chunk_facts_for_chunks(
             con,
             match_query,
-            [row["chunk_id"] for row in selected_rows],
+            [row["chunk_id"] for row in rows],
             fts=fts,
             snippet_windows=(
-                {row["chunk_id"]: row["body_match_marker"] for row in selected_rows} if normalized else None
+                {row["chunk_id"]: row["body_match_marker"] for row in rows} if normalized else None
             ),
         )
         record_facts = (
             _record_facts(
-                con, [row["record_id"] for row in selected_rows], abstract_terms, tag_entries, stemming=stemming
+                con, [row["record_id"] for row in rows], abstract_terms, tag_entries, stemming=stemming
             )
             if record_filters
             else {}
@@ -697,7 +697,7 @@ def search_fts(
     finally:
         con.close()
     results: list[SearchResult] = []
-    for row in selected_rows:
+    for row in rows:
         row_dict = dict(row)
         record_id = row_dict.pop("record_id")
         row_dict.pop("record_rank")

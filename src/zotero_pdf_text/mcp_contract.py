@@ -99,6 +99,7 @@ from .fts import (
     validate_near_distance,
     validate_reference_lists,
     search_reference_scope,
+    split_search_terms,
     DEFAULT_REFERENCE_LISTS,
     REFERENCE_LISTS,
 )
@@ -149,6 +150,7 @@ if TYPE_CHECKING:
     OffsetInput = object
 
 
+# Lower than fts.MAX_SEARCH_RESULTS (100, for the CLI) to keep tool responses small for agents.
 MAX_SEARCH_RESULTS = 20
 MAX_RETRIEVED_CHARS = 12_000
 MAX_CHUNK_INDEX = 100_000
@@ -3202,7 +3204,7 @@ def _public_call(operation: Callable[[], Any], *, integration: bool = False) -> 
 def _validate_query(query: object) -> str:
     if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_CHARS:
         raise PublicMcpError("invalid_query", f"Query must contain 1 to {MAX_QUERY_CHARS} characters.")
-    terms = re.findall(r"[\w]+", query, flags=re.UNICODE)
+    terms = split_search_terms(query)
     if not terms:
         raise PublicMcpError("invalid_query", "Query must contain at least one searchable term.")
     if len(terms) > MAX_QUERY_TERMS:
@@ -3255,7 +3257,7 @@ def _validate_search_filter(value: object, field: str) -> str | None:
         raise PublicMcpError(code, f"{field} must be a string of at most {MAX_QUERY_CHARS} characters.")
     if not value.strip():
         return None
-    terms = re.findall(r"[\w]+", value, flags=re.UNICODE)
+    terms = split_search_terms(value)
     if not terms:
         raise PublicMcpError(code, f"{field} must contain at least one searchable term.")
     if len(terms) > MAX_QUERY_TERMS:

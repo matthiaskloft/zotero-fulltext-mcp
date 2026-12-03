@@ -225,6 +225,12 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Fixed
 
+- `search_fulltext`, `search_within_fulltext` and `search_annotations` accept a query or filter made only of symbols that
+  normalize to letters or digits (`™`, `㎏`), as `search_fts` and the CLI already did; the MCP
+  layer now counts words with the same rule. Punctuation alone is still `invalid_query`.
+- Search: removed the internal candidate cap (`min(500, max(limit * 5, 50))`). It was applied after
+  each record was cut to its best chunk and was never below `limit`, so it changed no result; the
+  SQL `LIMIT` is now `limit`.
 - Extraction scorer version 5: observed text loses emphasis inside inline tags
   (`R<sup>_m_</sup>`), nested emphasis (`**_x_**`) and single-backtick code spans, and observed
   reference entries are compared with that markup removed. Benchmark-side only.

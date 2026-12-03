@@ -177,9 +177,8 @@ maps `reference_lists` onto a section filter and calls `search_fts`, and seriali
    record: a chunk whose body text matched comes first, then the best score, then the lowest
    `chunk_index`. Without a query, it is chunk 0. All matching chunk rows are ranked in this
    step, so a very common term scans every chunk that contains it.
-7. **Final order.** Records are ordered by score, attachment key, chunk index. The SQL `LIMIT`
-   is `candidate_limit = min(500, max(limit * 5, 50))`, and the rows are then cut to `limit`.
-   The cap applies after step 6, to records and not to chunk rows.
+7. **Final order.** Records are ordered by score, attachment key, chunk index, and the SQL
+   `LIMIT` is `limit`. It applies after step 6, to records and not to chunk rows.
 8. **Facts for the returned rows only.** `_chunk_facts_for_chunks` runs the same MATCH again for
    the selected chunk ids and compares `highlight()` of each column with its indexed value to
    fill `matched_fields`; it also hashes the stored chunk text (`chunk_sha256`). The snippet is

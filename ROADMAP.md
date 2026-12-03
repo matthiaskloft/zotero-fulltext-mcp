@@ -1,13 +1,13 @@
 # Development Roadmap
 
-What to work on next, and why. Reviewed against local code on **2026-12-02**;
+What to work on next, and why. Reviewed against local code on **2026-12-03**;
 latest published release: **0.17.0** (2026-11-24); Zotero track work and section roles since then are unreleased. Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
 
 Read-only Zotero PDFs → Markdown → immutable SQLite FTS5 generations → MCP/CLI search.
 Implemented: metadata filters, prefix, proximity and opt-in stemmed search, DOI/ISBN lookup (0.17.0),
-section roles with an opt-in reference-list filter (unreleased),
+section roles with an opt-in reference-list filter and opt-in abstract and tag filters (unreleased),
 opt-in read-only Zotero annotations and Zotero writes through the local API (unreleased),
 quality/language heuristics, physical page maps where measured,
 verified passage locators, passage images, library audits, crash-safe publication and retrieval
@@ -45,8 +45,8 @@ publication; optional Zotero writes remain explicitly separated.
 ## Open work
 
 Five workstreams follow pipeline order; a sixth, testing and validation, spans them. Existing
-task IDs are retained, also when a row moves to another track (M5, M8); E2/S3b and E3/S3a are aliases. S4's remaining work is split into
-S4-structure and S4-lexical; S4a still means context assembly. Completed foundations are in the
+task IDs are retained, also when a row moves to another track (M5, M8); E2/S3b and E3/S3a are aliases. S4's remaining work is
+S4-structure (S4-lexical is done); S4a still means context assembly. Completed foundations are in the
 [archive](docs/roadmap-archive.md).
 
 Status: **planned**, **partial**, **validation pending**, or **implemented, unreleased**.
@@ -84,11 +84,11 @@ repeated headers and assembled context retain source mappings and count toward c
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
-| **S1a** | Reviewed evidence judgments, agent trials and size/boundary/overlap sweeps | Validation pending: harness and first measurements shipped | Frozen Markdown; E1/E2 baseline before default promotion | [#107](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/107) |
-| **S4-structure** | Source-block IDs, hierarchy, neighbor links, section labels and production token budgets; preserve equations/captions/table rows | Partial: pages, spans, heading paths, character chunks and section roles (front matter/body/references/appendix with confidence, `structure-v2`, unreleased) shipped | S1a; E1/E2 before default promotion | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) prerequisites; [#81](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/81) section scope |
-| **S4-lexical** | Abstract/tag FTS columns, stemming and prefix/proximity search | Partial: opt-in `*` prefix terms, `near` mode, opt-in Porter stemming via an external-content table and DOI/ISBN lookup (0.17.0, #77 C–E); opt-in `abstract` and `tags` filters over record-level FTS tables (unreleased, #77 F). Making stemming the default, or searching abstracts without the filter, needs S1a evidence | S1a for default changes and new columns; independent of hierarchy where possible | [#77](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/77) C–F |
+| **S1a** | Reviewed evidence judgments, agent trials and size/boundary/overlap sweeps | Validation pending: harness and first measurements shipped. Also the evidence for making stemming the default or searching abstracts without the filter (from the archived S4-lexical) | Frozen Markdown; E1/E2 baseline before default promotion | [#107](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/107) |
+| **S4-structure** | Source-block IDs, hierarchy, neighbor links, section labels and production token budgets; preserve equations/captions/table rows | Partial: pages, spans, heading paths, character chunks and section roles (front matter/body/references/appendix with confidence, `structure-v2`, unreleased) shipped | S1a; E1/E2 before default promotion | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) prerequisites |
 | **S4a** | Bounded parent/neighbor/caption context and deduplicated path assembly, with per-span citations and explicit gaps | Planned: manual navigation exists | S1a, S4-structure | [#108](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/108) assembly scope |
-| **S5** | Section filtering and reference-entry search; raw bibliography search may precede parsed-entry search | Partial (unreleased): `reference_lists` option (include/exclude/only) for agents, including raw reference-list search; default stays `include`. A reviewed draft question set (42 questions; owner review pending) shows that about a third of the top-20 passages for topic queries are other papers' bibliography entries, that `exclude` removes nearly all of them, and that "who cites X" needs `only`. It cannot show whether those entries push the right paper down, so excluding by default needs a set built for that question (rules in #107). Reference-list detection gaps (lists labelled `body`/`appendix`, prose labelled `references`) are open in #246. `benchmarks/retrieval.py --sections` runs the comparison. Parsed entry-level search is planned. | S4-structure section labels; E4 for parsed entries | [#77](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/77) H; [#81](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/81) (done); [#246](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/246) |
+| **S5** | Section filtering and reference-entry search; raw bibliography search may precede parsed-entry search | Partial (unreleased): `reference_lists` option (include/exclude/only) for agents, including raw reference-list search; default stays `include`. A reviewed draft question set (42 questions; owner review pending) shows that about a third of the top-20 passages for topic queries are other papers' bibliography entries, that `exclude` removes nearly all of them, and that "who cites X" needs `only`. It cannot show whether those entries push the right paper down, so excluding by default needs a set built for that question (rules in #107). Reference-list detection gaps (lists labelled `body`/`appendix`, prose labelled `references`) are open in #246. `benchmarks/retrieval.py --sections` runs the comparison. Parsed entry-level search is planned. | S4-structure section labels; E4 for parsed entries | [#246](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/246) |
+| **S4-latency** | Bound the cost of common-term queries (every matching chunk is ranked before the per-record step) without changing results | Planned: p50 about 75 ms but p95 about 10-14 s on a real library; options in the issue | — | [#254](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/254) |
 | **S6** | Optional semantic paper discovery with an independently published local embedding index/tool | Planned: no production backend | Existing metadata/evaluation; S4-structure for passage extension | [#1](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/1) |
 | **S6a** | Fixed-span leaf versus ancestor-context embeddings and lexical/semantic/hybrid passage ranking | Planned, conditional on passage-retrieval benefit | S1a, S4a, S6 | [#109](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/109) |
 | **S6b** | Late versus independent embeddings on fixed spans/model weights, keeping assembly fixed | Planned experiment | S1a, S6a | [#110](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/110) |
@@ -98,7 +98,7 @@ repeated headers and assembled context retain source mappings and count toward c
 
 Ownership: tested Zotero integration and source-linked annotation evidence. Current container tests
 run Zotero 8.0.4, 9.0.6 and 10.0.8; the [support matrix](docs/zotero-compatibility.md) records what is verified. Keep search normalization (Z3) distinct
-from transcription repair (E3), and coordinate index rebuilds with S4-lexical where useful.
+from transcription repair (E3), and coordinate index rebuilds with other index-schema changes where useful.
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
