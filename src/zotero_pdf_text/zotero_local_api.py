@@ -102,17 +102,28 @@ def open_local(request: urllib.request.Request | str, timeout: float) -> Any:
 
 
 def is_loopback_endpoint(endpoint: str) -> bool:
-    """True when ``endpoint``'s host is ``localhost`` or a loopback IP literal (no DNS lookup)."""
+    """True when ``endpoint``'s host is ``localhost`` or a loopback IP literal (no DNS lookup).
+
+    ``localhost.`` is the same name. An IPv4-mapped IPv6 literal counts when the IPv4 address is
+    loopback (``::ffff:127.0.0.1``). Not loopback: other names under ``.localhost``, which
+    resolvers should but need not answer with a loopback address (RFC 6761), so they may reach
+    another host; ``0.0.0.0``, the unspecified address, not a loopback one; and spellings
+    ``ipaddress`` does not parse as an IP literal (``127.1``, ``127.0.0.1.``), which a resolver may
+    look up as names. The answer also decides where the local API write key may be sent.
+    """
     try:
         host = urllib.parse.urlsplit(endpoint).hostname or ""
     except ValueError:
         return False
-    if host.lower() == "localhost":
+    if host.lower() in ("localhost", "localhost."):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped.is_loopback
+    return address.is_loopback
 
 
 # Zotero.Utilities.allowedKeyChars (zotero/utilities); isValidObjectKey takes exactly eight of them.

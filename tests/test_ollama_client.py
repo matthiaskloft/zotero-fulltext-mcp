@@ -378,6 +378,16 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(ImageOcrSettings(host="::1", port=8080).base_url, "http://[::1]:8080")
         self.assertFalse(is_loopback_endpoint(ImageOcrSettings(host="ollama.example").base_url))
 
+    def test_other_loopback_spellings(self):
+        for host in ("localhost.", "LocalHost.", "127.0.0.2", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]"):
+            with self.subTest(host=host):
+                self.assertTrue(is_loopback_endpoint(f"http://{host}:11434"), host)
+        # Not a loopback destination, or not one without a name lookup.
+        for host in ("0.0.0.0", "[::]", "127.1", "127.0.0.1.", "localhost..", "foo.localhost",
+                     "[::ffff:10.0.0.1]", "[::ffff:0.0.0.0]", "localhost.example"):
+            with self.subTest(host=host):
+                self.assertFalse(is_loopback_endpoint(f"http://{host}:11434"), host)
+
 
 if __name__ == "__main__":
     unittest.main()
