@@ -78,13 +78,25 @@ class LocalApiCapabilities:
         return asdict(self)
 
 
-# Local API requests carry the write key and PDF bytes, so they never go through a proxy, not even
-# one named by HTTP_PROXY or the system settings.
-_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: urllib would resend the request's headers (the write key, the
+    debug-bridge token) to the new location. The 3xx answer is raised as `HTTPError` instead."""
+
+    def redirect_request(
+        self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Message, newurl: str
+    ) -> urllib.request.Request | None:
+        return None
 
 
-def open_local(request: urllib.request.Request, timeout: float) -> Any:
-    """Open ``request`` directly, ignoring proxy settings. Raises what `urllib.request.urlopen` does."""
+# Requests to the local Zotero (local API, debug-bridge, Better BibTeX, connector) carry the write
+# key, the debug-bridge token, scripts and PDF bytes, so they never go through a proxy, not even
+# one named by HTTP_PROXY or the system settings, and never follow a redirect.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirects())
+
+
+def open_local(request: urllib.request.Request | str, timeout: float) -> Any:
+    """Open ``request`` directly, ignoring proxy settings and refusing redirects (a 3xx answer
+    raises `urllib.error.HTTPError`). Otherwise raises what `urllib.request.urlopen` does."""
     return _LOCAL_OPENER.open(request, timeout=timeout)
 
 

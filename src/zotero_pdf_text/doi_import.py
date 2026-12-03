@@ -224,7 +224,7 @@ def _connector_post(endpoint: str, path: str, body: bytes, content_type: str,
         headers={"Content-Type": content_type, **CONNECTOR_HEADERS},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with zotero_local_api.open_local(request, timeout) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read() if exc.fp else b""

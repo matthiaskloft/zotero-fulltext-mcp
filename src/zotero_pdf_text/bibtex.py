@@ -158,7 +158,7 @@ def execute_javascript(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with zotero_local_api.open_local(request, timeout) as response:
             body = response.read().decode("utf-8")
         try:
             result = json.loads(body)
@@ -1080,7 +1080,7 @@ def _json_rpc(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with zotero_local_api.open_local(request, 30) as response:
             raw = _read_bounded(response, max_response_bytes)
             data = json.loads(raw.decode("utf-8"))
     except urllib.error.URLError as exc:
