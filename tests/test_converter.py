@@ -955,67 +955,17 @@ def _write_raw_markdown(args, **kwargs):
 class PyMuPDFThreadSafetyTests(unittest.TestCase):
     """PyMuPDF does not support concurrent use from several threads (#242).
 
-    `convert --workers N` runs rows on a thread pool, and the drawing-density sample opens each
-    PDF in-process, so the sample must never run on two worker threads at once.
+    `convert --workers N` runs rows on a thread pool. No PDF is opened in this process: the
+    drawing-density sample runs in the probe worker, which serialises its callers
+    (tests/test_pdf_probe.py), and extraction runs in a subprocess per paper.
     """
 
-    def test_drawing_density_samples_never_overlap_across_workers(self):
-        import threading
-        import time
-        from types import SimpleNamespace
-
-        state = {"active": 0, "max_active": 0, "opens": 0}
-        state_lock = threading.Lock()
-
-        class _Document:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                with state_lock:
-                    state["active"] -= 1
-                return False
-
-            def __len__(self):
-                return 1
-
-            def __getitem__(self, index):
-                return SimpleNamespace(get_drawings=lambda: [])
-
-        def _open(path):
-            with state_lock:
-                state["opens"] += 1
-                state["active"] += 1
-                state["max_active"] = max(state["max_active"], state["active"])
-            time.sleep(0.05)  # hold the "document" open long enough for other workers to collide
-            return _Document()
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            attachments = []
-            for index in range(4):
-                pdf = root / f"paper{index}.pdf"
-                pdf.write_bytes(b"%PDF")
-                attachments.append((f"ATTACH{index}", pdf))
-            report = root / "mapping_report.csv"
-            _write_unverified_mapping_report(report, attachments)
-            config = ProjectConfig(root, root, root, root / "output")
-
-            with (
-                patch("zotero_pdf_text.converter.fitz", SimpleNamespace(open=_open)),
-                patch("zotero_pdf_text.converter.subprocess.run", side_effect=_write_raw_markdown),
-            ):
-                convert_unverified(config, report, workers=4)
-
-        self.assertGreaterEqual(state["opens"], 4)
-        self.assertEqual(state["max_active"], 1)
-
     def test_in_process_pymupdf_use_is_pinned(self):
-        """Guard: a new in-process PyMuPDF call must be reviewed for thread safety.
+        """Guard: a new in-process PyMuPDF call must be reviewed for thread safety and isolation.
 
         Only these modules import PyMuPDF. `_extract_markdown` and `math_detection` run in the
-        extractor subprocess, `pdf_probe` in the single-threaded mapper and orphan discovery,
-        and inside `converter` only `_sample_drawing_density` touches `fitz`, under the lock.
+        extractor subprocess, and `pdf_probe` imports it only in the worker process's `_serve`.
+        `converter` imports pymupdf4llm only to report whether it is installed.
         """
         import ast
 
@@ -1043,9 +993,68 @@ class PyMuPDFThreadSafetyTests(unittest.TestCase):
             for node in ast.walk(function)
             if isinstance(node, ast.Attribute)
             and isinstance(node.value, ast.Name)
-            and node.value.id in {"fitz", "pymupdf4llm"}
+            and node.value.id in {"fitz", "pymupdf", "pymupdf4llm"}
         }
-        self.assertEqual(users, {"_sample_drawing_density"})
+        self.assertEqual(users, set())
+
+        tree = ast.parse((package / "pdf_probe.py").read_text(encoding="utf-8"))
+        probe_importers = {
+            function.name
+            for function in ast.walk(tree)
+            if isinstance(function, ast.FunctionDef)
+            for node in ast.walk(function)
+            if isinstance(node, ast.Import) and any(alias.name == "pymupdf" for alias in node.names)
+        }
+        self.assertEqual(probe_importers, {"_serve"})
+        top_level = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+        self.assertFalse(any("pymupdf" in ast.dump(node) for node in top_level))
+
+
+class PageScaledTimeoutCapTests(unittest.TestCase):
+    """The page count is what the PDF declares, so the timeout scaled from it is bounded (S3)."""
+
+    def test_a_huge_declared_page_count_is_capped(self):
+        from zotero_pdf_text.converter import MAX_PAGE_SCALED_TIMEOUT_SECONDS, _effective_timeout
+
+        for density in (0.0, 40.0):
+            with patch("zotero_pdf_text.converter._sample_drawing_density", return_value=density):
+                timeout = _effective_timeout({"page_count": "100000"}, 600, Path("paper.pdf"))
+            self.assertEqual(timeout, MAX_PAGE_SCALED_TIMEOUT_SECONDS)
+        self.assertLessEqual(MAX_PAGE_SCALED_TIMEOUT_SECONDS, 7200)
+
+    def test_an_explicit_larger_timeout_is_not_capped(self):
+        # retry-timeout passes the candidate's longer budget as timeout_seconds.
+        from zotero_pdf_text.converter import _effective_timeout
+
+        with patch("zotero_pdf_text.converter._sample_drawing_density", return_value=0.0):
+            self.assertEqual(_effective_timeout({"page_count": "100000"}, 14400, Path("paper.pdf")), 14400)
+
+    def test_a_capped_paper_ends_as_a_timeout_candidate(self):
+        from zotero_pdf_text.converter import MAX_PAGE_SCALED_TIMEOUT_SECONDS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "mapping_report.csv"
+            pdf = root / "paper.pdf"
+            pdf.write_bytes(b"%PDF")
+            _write_mapping_report(report, pdf, page_count="100000")
+            config = ProjectConfig(root, root, root, root / "output")
+
+            timeouts: list[int] = []
+
+            def _record_timeout(args, **kwargs):
+                timeouts.append(kwargs["timeout"])
+                return _timeout_primary_then_write_fallback(args, **kwargs)
+
+            with patch("zotero_pdf_text.converter.subprocess.run", side_effect=_record_timeout):
+                run_dir = convert_sample(config, report, limit=1, timeout_seconds=600)
+
+            with (run_dir / "timeout_candidates.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual(timeouts, [MAX_PAGE_SCALED_TIMEOUT_SECONDS] * 2)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["attempted_timeout_seconds"], str(MAX_PAGE_SCALED_TIMEOUT_SECONDS))
+        self.assertEqual(rows[0]["suggested_next_timeout_seconds"], str(MAX_PAGE_SCALED_TIMEOUT_SECONDS * 2))
 
 
 class SourceStabilityTests(unittest.TestCase):

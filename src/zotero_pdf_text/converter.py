@@ -35,6 +35,7 @@ from ._atomic import atomic_write_text, replace_with_retry
 from .artifacts import ArtifactError, current_generation_jsonl
 from .checkpoint import ConversionCheckpoint, body_sha256, classify_entry
 from .pages import page_map_for_body, page_map_sidecar_path, write_page_map_sidecar
+from .pdf_probe import sample_drawing_density
 from .timeout_candidates import (
     TimeoutCandidate,
     append_master_candidates,
@@ -46,11 +47,6 @@ try:
     import pymupdf4llm
 except Exception:  # pragma: no cover - exercised only if dependency is missing
     pymupdf4llm = None
-
-try:
-    import pymupdf as fitz
-except Exception:  # pragma: no cover - exercised only if dependency is missing
-    fitz = None  # type: ignore[assignment]
 
 PRIMARY_EXTRACTION_TOOL = "pymupdf4llm.to_markdown"
 FALLBACK_EXTRACTION_TOOL = "pymupdf.get_text"
@@ -64,10 +60,11 @@ SECONDS_PER_PAGE_TIMEOUT = 4
 DRAWING_SAMPLE_PAGES = 40
 DRAWING_DENSITY_DIVISOR = 10.0
 MAX_DRAWING_TIMEOUT_MULTIPLIER = 5.0
-# PyMuPDF does not support use from several threads at once, and `convert --workers N` runs
-# rows on a thread pool. Extraction runs in a subprocess per paper; this lock serialises the
-# only in-process MuPDF call, the drawing-density sample (#242).
-_PYMUPDF_LOCK = threading.Lock()
+# Upper bound on the timeout derived from page count and drawing density. The page count is
+# whatever the PDF declares, so without a bound a small file claiming 100,000 pages would hold a
+# worker for days. A paper that needs longer ends as a timeout candidate, and `retry-timeout`
+# passes its larger budget as `timeout_seconds`, which this bound does not limit.
+MAX_PAGE_SCALED_TIMEOUT_SECONDS = 7200
 
 SKIP_LIST_FILENAME = "timeout_skip_list.json"
 # Inside a `.conversion-*` staging directory: the previous images moved aside during a staged
@@ -598,7 +595,9 @@ def _convert_row(
     extraction_images_dir = images_dir
     math_sidecar_path = raw_output_path.with_suffix(".math.json")
     pages_sidecar_path = raw_output_path.with_suffix(".pages.json")
-    effective_timeout = _effective_timeout(row, timeout_seconds, source_path)
+    # Raised to the page- and density-scaled budget just before extraction, so rows that end
+    # as skipped or reused never run the density probe.
+    effective_timeout = timeout_seconds
     source_sha256_before = ""
     # Set once this row has cleared a fresh images_dir for its own extraction: from then on the
     # directory holds only this attempt's images, and they are removed unless the row publishes
@@ -654,6 +653,7 @@ def _convert_row(
         # This detects the race rather than preventing it -- a replace-and-restore inside the
         # window still slips through -- but it narrows "silently wrong forever" to a
         # pathological write pattern.
+        effective_timeout = _effective_timeout(row, timeout_seconds, source_path)
         source_sha256_before = _source_sha256(source_path)
         extraction_tool, fallback_note, primary_timed_out = _extract_markdown(
             source_path, raw_output_path, extraction_images_dir, effective_timeout, skip_primary=skip_primary
@@ -1072,25 +1072,20 @@ def _effective_timeout(row: dict[str, str], timeout_seconds: int, source_path: P
     density = _sample_drawing_density(source_path)
     multiplier = 1.0 + min(density / DRAWING_DENSITY_DIVISOR, MAX_DRAWING_TIMEOUT_MULTIPLIER - 1.0)
     seconds_per_page = SECONDS_PER_PAGE_TIMEOUT * multiplier
-    return max(timeout_seconds, int(page_count * seconds_per_page))
+    page_scaled = min(int(page_count * seconds_per_page), MAX_PAGE_SCALED_TIMEOUT_SECONDS)
+    return max(timeout_seconds, page_scaled)
 
 
 def _sample_drawing_density(source_path: Path) -> float:
     """Average vector-drawing count per page, from a bounded page sample.
 
-    A best-effort signal like math_detection's font/text sampling: any failure (missing
-    fitz, unreadable PDF) must not block conversion, so it just falls back to 0 density,
-    i.e. the plain page-count timeout.
+    A best-effort signal like math_detection's font/text sampling: any failure (unreadable
+    PDF, probe crash or timeout) must not block conversion, so it just falls back to 0 density,
+    i.e. the plain page-count timeout. The sample runs in the probe worker process, never in
+    this one (#242, S3).
     """
-    if fitz is None:
-        return 0.0
     try:
-        with _PYMUPDF_LOCK, fitz.open(source_path) as document:
-            sample_size = min(len(document), DRAWING_SAMPLE_PAGES)
-            if sample_size == 0:
-                return 0.0
-            total_drawings = sum(len(document[i].get_drawings()) for i in range(sample_size))
-        return total_drawings / sample_size
+        return sample_drawing_density(source_path, sample_pages=DRAWING_SAMPLE_PAGES)
     except Exception:
         return 0.0
 
