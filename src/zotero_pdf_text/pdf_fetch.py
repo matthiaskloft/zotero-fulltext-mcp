@@ -129,7 +129,7 @@ def resolve_public_addresses(host: str, port: int, resolver: Resolver | None = N
     """Resolve ``host`` and require every address to be public. Raises PdfFetchError."""
     try:
         addresses = (resolver or _system_resolver)(host, port)
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:  # UnicodeError: an empty or over-long label
         raise PdfFetchError(f"could not resolve host {host!r}: {exc}") from exc
     if not addresses:
         raise PdfFetchError(f"host {host!r} resolved to no address")

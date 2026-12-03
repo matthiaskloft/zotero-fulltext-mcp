@@ -191,7 +191,9 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
     knows items created, renamed or trashed by earlier rows, by the fields Zotero stored. Reads
     that fail before any write leave the plan unapplied (``error``, no ``results``). A row Zotero
     refuses gets an ``ERROR`` line and the run goes on. An ``unknown`` outcome stops the run with
-    ``outcome_unknown``; every later row gets a ``NOT RUN`` line.
+    ``outcome_unknown``; every later row gets a ``NOT RUN`` line. An unexpected exception in a row
+    is treated the same way (an ``UNKNOWN`` line naming it), since the row may have written part
+    of its work; the lines of earlier rows are kept.
     """
     out = LocalApiApplyResult()
     endpoint = writer.endpoint
@@ -234,10 +236,16 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
                 _update(spec, schema, writer, out.results, known)
             elif operation == "trash_item":
                 _trash(spec, writer, out.results, known)
-        except LocalApiWriteError as exc:  # only an unknown outcome gets here
+        except Exception as exc:  # a LocalApiWriteError here is an unknown outcome; anything else is too
+            if isinstance(exc, LocalApiWriteError):
+                message, keys = str(exc), exc.keys
+            else:  # this row may have written part of its work, and `known` may be behind Zotero
+                message = (f"unexpected error ({type(exc).__name__}: {exc}); this row may be partly "
+                           "applied. Check Zotero before applying this plan again.")
+                keys = []
             out.outcome_unknown = True
-            out.error = str(exc)
-            out.results.append(f"UNKNOWN {operation}: {exc} Keys involved: {', '.join(exc.keys) or 'none'}")
+            out.error = message
+            out.results.append(f"UNKNOWN {operation}: {message} Keys involved: {', '.join(keys) or 'none'}")
             out.results.extend(f"NOT RUN {later['operation']} (row {later_index + 1})"
                                for later_index, later in enumerate(specs) if later_index > index)
             return out

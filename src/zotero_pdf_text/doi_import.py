@@ -161,7 +161,7 @@ def detected_translator(text: str) -> str:
             break
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply to parse
         return ""
     items = data if isinstance(data, list) else [data]
     if items and all(isinstance(i, dict) and isinstance(i.get("type"), str) and i["type"] in _CSL_TYPES for i in items):

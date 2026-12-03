@@ -149,6 +149,11 @@ def test_recorded_records_get_the_same_translator_both_ways(name: str, expected:
     assert detected_translator(text) == expected
 
 
+@pytest.mark.parametrize("text", ["[" * 100_000, '{"a":' * 100_000], ids=["list", "object"])
+def test_a_deeply_nested_record_is_no_record_not_a_crash(text: str) -> None:
+    assert detected_translator(text) == ""
+
+
 def test_crossref_detection_needs_the_tag_within_the_first_lines() -> None:
     late = "\n".join(["<x/>"] * 9 + ["<crossref>"])
     assert translator_choice(late) == CROSSREF

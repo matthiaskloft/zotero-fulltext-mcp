@@ -284,6 +284,27 @@ class TestCreate:
         assert result.results[1:] == ["NOT RUN create_item (row 2)", "NOT RUN trash_item (row 3)"]
         assert len(fake.posts) == 1
 
+    def test_an_unexpected_error_keeps_earlier_rows_and_stops_like_an_unknown_outcome(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        """Row 2 raises something no handler expects: row 1's result survives, row 3 is not run."""
+        fake, origin = zotero
+
+        def broken(doi: str, **_: Any) -> doi_import.DoiRecord:
+            raise RuntimeError("something nobody planned for")
+
+        result, script = _apply(tmp_path, origin, [
+            _record("create_item", title="Row one"),
+            _record("create_item", title="Row two", doi="10.1000/two", metadata_strategy="zotero_identifier"),
+            _record("create_item", title="Row three"),
+        ], fetch=broken)
+        script.assert_not_called()
+        assert result.via == "local_api" and result.auto_run_timed_out
+        assert result.results[0].startswith("create_item: CREATED item ")
+        assert result.results[1].startswith("UNKNOWN create_item: unexpected error (RuntimeError: something nobody")
+        assert result.results[2] == "NOT RUN create_item (row 3)"
+        assert sum(len(batch) for batch in fake.posts) == 1
+
     def test_a_refused_create_is_an_error_row_and_the_run_goes_on(
         self, tmp_path: Path, zotero: tuple[FakeZotero, str]
     ) -> None:
