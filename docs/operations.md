@@ -894,7 +894,7 @@ through Zotero's local API when every approved row is `create_item`,
 `results`, in the script's wording (`create_item: CREATED item <key>`, `SKIP existing item`,
 `UPDATED`, `TRASHED`, `LINKED <parent> -> <title>`, `SKIP existing attachment`, `MISSING`, `WARN`,
 `ERROR`, plus `UNKNOWN` and `NOT RUN` when a write got no
-answer and the run stopped). Rows run one at a time in plan order, as in the script. The script
+answer or a row failed unexpectedly, and the run stopped; earlier rows keep their lines). Rows run one at a time in plan order, as in the script. The script
 file is only an audit copy, and
 running it would apply the plan again. A linked PDF stays where the plan's `pdf_path` points, as
 with the script; it must still exist when the row runs.
@@ -907,7 +907,8 @@ one of its collections) must be selected: otherwise the local API path is not ta
 written through it, `local_api_error` says why) and the plan goes to debug-bridge, whose script
 writes to My Library regardless, or is left for running by hand. When
 doi.org has no record for the DOI, the row falls back to the supplied metadata with a `WARN`
-line, as in the script. When doi.org cannot be reached, the row gets an `ERROR` and nothing is
+line, as in the script. When doi.org cannot be reached (also on a network that reaches the web
+only through a proxy: the doi.org fetch never uses one), the row gets an `ERROR` and nothing is
 created (the script would fall back), so the plan can simply be applied again later.
 
 Any other plan (`find_pdf_for_item`, `create_item_and_find_pdf`) runs through debug-bridge as
@@ -952,8 +953,9 @@ and whether write access is stored. `authorize` opens a dialog in Zotero and wai
 answer. Choose **Always Allow**; a key from **Allow** works for one write only and is not kept.
 The key is stored per Zotero instance (by its `Zotero-Server-ID`) in
 `%LOCALAPPDATA%\zotero-fulltext-mcp\local-api-keys.json` on Windows (not the roaming
-`%APPDATA%`, so a roaming profile never copies it to other machines; a key file left there by an
-earlier release is moved on first use),
+`%APPDATA%`, so a roaming profile never copies it to other machines; a key file that a
+development build before 0.18.0 left in `%APPDATA%` is still read, and the next `authorize` or
+`forget` moves its keys over; an unreadable one is ignored with a warning naming it),
 `~/Library/Application Support/zotero-fulltext-mcp/` on macOS and
 `$XDG_CONFIG_HOME/zotero-fulltext-mcp/` (default `~/.config`) elsewhere, or in the file named by
 `ZOTERO_LOCAL_API_KEY_FILE`. It is never printed. `forget` deletes the stored key; Zotero keeps

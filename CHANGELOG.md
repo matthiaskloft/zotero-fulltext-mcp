@@ -241,6 +241,17 @@ All notable changes to this project are documented here. Format loosely follows
   (`--no-local-api` turns it off); files over 15 MB take it only when debug-bridge is unreachable.
   The debug-bridge path, which calls ZotMoov's `move()` directly, still deletes the source after
   copying. Delete the source yourself if you relied on it being moved.
+- **Breaking (local API endpoint).** Local API writes (`zotero-write apply`, `link-pdf`) and
+  `zotero-local-api authorize` refuse an endpoint that is not `localhost` or a loopback address
+  (see Security). A setup that pointed them at Zotero on another machine now gets
+  `refusing local API writes to ...` and falls back as when write access is missing.
+- **Breaking (`import-doi`, `zotero_identifier` rows).** The doi.org record is fetched over
+  https from public addresses only, and a redirect to plain http, this machine or the local
+  network is refused, so nothing is imported (see Security). The fetch also connects directly
+  to the checked address and no longer uses `HTTP_PROXY`/`HTTPS_PROXY` or the system proxy: on a
+  network that reaches the web only through a proxy, `import-doi` stops with "could not reach
+  doi.org" and a `zotero_identifier` row in `zotero-write apply` gets an `ERROR`, as
+  `link-pdf --url` already did.
 - Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short
   section (acknowledgements, a funding note) is no longer merged into the first chunk of a
   reference list. A plain `rebuild-index` re-chunks (about 0.35% more chunks on a real library);
@@ -311,15 +322,32 @@ All notable changes to this project are documented here. Format loosely follows
 - `import-doi` fetches the doi.org record through the same checks as `link-pdf --url`: https
   only, public addresses only, every redirect hop checked and connected to the checked address.
   A registration agency redirect to plain http, this machine or the local network is refused
-  (nothing is imported). Previously any redirect was followed.
-- Requests to Zotero's local API (reads, the write key, uploaded PDF bytes) ignore `HTTP_PROXY`
-  and the system proxy settings and always go directly to Zotero.
+  (nothing is imported). Previously any redirect was followed. This fetch no longer uses a proxy
+  (see Changed, **Breaking (`import-doi`, `zotero_identifier` rows)**).
+- Requests to the Zotero on this computer ignore `HTTP_PROXY` and the system proxy settings and
+  always go directly to Zotero: the local API (reads, the write key, uploaded PDF bytes),
+  debug-bridge (its token and scripts, including the `check-setup` ping), Better BibTeX's
+  JSON-RPC and the connector (`/connector/import` and its other calls, and the ping). Before,
+  only the local API skipped the proxy. None of these requests follows a redirect any more:
+  urllib resent the write key or the debug-bridge token to the redirect target; a redirect now
+  counts as a refused request.
 - Local API writes and `zotero-local-api authorize` refuse an endpoint that is not `localhost` or
-  a loopback address, so the write key is never sent to another host.
-- Item keys in local API write URLs are percent-encoded as one path segment.
+  a loopback address, so the write key is never sent to another host (see Changed,
+  **Breaking (local API endpoint)**).
+- Malformed input from a URL, a redirect or a record is refused instead of raising an exception:
+  a redirect `Location` that is not a valid URL (`link-pdf --url`, `import-doi`); a host name
+  with an empty or over-long label, which the resolver could not encode; and a doi.org record
+  nested too deeply to parse (treated as no record). In `zotero-write apply` through the local
+  API, an unexpected error in one row no longer discards the results of earlier rows: the run
+  stops as after a write that got no answer, with an `UNKNOWN` line for that row and `NOT RUN`
+  for the rest.
+- Item keys in local API URLs, reads as well as writes, are percent-encoded as one path segment.
 - On Windows the local API write key is stored in `%LOCALAPPDATA%\zotero-fulltext-mcp\` instead
-  of the roaming `%APPDATA%`, which roaming profiles copy to other machines. A key file in the old
-  location is moved on first use; `ZOTERO_LOCAL_API_KEY_FILE` still overrides both.
+  of the roaming `%APPDATA%`, which roaming profiles copy to other machines;
+  `ZOTERO_LOCAL_API_KEY_FILE` still overrides both. Only development builds before this release
+  kept a key file in `%APPDATA%`: it is still read, and the next `authorize` or `forget` moves
+  its keys over (read-only commands such as `check-setup` and `zotero-local-api status` move
+  nothing). An unreadable file there is ignored with a warning that names it.
 
 ## [0.17.0] - 2026-11-24
 
