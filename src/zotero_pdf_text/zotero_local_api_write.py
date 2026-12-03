@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import os
 import secrets
 import socket
@@ -34,6 +35,8 @@ from typing import Any
 
 from . import zotero_local_api
 from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT
+
+logger = logging.getLogger(__name__)
 
 APP_NAME = "zotero-fulltext-mcp"
 KEY_FILE_ENV = "ZOTERO_LOCAL_API_KEY_FILE"
@@ -108,29 +111,43 @@ def key_file_path() -> Path:
 
 
 def _legacy_key_file_path() -> Path | None:
-    """Where earlier releases kept the keys on Windows: the roaming app-data folder."""
+    """Where development builds before 0.18.0 kept the keys on Windows: the roaming app-data folder."""
     if sys.platform != "win32" or os.environ.get(KEY_FILE_ENV):
         return None
     base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     return base / APP_NAME / "local-api-keys.json"
 
 
-def _default_key_file() -> Path:
-    """`key_file_path`, after moving a key file left in the roaming folder to it.
+def _legacy_keys() -> tuple[Path | None, dict[str, dict[str, Any]]]:
+    """The roaming key file and its keys, or (None, {}) when there is none to use.
 
-    The keys are copied first, then the roaming file is removed, so a failure leaves them readable
-    in one of the two places.
+    A roaming file that cannot be read is ignored with a warning naming it, so it cannot make
+    every key read fail; it is left in place for the user to delete.
+    """
+    legacy = _legacy_key_file_path()
+    if legacy is None or legacy == key_file_path() or not legacy.is_file():
+        return None, {}
+    try:
+        return legacy, _load_keys(legacy)
+    except LocalApiWriteError as exc:
+        logger.warning("Ignoring the old local API key file (delete it): %s", exc)
+        return None, {}
+
+
+def _writable_key_file() -> Path:
+    """`key_file_path`, after moving the keys of a roaming key file into it (its own keys win).
+
+    Only writes move the file; reads use the roaming keys where they are. The keys are copied
+    first, then the roaming file is removed, so a failure leaves them readable in one of the two
+    places.
     """
     path = key_file_path()
-    legacy = _legacy_key_file_path()
-    if legacy is None or legacy == path or not legacy.is_file():
+    legacy, keys = _legacy_keys()
+    if legacy is None:
         return path
-    keys = _load_keys(legacy)
-    if path.is_file():
-        keys = {**keys, **_load_keys(path)}
-    _save_keys(path, keys)
+    _save_keys(path, {**keys, **_load_keys(path)})
     try:
-        legacy.unlink()
+        legacy.unlink(missing_ok=True)  # another process may have moved it in between
     except OSError as exc:
         raise LocalApiWriteError(
             f"copied the local API keys to {path} but could not remove the roaming copy {legacy}: {exc}",
@@ -167,13 +184,18 @@ def _save_keys(path: Path, keys: dict[str, dict[str, Any]]) -> None:
 
 
 def stored_key(server_id: str, path: Path | None = None) -> str | None:
-    entry = _load_keys(path or _default_key_file()).get(server_id)
+    """The key stored for ``server_id``, or None. Reads only: never moves the roaming key file."""
+    if path is None:
+        keys = {**_legacy_keys()[1], **_load_keys(key_file_path())}
+    else:
+        keys = _load_keys(path)
+    entry = keys.get(server_id)
     key = entry.get("key") if entry else None
     return key if isinstance(key, str) and key else None
 
 
 def store_key(server_id: str, key: str, zotero_version: str | None, path: Path | None = None) -> None:
-    path = path or _default_key_file()
+    path = path or _writable_key_file()
     keys = _load_keys(path)
     keys[server_id] = {
         "key": key,
@@ -184,7 +206,7 @@ def store_key(server_id: str, key: str, zotero_version: str | None, path: Path |
 
 
 def forget_key(server_id: str, path: Path | None = None) -> bool:
-    path = path or _default_key_file()
+    path = path or _writable_key_file()
     keys = _load_keys(path)
     if keys.pop(server_id, None) is None:
         return False
@@ -332,7 +354,7 @@ def authorize(
             "again and choose 'Always Allow'.",
             caps.zotero_version, caps.server_id, str(path),
         )
-    store_key(caps.server_id, key, caps.zotero_version, path)
+    store_key(caps.server_id, key, caps.zotero_version, key_file)  # None: the default, after a move
     return AuthorizeResult(
         "authorized", f"Write access granted by Zotero {caps.zotero_version}; key stored in {path}",
         caps.zotero_version, caps.server_id, str(path),

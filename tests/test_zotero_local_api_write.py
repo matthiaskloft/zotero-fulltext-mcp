@@ -120,11 +120,59 @@ class TestWindowsKeyFileLocation:
         writes.store_key(SERVER_ID, KEY, "10.0.8")
         assert local.is_file() and not roaming.exists()
 
-    def test_a_roaming_key_file_is_moved_on_first_read(self, windows: tuple[Path, Path]) -> None:
+    def test_a_read_uses_a_roaming_key_file_without_moving_it(self, windows: tuple[Path, Path]) -> None:
+        """check-setup and `zotero-local-api status` only read, so they must not move files."""
         roaming, local = windows
         writes._save_keys(roaming, {SERVER_ID: {"key": KEY}})
+        writes._save_keys(local, {"otherserver1": {"key": "OTHER"}})
+        assert writes.stored_key(SERVER_ID) == KEY and writes.stored_key("otherserver1") == "OTHER"
+        assert roaming.is_file() and writes.stored_key(SERVER_ID, local) is None
+
+    def test_a_write_moves_the_roaming_key_file(self, windows: tuple[Path, Path]) -> None:
+        roaming, local = windows
+        writes._save_keys(roaming, {SERVER_ID: {"key": "OLD"}, "otherserver1": {"key": "OTHER"}})
+        writes._save_keys(local, {SERVER_ID: {"key": KEY}})
+        writes.store_key("thirdserver1", "THIRD", "10.0.8")
+        assert not roaming.exists()
+        assert [writes.stored_key(s, local) for s in (SERVER_ID, "otherserver1", "thirdserver1")] == [
+            KEY, "OTHER", "THIRD"]
+
+    def test_authorize_moves_the_roaming_key_file(self, windows: tuple[Path, Path], zotero: tuple[Fake, str]) -> None:
+        roaming, local = windows
+        writes._save_keys(roaming, {"otherserver1": {"key": "OTHER"}})
+        fake, endpoint = zotero
+        fake.on("POST", "/api/local/authorize", _grant(True))
+        assert writes.authorize(endpoint).ok
+        assert not roaming.exists()
+        assert (writes.stored_key(SERVER_ID, local), writes.stored_key("otherserver1", local)) == (KEY, "OTHER")
+
+    def test_a_corrupt_roaming_file_is_ignored_with_a_warning(
+        self, windows: tuple[Path, Path], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        roaming, local = windows
+        roaming.parent.mkdir(parents=True)
+        roaming.write_text("{not json", encoding="utf-8")
+        writes._save_keys(local, {"otherserver1": {"key": "OTHER"}})
+        assert writes.stored_key("otherserver1") == "OTHER" and writes.stored_key(SERVER_ID) is None
+        writes.store_key(SERVER_ID, KEY, "10.0.8")
         assert writes.stored_key(SERVER_ID) == KEY
-        assert not roaming.exists() and writes.stored_key(SERVER_ID, local) == KEY
+        assert roaming.read_text(encoding="utf-8") == "{not json"  # left for the user to delete
+        assert str(roaming) in caplog.text
+
+    def test_a_roaming_file_another_process_moved_first_is_no_error(
+        self, windows: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        roaming, local = windows
+        writes._save_keys(roaming, {SERVER_ID: {"key": KEY}})
+        save = writes._save_keys
+
+        def save_then_lose_the_race(path: Path, keys: dict[str, dict[str, Any]]) -> None:
+            save(path, keys)
+            roaming.unlink(missing_ok=True)  # the other process removed it in between
+
+        monkeypatch.setattr(writes, "_save_keys", save_then_lose_the_race)
+        writes.store_key("otherserver1", "OTHER", "10.0.8")
+        assert writes.stored_key(SERVER_ID, local) == KEY
 
     def test_forget_also_removes_the_roaming_copy(self, windows: tuple[Path, Path]) -> None:
         roaming, local = windows
