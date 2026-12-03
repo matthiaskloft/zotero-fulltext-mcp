@@ -268,6 +268,28 @@ All notable changes to this project are documented here. Format loosely follows
   sizing, redundant braces, primes, distributed font commands); tolerant mode also ignores fonts
   and multi-line layout. The observer moves `\tag{n}` into the equation number, and the OCR
   recognition matcher ignores the spacing glm-ocr adds. Benchmark-side only.
+- `link-pdf --url` with a file over 15 MB no longer asks debug-bridge a second time when debug-bridge
+  did not run the import and Zotero's local API could not take the file either. It now stops with
+  an error naming both reasons; nothing is attached.
+- Section roles: a body region that resumes exactly where an overlaid region would start is merged
+  into the body before it, so two adjacent body regions no longer leave a spare chunk boundary.
+  Labels are unchanged. Indexes built with section roles keep the extra boundary until a plain
+  `rebuild-index`; the chunking strategy stays `structure-v2`, which is unreleased.
+
+### Security
+
+- `import-doi` fetches the doi.org record through the same checks as `link-pdf --url`: https
+  only, public addresses only, every redirect hop checked and connected to the checked address.
+  A registration agency redirect to plain http, this machine or the local network is refused
+  (nothing is imported). Previously any redirect was followed.
+- Requests to Zotero's local API (reads, the write key, uploaded PDF bytes) ignore `HTTP_PROXY`
+  and the system proxy settings and always go directly to Zotero.
+- Local API writes and `zotero-local-api authorize` refuse an endpoint that is not `localhost` or
+  a loopback address, so the write key is never sent to another host.
+- Item keys in local API write URLs are percent-encoded as one path segment.
+- On Windows the local API write key is stored in `%LOCALAPPDATA%\zotero-fulltext-mcp\` instead
+  of the roaming `%APPDATA%`, which roaming profiles copy to other machines. A key file in the old
+  location is moved on first use; `ZOTERO_LOCAL_API_KEY_FILE` still overrides both.
 
 ## [0.17.0] - 2026-11-24
 

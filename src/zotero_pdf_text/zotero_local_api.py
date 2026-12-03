@@ -15,6 +15,7 @@ Behaviour cited below is from Zotero's `chrome/content/zotero/xpcom/server/serve
 from __future__ import annotations
 
 import http.client
+import ipaddress
 import json
 import urllib.error
 import urllib.parse
@@ -77,6 +78,30 @@ class LocalApiCapabilities:
         return asdict(self)
 
 
+# Local API requests carry the write key and PDF bytes, so they never go through a proxy, not even
+# one named by HTTP_PROXY or the system settings.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def open_local(request: urllib.request.Request, timeout: float) -> Any:
+    """Open ``request`` directly, ignoring proxy settings. Raises what `urllib.request.urlopen` does."""
+    return _LOCAL_OPENER.open(request, timeout=timeout)
+
+
+def is_loopback_endpoint(endpoint: str) -> bool:
+    """True when ``endpoint``'s host is ``localhost`` or a loopback IP literal (no DNS lookup)."""
+    try:
+        host = urllib.parse.urlsplit(endpoint).hostname or ""
+    except ValueError:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _url(endpoint: str, path: str, params: Mapping[str, str] | None = None) -> str:
     url = endpoint.rstrip("/") + "/" + path.lstrip("/")
     if params:
@@ -89,7 +114,7 @@ def _request(url: str, timeout: float) -> tuple[int, Message, bytes]:
         url, headers={"Accept": "application/json", "Zotero-API-Version": _API_VERSION}, method="GET"
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_local(request, timeout) as response:
             return response.status, response.headers, response.read()
     except urllib.error.HTTPError as exc:
         body = exc.read() if exc.fp else b""

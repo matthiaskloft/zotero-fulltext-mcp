@@ -331,7 +331,7 @@ def test_file_urls_keep_a_network_share_host(url: str, expected: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _url(bridge: str, content: bytes, *, large_limit: int | None = None, bridge_result: Any = None,
-         during_fetch: Any = None, **kwargs: Any) -> Any:
+         during_fetch: Any = None, bridge_calls: list[Any] | None = None, **kwargs: Any) -> Any:
     import hashlib as _hashlib
 
     from zotero_pdf_text.bibtex import attach_pdf_from_url
@@ -350,7 +350,9 @@ def _url(bridge: str, content: bytes, *, large_limit: int | None = None, bridge_
         patch("zotero_pdf_text.bibtex.fetch_pdf", side_effect=fake_fetch),
         patch("zotero_pdf_text.link_pdf_local_api.SETTLE_SECONDS", 1.0),
         patch("zotero_pdf_text.link_pdf_local_api.POLL_SECONDS", 0.05),
-        patch("zotero_pdf_text.bibtex.execute_javascript", return_value=bridge_result),
+        patch("zotero_pdf_text.bibtex.execute_javascript",
+              side_effect=lambda *a, **k: (bridge_calls.append(a) if bridge_calls is not None else None)
+              or bridge_result),
     ]
     if large_limit is not None:
         patches.append(patch("zotero_pdf_text.link_pdf_local_api.LARGE_FILE_BYTES", large_limit))
@@ -424,6 +426,19 @@ def test_url_large_file_uploads_when_debug_bridge_never_ran(zotero: tuple[FakeZo
     refused = JavaScriptResult(ok=False, result=None, error="HTTP 401: Unauthorized", endpoint=bridge)
     result = _url(bridge, PDF_BYTES, large_limit=10, bridge_result=refused)
     assert (result.via, result.outcome, result.verified_hash) == ("local_api", "attached", True)
+
+
+def test_url_large_file_fails_fast_when_neither_bridge_nor_local_api_can_take_it(
+    zotero: tuple[FakeZotero, str]
+) -> None:
+    fake, bridge = zotero
+    writes.forget_key(SERVER_ID)
+    down = JavaScriptResult(ok=False, result=None, error="debug-bridge unreachable: refused", endpoint=bridge)
+    calls: list[Any] = []
+    result = _url(bridge, PDF_BYTES, large_limit=10, bridge_result=down, bridge_calls=calls)
+    assert len(calls) == 1 and fake.uploads == {}
+    assert (result.ok, result.outcome, result.message) == (False, "error", "Nothing was attached.")
+    assert "debug-bridge unreachable" in result.error and writes.AUTHORIZE_COMMAND in result.error
 
 
 def test_url_without_write_access_imports_through_debug_bridge(zotero: tuple[FakeZotero, str]) -> None:

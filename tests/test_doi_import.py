@@ -335,17 +335,14 @@ def test_no_record_marks_refusals_that_say_there_is_nothing_to_import(
 ) -> None:
     def fetch_error(code: int | None, content_type: str = "text/plain"):
         def fetch(doi: str) -> DoiRecord:
-            with patch("urllib.request.urlopen") as urlopen:
-                if code is None:
-                    urlopen.side_effect = urllib.error.URLError("offline")
-                elif code:
-                    urlopen.side_effect = urllib.error.HTTPError("u", code, "x", {}, None)  # type: ignore[arg-type]
-                else:
-                    response = urlopen.return_value.__enter__.return_value
-                    response.read.return_value = b"<html></html>"
-                    response.headers.get_content_type.return_value = content_type
-                    response.headers.get_content_charset.return_value = "utf-8"
-                return fetch_doi_record(doi)
+            web = _DoiWeb()
+            if code is None:
+                web.dns.clear()  # doi.org does not resolve: offline
+            elif code:
+                web.answer("/" + doi, _Answer(code))
+            else:
+                web.answer("/" + doi, _Answer(200, b"<html></html>", content_type))
+            return web.fetch(doi)
         return fetch
 
     doi, record = CROSSREF_DOI, _record("crossref_10.3233_SW-140134.xml")
@@ -404,59 +401,110 @@ def test_not_a_doi_is_refused_before_any_request(zotero: FakeZotero) -> None:
 # --- doi.org ---------------------------------------------------------------------------------------
 
 
-class _Response:
-    def __init__(self, body: bytes, content_type: str) -> None:
-        self.body, self.headers = body, _Headers(content_type)
+class _Answer:
+    """An http.client-like response from the fake doi.org."""
 
-    def __enter__(self) -> _Response:
-        return self
+    def __init__(self, status: int, body: bytes = b"", content_type: str = "", location: str = "") -> None:
+        self.status, self.body = status, body
+        self.headers = {"Content-Type": content_type, "Location": location}
 
-    def __exit__(self, *args: object) -> None:
-        pass
+    def getheader(self, name: str) -> str | None:
+        return self.headers.get(name) or None
 
-    def read(self, limit: int = -1) -> bytes:
-        return self.body if limit < 0 else self.body[:limit]
+    def read(self, amt: int | None = None) -> bytes:
+        size = len(self.body) if amt is None else amt
+        chunk, self.body = self.body[:size], self.body[size:]
+        return chunk
 
 
-class _Headers:
-    def __init__(self, value: str) -> None:
-        self.value = value
+class _DoiWeb:
+    """Fake DNS and hosts for fetch_doi_record; no socket is opened."""
 
-    def get_content_type(self) -> str:
-        return self.value.split(";")[0].strip()
+    def __init__(self) -> None:
+        self.dns: dict[str, list[str]] = {"doi.org": ["93.184.215.14"]}
+        self.routes: dict[tuple[str, str], _Answer] = {}
+        self.requests: list[tuple[str, str, dict[str, str]]] = []
 
-    def get_content_charset(self) -> str | None:
-        return self.value.split("charset=")[1] if "charset=" in self.value else None
+    def answer(self, path: str, answer: _Answer, host: str = "doi.org") -> None:
+        self.routes[(host, path)] = answer
+
+    def resolver(self, host: str, port: int) -> list[str]:
+        if host not in self.dns:
+            raise OSError("name not known")
+        return self.dns[host]
+
+    def connect(self, host: str, port: int, address: str, timeout: float) -> Any:
+        web = self
+
+        class Connection:
+            path = ""
+
+            def request(self, method: str, url: str, body: None = None, headers: Any = None) -> None:
+                self.path = url
+                web.requests.append((host, url, dict(headers or {})))
+
+            def getresponse(self) -> _Answer:
+                return web.routes.get((host, urllib.parse.unquote(self.path)), _Answer(404))
+
+            def close(self) -> None:
+                pass
+
+        return Connection()
+
+    def fetch(self, doi: str) -> DoiRecord:
+        return fetch_doi_record(doi, resolver=self.resolver, connection_factory=self.connect)
 
 
 def test_fetch_asks_doi_org_like_zoteros_translator() -> None:
-    seen = {}
+    web = _DoiWeb()
+    web.answer("/10.1000/a#b?c", _Answer(
+        200, "<crossref>é</crossref>".encode("latin-1"), "application/vnd.crossref.unixref+xml;charset=latin-1"
+    ))
+    record = web.fetch("10.1000/a#b?c")
 
-    def urlopen(request, timeout):
-        seen["url"], seen["headers"] = request.full_url, dict(request.header_items())
-        return _Response("<crossref>é</crossref>".encode("latin-1"), "application/vnd.crossref.unixref+xml;charset=latin-1")
-
-    with patch("zotero_pdf_text.doi_import.urllib.request.urlopen", side_effect=urlopen):
-        record = fetch_doi_record("10.1000/a#b?c")
-
-    assert seen["url"] == "https://doi.org/10.1000/a%23b%3Fc"
-    assert seen["headers"]["Accept"] == doi_import.DOI_ACCEPT
-    assert "@" not in seen["headers"]["User-agent"]
+    host, target, headers = web.requests[0]
+    assert (host, target) == ("doi.org", "/10.1000/a%23b%3Fc")
+    assert headers["Accept"] == doi_import.DOI_ACCEPT
+    assert "@" not in headers["User-Agent"]
     assert record.text == "<crossref>é</crossref>"
 
 
-@pytest.mark.parametrize("response,error", [
-    (urllib.error.HTTPError("u", 404, "nf", None, None), "does not know"),  # type: ignore[arg-type]
-    (_Response(b"<html></html>", "text/html; charset=utf-8"), "web page"),
-    (_Response(b"x" * (doi_import.MAX_RECORD_BYTES + 1), "application/json"), "larger than"),
+def test_fetch_follows_a_redirect_to_a_public_https_host() -> None:
+    web = _DoiWeb()
+    web.dns["api.crossref.org"] = ["93.184.215.15"]
+    web.answer("/10.1000/x", _Answer(302, location="https://api.crossref.org/v1/works/10.1000/x/transform"))
+    web.answer("/v1/works/10.1000/x/transform", _Answer(200, b"<crossref></crossref>", "text/xml"),
+               host="api.crossref.org")
+    assert web.fetch("10.1000/x").text == "<crossref></crossref>"
+
+
+@pytest.mark.parametrize("location,dns,error", [
+    ("http://api.crossref.org/x", {}, "only https"),
+    ("https://evil.example/x", {"evil.example": ["127.0.0.1"]}, "loopback"),
+    ("https://evil.example/x", {"evil.example": ["192.168.1.10"]}, "private"),
+    ("https://127.0.0.1:23119/connector/import", {}, "loopback"),
 ])
-def test_fetch_failures_are_refusals(response, error) -> None:
-    effect = response if isinstance(response, Exception) else (lambda *a, **k: response)
-    with (
-        patch("zotero_pdf_text.doi_import.urllib.request.urlopen", side_effect=effect),
-        pytest.raises(doi_import._Refused, match=error),
-    ):
-        fetch_doi_record("10.1000/x")
+def test_fetch_refuses_a_redirect_to_this_machine_or_its_network(location, dns, error) -> None:
+    web = _DoiWeb()
+    web.dns.update(dns)
+    web.dns.setdefault("127.0.0.1", ["127.0.0.1"])
+    web.answer("/10.1000/x", _Answer(302, location=location))
+    with pytest.raises(doi_import._Refused, match=error) as raised:
+        web.fetch("10.1000/x")
+    assert not raised.value.no_record
+    assert [host for host, _, _ in web.requests] == ["doi.org"]
+
+
+@pytest.mark.parametrize("answer,error", [
+    (_Answer(404), "does not know"),
+    (_Answer(200, b"<html></html>", "text/html; charset=utf-8"), "web page"),
+    (_Answer(200, b"x" * (doi_import.MAX_RECORD_BYTES + 1), "application/json"), "larger than"),
+])
+def test_fetch_failures_are_refusals(answer, error) -> None:
+    web = _DoiWeb()
+    web.answer("/10.1000/x", answer)
+    with pytest.raises(doi_import._Refused, match=error):
+        web.fetch("10.1000/x")
 
 
 def test_an_odd_record_type_is_no_translator_not_a_crash() -> None:

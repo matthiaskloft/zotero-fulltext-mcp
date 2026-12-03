@@ -937,7 +937,9 @@ other applications on this computer to communicate with Zotero" in Zotero's Adva
 and whether write access is stored. `authorize` opens a dialog in Zotero and waits for your
 answer. Choose **Always Allow**; a key from **Allow** works for one write only and is not kept.
 The key is stored per Zotero instance (by its `Zotero-Server-ID`) in
-`%APPDATA%\zotero-fulltext-mcp\local-api-keys.json` on Windows,
+`%LOCALAPPDATA%\zotero-fulltext-mcp\local-api-keys.json` on Windows (not the roaming
+`%APPDATA%`, so a roaming profile never copies it to other machines; a key file left there by an
+earlier release is moved on first use),
 `~/Library/Application Support/zotero-fulltext-mcp/` on macOS and
 `$XDG_CONFIG_HOME/zotero-fulltext-mcp/` (default `~/.config`) elsewhere, or in the file named by
 `ZOTERO_LOCAL_API_KEY_FILE`. It is never printed. `forget` deletes the stored key; Zotero keeps

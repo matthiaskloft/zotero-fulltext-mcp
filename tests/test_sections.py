@@ -513,5 +513,21 @@ class SharedHeadingTests(unittest.TestCase):
         self.assertIs(observe._REFERENCES_HEADING, REFERENCES_HEADING_RE)
 
 
+def test_merge_regions_joins_a_run_split_by_an_empty_region() -> None:
+    """An overlay that ends where the next one starts leaves an empty region; replacing it must not
+    leave two adjacent body regions (a spare chunk boundary)."""
+    from zotero_pdf_text.sections import Region, _merge_regions
+
+    merged = _merge_regions([
+        Region(0, "body", "high"), Region(100, "references", "medium"), Region(100, "body", "high"),
+        Region(200, "references", "high"),
+    ])
+    assert merged == [Region(0, "body", "high"), Region(200, "references", "high")]
+    # A low-confidence body candidate still stays its own region.
+    assert _merge_regions([
+        Region(0, "body", "high"), Region(100, "references", "medium"), Region(100, "body", "low"),
+    ]) == [Region(0, "body", "high"), Region(100, "body", "low")]
+
+
 if __name__ == "__main__":
     unittest.main()

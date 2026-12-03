@@ -47,6 +47,10 @@ _KEY_ALPHABET = "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ"
 
 NOT_APPLIED = "not_applied"
 UNKNOWN = "unknown"
+_NOT_LOOPBACK = (
+    "refusing local API writes to {endpoint}: the write key is only sent to Zotero on this computer "
+    "(localhost or a loopback address)"
+)
 
 
 class LocalApiWriteError(RuntimeError):
@@ -86,17 +90,53 @@ def assign_item_keys(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def key_file_path() -> Path:
-    """Where granted keys are kept: per user, outside the repository and Zotero's data directory."""
+    """Where granted keys are kept: per user, outside the repository and Zotero's data directory.
+
+    On Windows the local (not roaming) app-data folder, so a roaming profile never copies the key
+    to another machine.
+    """
     override = os.environ.get(KEY_FILE_ENV)
     if override:
         return Path(override)
     if sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return base / APP_NAME / "local-api-keys.json"
+
+
+def _legacy_key_file_path() -> Path | None:
+    """Where earlier releases kept the keys on Windows: the roaming app-data folder."""
+    if sys.platform != "win32" or os.environ.get(KEY_FILE_ENV):
+        return None
+    base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    return base / APP_NAME / "local-api-keys.json"
+
+
+def _default_key_file() -> Path:
+    """`key_file_path`, after moving a key file left in the roaming folder to it.
+
+    The keys are copied first, then the roaming file is removed, so a failure leaves them readable
+    in one of the two places.
+    """
+    path = key_file_path()
+    legacy = _legacy_key_file_path()
+    if legacy is None or legacy == path or not legacy.is_file():
+        return path
+    keys = _load_keys(legacy)
+    if path.is_file():
+        keys = {**keys, **_load_keys(path)}
+    _save_keys(path, keys)
+    try:
+        legacy.unlink()
+    except OSError as exc:
+        raise LocalApiWriteError(
+            f"copied the local API keys to {path} but could not remove the roaming copy {legacy}: {exc}",
+            outcome=NOT_APPLIED,
+        ) from exc
+    return path
 
 
 def _load_keys(path: Path) -> dict[str, dict[str, Any]]:
@@ -111,7 +151,7 @@ def _load_keys(path: Path) -> dict[str, dict[str, Any]]:
 
 
 def _save_keys(path: Path, keys: dict[str, dict[str, Any]]) -> None:
-    """Write atomically, readable by the owner only on POSIX (Windows keeps APPDATA per user)."""
+    """Write atomically, readable by the owner only on POSIX (Windows keeps LOCALAPPDATA per user)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".local-api-keys-", dir=path.parent)
     try:
@@ -127,13 +167,13 @@ def _save_keys(path: Path, keys: dict[str, dict[str, Any]]) -> None:
 
 
 def stored_key(server_id: str, path: Path | None = None) -> str | None:
-    entry = _load_keys(path or key_file_path()).get(server_id)
+    entry = _load_keys(path or _default_key_file()).get(server_id)
     key = entry.get("key") if entry else None
     return key if isinstance(key, str) and key else None
 
 
 def store_key(server_id: str, key: str, zotero_version: str | None, path: Path | None = None) -> None:
-    path = path or key_file_path()
+    path = path or _default_key_file()
     keys = _load_keys(path)
     keys[server_id] = {
         "key": key,
@@ -144,7 +184,7 @@ def store_key(server_id: str, key: str, zotero_version: str | None, path: Path |
 
 
 def forget_key(server_id: str, path: Path | None = None) -> bool:
-    path = path or key_file_path()
+    path = path or _default_key_file()
     keys = _load_keys(path)
     if keys.pop(server_id, None) is None:
         return False
@@ -176,7 +216,7 @@ def _send(
     for name, value in headers.items():
         request.add_header(name, value)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with zotero_local_api.open_local(request, timeout) as response:
             return response.status, response.headers, response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.headers, exc.read() if exc.fp else b""
@@ -193,6 +233,11 @@ def _send(
         "have applied it. Check Zotero before retrying.",
         outcome=UNKNOWN, keys=keys,
     )
+
+
+def _quoted(key: str) -> str:
+    """An item key as one URL path segment."""
+    return urllib.parse.quote(key, safe="")
 
 
 def _text(body: bytes) -> str:
@@ -236,6 +281,8 @@ def authorize(
     Zotero's own key list).
     """
     path = key_file or key_file_path()
+    if not zotero_local_api.is_loopback_endpoint(endpoint):
+        return AuthorizeResult("unavailable", _NOT_LOOPBACK.format(endpoint=endpoint), key_file=str(path))
     caps = zotero_local_api.probe(endpoint)
     if not caps.enabled:
         return AuthorizeResult("unavailable", caps.error or "Zotero's local API is not enabled",
@@ -328,6 +375,8 @@ class LocalApiWriter:
 
     def __init__(self, endpoint: str, server_id: str, api_key: str, zotero_version: str | None = None,
                  *, timeout: float = WRITE_TIMEOUT_SECONDS):
+        if not zotero_local_api.is_loopback_endpoint(endpoint):
+            raise LocalApiWriteError(_NOT_LOOPBACK.format(endpoint=endpoint), outcome=NOT_APPLIED)
         self.endpoint = endpoint.rstrip("/")
         self.server_id = server_id
         self.zotero_version = zotero_version
@@ -416,7 +465,7 @@ class LocalApiWriter:
     def patch_item(self, key: str, changes: dict[str, Any], version: int) -> int:
         """PATCH one user-library item if it is still at ``version``. Returns the new version."""
         status, headers, body = _send(
-            "PATCH", f"{self.endpoint}/users/0/items/{key}", changes,
+            "PATCH", f"{self.endpoint}/users/0/items/{_quoted(key)}", changes,
             self._headers({"If-Unmodified-Since-Version": str(version)}), self.timeout, [key],
         )
         if status >= 500:
@@ -438,7 +487,7 @@ class LocalApiWriter:
         of the user's, such as an attachment whose upload failed. User-facing removals trash.
         """
         status, _, body = _send(
-            "DELETE", f"{self.endpoint}/users/0/items/{key}", None,
+            "DELETE", f"{self.endpoint}/users/0/items/{_quoted(key)}", None,
             self._headers({"If-Unmodified-Since-Version": str(version)}), self.timeout, [key],
         )
         if status >= 500:
@@ -461,7 +510,7 @@ class LocalApiWriter:
         ``not_applied``; an unanswered step 3 is ``unknown``.
         """
         form_headers = self._headers({"Content-Type": "application/x-www-form-urlencoded", "If-None-Match": "*"})
-        url = f"{self.endpoint}/users/0/items/{key}/file"
+        url = f"{self.endpoint}/users/0/items/{_quoted(key)}/file"
         form = urllib.parse.urlencode({
             "md5": md5, "filename": filename, "filesize": str(len(data)), "mtime": str(mtime_ms),
             "contentType": content_type,

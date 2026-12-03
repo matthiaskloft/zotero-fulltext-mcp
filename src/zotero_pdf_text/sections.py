@@ -496,13 +496,18 @@ def _entry_runs(text: str, start: int, end: int) -> list[tuple[int, int, int, in
 def _merge_regions(regions: list[Region]) -> list[Region]:
     """One region per role run; for body, a low-confidence candidate stays its own region so it can
     be reported. A merged run keeps the confidence of its first region."""
+    def same_run(previous: Region, region: Region) -> bool:
+        return previous.role == region.role and (region.role != "body" or previous.confidence == region.confidence)
+
     out: list[Region] = []
     for region in regions:
-        if out and out[-1].role == region.role and (region.role != "body" or out[-1].confidence == region.confidence):
+        if out and same_run(out[-1], region):
             continue
         if out and region.start == out[-1].start:
-            out[-1] = region
-            continue
+            # The region replaces an empty one, and may continue the run before it.
+            out.pop()
+            if out and same_run(out[-1], region):
+                continue
         out.append(region)
     return out
 
