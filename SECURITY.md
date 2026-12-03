@@ -5,11 +5,6 @@
 Security fixes are applied to the latest tagged release. Older pre-1.0 releases may be asked to
 upgrade before a fix is evaluated.
 
-| Version | Supported |
-|---------|-----------|
-| 0.10.x | Yes |
-| 0.9.x and earlier | No |
-
 ## Reporting a vulnerability
 
 Please do not open a public issue containing exploit details, private Zotero data, local paths,

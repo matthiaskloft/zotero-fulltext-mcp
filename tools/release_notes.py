@@ -41,7 +41,7 @@ def release_notes(root: Path, ref: str, event: str) -> str:
     )
     if not match or not match[1].strip():
         raise ValueError("Missing dated release notes")
-    return match[1].strip() + "\n\nPublished by the repository's GitHub Actions release workflow.\n\n— Codex (GPT-6)\n"
+    return match[1].strip() + "\n\nPublished by the repository's GitHub Actions release workflow.\n"
 
 
 if __name__ == "__main__":
