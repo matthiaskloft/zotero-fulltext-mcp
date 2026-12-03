@@ -17,7 +17,8 @@ checkout and `pip check` must pass. Because these checks run in a separate job o
 downloaded copy, nothing they execute can change the files that are published. Publishing
 downloads the same artifact; it does not rebuild it. `verify`, `pypi`, `testpypi` and
 `github-release` each refuse to continue unless the downloaded files are exactly the files
-and SHA-256 hashes `build` recorded. The `pypi` job also checks through the GitHub API that
+and SHA-256 hashes `build` recorded. The `release-notes` artifact is written and hashed in
+`validate`, and `github-release` checks that hash before using it. The `pypi` job also checks through the GitHub API that
 the tagged commit is on `master` before uploading. Every action is pinned to a commit SHA;
 Dependabot (`.github/dependabot.yml`) proposes updates weekly.
 
@@ -119,15 +120,16 @@ build under the same version or move a published tag. Existing GitHub releases a
 | --- | --- |
 | `validate` rejects the tag or metadata | Fix the release PR and prepare a correctly matching new tag; do not move a published tag. Manual rehearsals must use `master`. |
 | CI, live Zotero, metadata or wheel-install checks fail | Inspect that job's logs. Fix and review the cause before publishing; upload jobs remain blocked. |
-| A hash check fails (`diff` output in `verify`, `pypi`, `testpypi` or `github-release`) | The downloaded `release-distributions` artifact differs from what `build` produced. Do not rerun only the failed job and do not upload by hand. Investigate the run (which file, which hash) and treat it as possible tampering; start a fresh run from the same tag only once the cause is understood. |
+| A hash check fails (`verify`, `pypi`, `testpypi` or `github-release`) | A downloaded artifact (`release-distributions`, or `release-notes` in `github-release`) differs from what `build` or `validate` recorded. Do not rerun only the failed job and do not upload by hand. Investigate the run (which file, which hash) and treat it as possible tampering. Before PyPI accepted anything, rerun the whole workflow from the same tag once the cause is understood. If `pypi` already succeeded, do not rerun it: create the GitHub release manually from the files PyPI published and the dated changelog entry. |
 | `pypi` reports that the tagged commit is not on `master` | The tag points outside `master`, although `validate` passed. Do not approve or rerun; investigate how the tag and workflow were changed. |
 | Production waits for approval | Approve the `pypi` environment deployment after reviewing the checks. A queued approval is not a failed upload. |
 | Trusted Publishing authentication fails | Check the index account's publisher owner, repository, `release.yml` filename and environment. Verify that the project name is available or belongs to that account. Fix the registration, then rerun the failed upload job if no files were accepted. |
 | Index rejects an existing version/file | Check which files were accepted before retrying. Do not enable blanket skip-existing behavior to conceal differing artifacts; resolve partial uploads or use a new version. |
-| PyPI succeeds but GitHub release creation fails | Use `gh run rerun RUN_ID --failed` to retry failed jobs only. The successful PyPI job must not be rerun. Alternatively create the GitHub release manually with the same tag, notes and published artifacts. |
+| PyPI succeeds but GitHub release creation fails | If the failure was a hash check, follow the hash-check row instead. Otherwise use `gh run rerun RUN_ID --failed` to retry failed jobs only. The successful PyPI job must not be rerun. Alternatively create the GitHub release manually with the same tag, notes and published artifacts. |
 | A GitHub release draft already exists | The workflow fails rather than treating the draft as a completed release. Inspect the draft's tag, notes and assets; finish uploading the checked distributions and publish it manually. An interrupted asset upload may have left only some files attached. Do not repeat the successful PyPI upload. |
 
-Build artifacts are named `release-distributions` and `release-notes` on the workflow run.
+Build artifacts are named `release-distributions` (from `build`) and `release-notes` (from
+`validate`) on the workflow run.
 Real-Zotero diagnostics are in `live-zotero-results-<zotero version>`, one per tested release. Keep these available when investigating
 failures. Do not merge unrelated fixes or replace artifacts while an existing release run is
 waiting for approval; cancel that run and prepare another reviewed version if the release changes.

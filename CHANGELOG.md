@@ -372,7 +372,8 @@ All notable changes to this project are documented here. Format loosely follows
   hashes and uploads them. Twine and the wheel install check run in a new `verify` job on a
   downloaded copy, so a compromised check tool can no longer change the files before upload.
   `verify`, `pypi`, `testpypi` and `github-release` stop unless the downloaded files match the
-  recorded hashes exactly, and `pypi` checks again that the tagged commit is on `master`. The
+  recorded hashes exactly (`github-release` also checks the release notes against the hash
+  recorded in `validate`), and `pypi` checks again that the tagged commit is on `master`. The
   build backend (`hatchling==1.33.0`) and Twine (`twine==7.0.0`) are pinned.
 - Every GitHub Action in the release, CI and live Zotero workflows is pinned to a commit SHA
   (same commits the previous tags pointed to), with Dependabot proposing updates weekly. CI and

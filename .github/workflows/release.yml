@@ -22,9 +22,12 @@ concurrency:
 # `build` only builds, hashes and uploads dist/. Twine and the wheel smoke install run in
 # `verify` on a downloaded copy, so they cannot change what is published. Every job that
 # consumes the artifact checks it against the hashes recorded in `build`'s outputs.
+# The release notes are written and hashed in `validate`; `github-release` checks that hash.
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      notes-sha256: ${{ steps.notes.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -40,6 +43,9 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD origin/master
           python tools/release_notes.py
+      - name: Record release notes hash
+        id: notes
+        run: echo "sha256=$(sha256sum release-notes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-notes
@@ -184,7 +190,7 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   github-release:
-    needs: [build, pypi]
+    needs: [validate, build, pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -206,6 +212,12 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-notes
+      - name: Check release notes against validate hash
+        env:
+          EXPECTED_NOTES_SHA256: ${{ needs.validate.outputs.notes-sha256 }}
+        run: |
+          test -n "$EXPECTED_NOTES_SHA256"
+          echo "$EXPECTED_NOTES_SHA256  release-notes.md" | sha256sum --strict --check -
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
