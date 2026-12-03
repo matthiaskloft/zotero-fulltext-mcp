@@ -176,6 +176,84 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(classify_regions("", [])[0].role, "body")
 
 
+class DetectorGapTests(unittest.TestCase):
+    """Failure patterns measured on a real library (#246), reproduced with synthetic text."""
+
+    def test_letter_spaced_and_letter_numbered_headings(self):
+        for heading in ("### **R E F E R E N C E S**", "### R EFER ENCES", "# **A References**"):
+            with self.subTest(heading=heading):
+                text = f"# Introduction\n\n{PROSE}\n\n{heading}\n\n{_entries(6)}"
+                self.assertEqual(_role_of(text, heading), ("references", "high"))
+        self.assertEqual(normalize_heading("N O T E S"), "n o t e s")
+        self.assertEqual(normalize_heading("Teil I Die Welt"), "teil i die welt")
+
+    def test_entry_markers_in_bold_blockquote_and_labels(self):
+        for entry in (
+            "**12.** Marlow Q, Quill R. A title. J Tests 2019;1:2-3.",
+            "> Marlow, Q. (2019). A title. Journal of Tests, 1, 2-3.",
+            "- [Mar19] Marlow, Q.: A title. Synthetic Press, Springfield (2019)",
+        ):
+            with self.subTest(entry=entry):
+                self.assertTrue(looks_like_entry(entry))
+
+    def test_entries_run_together_under_a_heading(self):
+        run_on = " ".join(
+            f"Marlow, Q. ({1990 + i}). Study {i} of rating scales. Journal of Tests, {i + 1}, 1-9." for i in range(8)
+        )
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{run_on}"
+        self.assertEqual(_role_of(text, "## References"), ("references", "high"))
+
+    def test_entries_just_before_the_heading_join_the_list(self):
+        # A two-column page puts the first entries before the heading, under the previous section.
+        text = (
+            f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n## Acknowledgements\n\nWe thank the raters.\n\n"
+            f"{_entries(4)}\n\n## References\n\n{_entries(6, start_year=2000)}"
+        )
+        self.assertEqual(_role_of(text, "- Marlow, Q. (1990)"), ("references", "high"))
+        self.assertEqual(_role_of(text, "We thank the raters."), ("body", ""))
+        self.assertEqual(_role_of(text, "- Marlow, Q. (2000)"), ("references", "high"))
+
+    def test_unheaded_list_inside_an_appendix_or_before_back_matter(self):
+        inside = f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n# Appendix A\n\n{PROSE}\n\n{_entries(10)}"
+        self.assertEqual(_role_of(inside, "# Appendix A"), ("appendix", "medium"))
+        self.assertEqual(_role_of(inside, "- Marlow, Q. (1990)"), ("references", "medium"))
+        between = f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n{_entries(10)}\n\n# Appendix A\n\n{PROSE}\n\n# Appendix B\n\n{PROSE}"
+        self.assertEqual(_role_of(between, "# Appendix B"), ("appendix", "medium"))
+        # A list followed by a table and back-matter headings, not by an appendix.
+        back_matter = (
+            f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n## Conclusion\n\n{PROSE}\n\n{_entries(10)}\n\n"
+            f"# Table 1\n\n|a|b|\n|---|---|\n|1|2|\n\n## Acknowledgements\n\nWe thank the raters."
+        )
+        self.assertEqual(_role_of(back_matter, "- Marlow, Q. (1990)"), ("references", "medium"))
+        self.assertEqual(_role_of(back_matter, "# Table 1"), ("body", ""))
+
+    def test_numbered_notes_are_not_a_reference_list(self):
+        notes = "\n\n".join(
+            f"{i + 1}. Low effort was measured as in the {1990 + i} wave of the panel study." for i in range(10)
+        )
+        text = f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n## Notes\n\n{notes}\n\n## References\n\n{_entries(6)}"
+        self.assertEqual(_role_of(text, "1. Low effort"), ("body", ""))
+        self.assertEqual(_role_of(text, "## References"), ("references", "high"))
+
+    def test_text_after_the_last_entry_is_cut_off(self):
+        bio = (
+            "Quill Marlow received a doctorate in measurement and works on rating scales, their drift over "
+            "time and the training of raters in large assessment programmes at a public institute. "
+        ) * 3
+        table = "|Item|Loading|Uniqueness|\n|---|---|---|\n" + "\n".join(f"|T{i}|.{40 + i}|.{50 + i}|" for i in range(20))
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n{table}\n\n{bio}"
+        self.assertEqual(_role_of(text, "## References"), ("references", "high"))
+        self.assertEqual(_role_of(text, "|Item|"), ("body", ""))
+        self.assertEqual(_role_of(text, "Quill Marlow received"), ("body", ""))
+        # Entries the patterns miss carry years, so a list ending in them stays whole.
+        missed = "\n\n".join(
+            f"The Rating Consortium ({2000 + i}). Report {i} on scales, wave {2001 + i}. Springfield, 1-9."
+            for i in range(6)
+        )
+        whole = f"# Introduction\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n{missed}"
+        self.assertEqual(_role_of(whole, "The Rating Consortium (2005)"), ("references", "high"))
+
+
 class ChunkBoundaryTests(unittest.TestCase):
     def test_no_chunk_crosses_a_role_boundary(self):
         text = f"# Introduction\n\n{PROSE}\n\n## Acknowledgements\n\nThanks.\n\n## References\n\n{_entries(6)}\n\n## Appendix\n\nTiny."

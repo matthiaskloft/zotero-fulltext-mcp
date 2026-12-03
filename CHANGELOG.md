@@ -231,6 +231,17 @@ All notable changes to this project are documented here. Format loosely follows
 - Search: removed the internal candidate cap (`min(500, max(limit * 5, 50))`). It was applied after
   each record was cut to its best chunk and was never below `limit`, so it changed no result; the
   SQL `LIMIT` is now `limit`.
+- Reference-list detection gaps (#246), found by checking section roles on a real library. Lists
+  are now also found under letter-spaced (`R E F E R E N C E S`), lettered (`A References`) and
+  "Key/Selected References" headings; in entries numbered in bold, quoted with `>` or labelled
+  like `[Abc19]`; when extraction ran the entries of a headed list into one paragraph; inside an
+  appendix or before back-matter headings and tables, where the unheaded search used to stop; and
+  when a two-column layout puts the first entries just before the heading. Runs found without a
+  heading need mostly author or DOI cues, so numbered notes stay body. Tables, figure captions,
+  author biographies and licence notes after a list's last entry are no longer labelled
+  `references`. Indexes built with section roles keep their old labels until a plain
+  `rebuild-index`; the chunking strategy stays `structure-v2`, which is unreleased. The extraction
+  observer shares the widened heading rule and stays at the unreleased observer version 4.
 - Extraction scorer version 5: observed text loses emphasis inside inline tags
   (`R<sup>_m_</sup>`), nested emphasis (`**_x_**`) and single-backtick code spans, and observed
   reference entries are compared with that markup removed. Benchmark-side only.
