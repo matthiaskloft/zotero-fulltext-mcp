@@ -320,7 +320,8 @@ class TestCreate:
         ], fetch=broken)
         assert not fake.posts and result.auto_run_timed_out
         assert "Applied" not in result.instructions and "did not confirm" not in result.instructions
-        assert "unexpected error in row 1" in result.instructions
+        assert "unexpected error in row 1 (RuntimeError: something nobody planned for)" in result.instructions
+        assert result.instructions.count("unexpected error") == 1
         assert "check Zotero" in result.instructions and "do not rerun this apply" in result.instructions
 
     def test_an_unexpected_error_after_earlier_rows_says_which_row_stopped(

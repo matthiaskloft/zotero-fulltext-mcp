@@ -347,13 +347,13 @@ All notable changes to this project are documented here. Format loosely follows
   a codec that cannot decode it (such as `undefined` or `punycode`). In `zotero-write apply`
   through the local API (new in this release), an unexpected error in one row keeps the results
   of earlier rows: the run stops as after a write that got no answer, with an `UNKNOWN` line for
-  that row (naming any item it had created) and `NOT RUN` for the rest, and the instructions name
-  the row that stopped instead of saying the plan was applied.
+  that row (naming any item it had created) and `NOT RUN` for the rest; the instructions name
+  the row that stopped and say to check Zotero and not to rerun the apply.
 - Item keys are checked against Zotero's key shape (eight characters from
   `23456789ABCDEFGHIJKLMNPQRSTUVWXYZ`): `zotero-write validate` and `apply` refuse a plan whose
   `zotero_parent_key` or `zotero_attachment_key` is anything else (such as `..` or an empty key),
   and no local API request is built with such a key; reads report the item as not found, writes
-  as not applied. Valid keys are still percent-encoded as one path segment.
+  as not applied.
 - `zotero-local-api authorize` reads the key file before it asks Zotero, and refuses with a
   message naming the file when it cannot be read, so a granted key is not lost to a key file
   that cannot be read. A key Zotero granted that then cannot be written to the file is reported

@@ -247,7 +247,7 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
                 out.unexpected_row = index + 1
             keys = list(dict.fromkeys([*(key for key in known if key not in known_before), *keys]))
             out.outcome_unknown = True
-            out.error = message
+            out.error = f"{type(exc).__name__}: {exc}" if out.unexpected_row else message
             out.results.append(f"UNKNOWN {operation}: {message} Keys involved: {', '.join(keys) or 'none'}")
             out.results.extend(f"NOT RUN {later['operation']} (row {later_index + 1})"
                                for later_index, later in enumerate(specs) if later_index > index)
