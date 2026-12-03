@@ -64,6 +64,10 @@ SECONDS_PER_PAGE_TIMEOUT = 4
 DRAWING_SAMPLE_PAGES = 40
 DRAWING_DENSITY_DIVISOR = 10.0
 MAX_DRAWING_TIMEOUT_MULTIPLIER = 5.0
+# PyMuPDF does not support use from several threads at once, and `convert --workers N` runs
+# rows on a thread pool. Extraction runs in a subprocess per paper; this lock serialises the
+# only in-process MuPDF call, the drawing-density sample (#242).
+_PYMUPDF_LOCK = threading.Lock()
 
 SKIP_LIST_FILENAME = "timeout_skip_list.json"
 # Inside a `.conversion-*` staging directory: the previous images moved aside during a staged
@@ -1081,7 +1085,7 @@ def _sample_drawing_density(source_path: Path) -> float:
     if fitz is None:
         return 0.0
     try:
-        with fitz.open(source_path) as document:
+        with _PYMUPDF_LOCK, fitz.open(source_path) as document:
             sample_size = min(len(document), DRAWING_SAMPLE_PAGES)
             if sample_size == 0:
                 return 0.0

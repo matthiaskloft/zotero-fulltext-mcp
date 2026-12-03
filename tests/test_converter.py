@@ -952,6 +952,65 @@ def _write_raw_markdown(args, **kwargs):
     Path(args[4]).write_text("# Extracted\n\nBody text", encoding="utf-8")
 
 
+class PyMuPDFThreadSafetyTests(unittest.TestCase):
+    """PyMuPDF does not support concurrent use from several threads (#242).
+
+    `convert --workers N` runs rows on a thread pool, and the drawing-density sample opens each
+    PDF in-process, so the sample must never run on two worker threads at once.
+    """
+
+    def test_drawing_density_samples_never_overlap_across_workers(self):
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        state = {"active": 0, "max_active": 0, "opens": 0}
+        state_lock = threading.Lock()
+
+        class _Document:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                with state_lock:
+                    state["active"] -= 1
+                return False
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                return SimpleNamespace(get_drawings=lambda: [])
+
+        def _open(path):
+            with state_lock:
+                state["opens"] += 1
+                state["active"] += 1
+                state["max_active"] = max(state["max_active"], state["active"])
+            time.sleep(0.05)  # hold the "document" open long enough for other workers to collide
+            return _Document()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            attachments = []
+            for index in range(4):
+                pdf = root / f"paper{index}.pdf"
+                pdf.write_bytes(b"%PDF")
+                attachments.append((f"ATTACH{index}", pdf))
+            report = root / "mapping_report.csv"
+            _write_unverified_mapping_report(report, attachments)
+            config = ProjectConfig(root, root, root, root / "output")
+
+            with (
+                patch("zotero_pdf_text.converter.fitz", SimpleNamespace(open=_open)),
+                patch("zotero_pdf_text.converter.subprocess.run", side_effect=_write_raw_markdown),
+            ):
+                convert_unverified(config, report, workers=4)
+
+        self.assertGreaterEqual(state["opens"], 4)
+        self.assertEqual(state["max_active"], 1)
+
+
 class SourceStabilityTests(unittest.TestCase):
     """Provenance must describe the bytes that were actually extracted.
 
