@@ -322,12 +322,14 @@ def is_network_path(path: str) -> bool:
     """True for a path Windows reads as a network (UNC) or device path, decided from the string.
 
     Any two leading separators of either kind qualify (``\\\\host\\share``, ``//host/share``,
-    ``/\\host``). Looking such a path up on Windows connects to the named host and offers the
-    user's credentials, so a path stored in Zotero in this form is never looked up unless it lies
-    under `linked_attachments`. The rule is applied on every OS, so classification does not
-    depend on where the tool runs.
+    ``/\\host``), and so does the NT object-namespace prefix ``\\??\\`` (``/??/UNC/host/...``),
+    which Windows passes through to the network redirector. Looking such a path up on Windows
+    connects to the named host and offers the user's credentials, so a path stored in Zotero in
+    this form is never looked up unless it lies under `linked_attachments`. The rule is applied on
+    every OS, so classification does not depend on where the tool runs.
     """
-    return len(path) >= 2 and path[0] in "\\/" and path[1] in "\\/"
+    head = path[:4].replace("/", "\\")
+    return head.startswith("\\\\") or head == "\\??\\"
 
 
 def is_within(path: Path, root: Path) -> bool:

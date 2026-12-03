@@ -404,15 +404,18 @@ All notable changes to this project are documented here. Format loosely follows
   proxy received every crop. A redirect from the OCR server is refused for any host, and an answer
   over 16 MB is an error instead of being read into memory. Another host is still reached through
   the proxy settings, over plain HTTP; `docs/operations.md` now says so.
-- Network paths stored in Zotero (`\\host\share\...`, `//host/share/...` and their mixed-separator
-  forms, also behind `attachments:`) are no longer looked up unless they lie under
+- Network paths stored in Zotero (`\\host\share\...`, `//host/share/...`, their mixed-separator
+  forms and the other prefixes Windows sends to a network host, also behind `attachments:`) are
+  no longer looked up unless they lie under
   `linked_attachments`. On Windows such a lookup connects to the named host and offers the
   user's credentials. `dry-run` (also run by `convert-new`) checked whether they existed and read
   them as source PDFs when they did, and `find-orphan-parents` checked whether they existed. Now
   `dry-run` reports them as `foreign_path` links without a lookup and never reads them, and `find-orphan-parents`
   treats them as unchecked, so their items are not offered as parents for orphan PDFs (as for
   `storage:` paths). A library whose `linked_attachments` is itself on a network share works as
-  before for paths under it.
+  before for paths under it. A mapping report or index written by an earlier version can still
+  name such a PDF as its source; run `dry-run` again before converting, auditing or repairing
+  with it.
 - A PDF can no longer stall or crash `dry-run`, `find-orphan-parents` or a conversion's
   drawing-density check. The early-page text and the drawing sample now run in a separate worker
   process with a 60-second limit per PDF, like conversion itself; one worker serves a whole run.

@@ -18,7 +18,15 @@ CORPUS_PDF = Path(__file__).parent / "fixtures" / "ocr_corpus" / "corpus.pdf"
 
 # Stand-in workers: they answer the start-up handshake, then misbehave on the first request.
 _READY = 'import sys; sys.stdout.write(\'{"status": "ready"}\\n\'); sys.stdout.flush(); '
-HANGING_WORKER = _READY + "import time; sys.stdin.readline(); time.sleep(60)"
+HANGING_WORKER = (
+    _READY + "import json, time\n"
+    "for line in sys.stdin:\n"
+    "    if json.loads(line)['op'] == 'hang': time.sleep(60)\n"
+    "    sys.stdout.write('{\"ok\": 1}\\n'); sys.stdout.flush()\n"
+)
+NOISY_START_WORKER = "print('banner from a site hook', flush=True); " + _READY + (
+    "sys.stdin.readline(); sys.stdout.write('{\"ok\": 1}\\n'); sys.stdout.flush()"
+)
 CRASHING_WORKER = _READY + "import os; sys.stdin.readline(); os._exit(3)"
 
 
@@ -74,9 +82,20 @@ class PdfProbeWorkerFailureTests(unittest.TestCase):
         worker = self._worker(HANGING_WORKER)
         started = time.monotonic()
         with self.assertRaises(pdf_probe.PdfProbeTimeoutError):
-            worker.request({"op": "early_text"}, timeout=1)
+            worker.request({"op": "hang"}, timeout=1)
         self.assertLess(time.monotonic() - started, 30)
         self.assertIsNone(worker._process)  # killed, not left running
+        self.assertEqual(worker.request({"op": "quick"}, timeout=30), {"ok": 1})
+
+    def test_output_before_the_handshake_is_skipped(self):
+        self.assertEqual(self._worker(NOISY_START_WORKER).request({"op": "quick"}, timeout=30), {"ok": 1})
+
+    def test_an_interrupted_request_does_not_leave_its_reply_for_the_next_caller(self):
+        worker = self._worker(HANGING_WORKER)
+        with patch.object(worker, "_next_reply", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                worker.request({"op": "quick"}, timeout=30)
+        self.assertIsNone(worker._process)
 
     def test_a_crashing_probe_raises_instead_of_waiting_for_the_timeout(self):
         worker = self._worker(CRASHING_WORKER)

@@ -15,6 +15,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -67,10 +68,15 @@ class _ProbeWorker:
             try:
                 process.stdin.write(json.dumps(payload).encode("ascii") + b"\n")
                 process.stdin.flush()
+                reply = self._next_reply(timeout)
             except OSError as exc:
                 self._stop()
                 raise PdfProbeError(f"PDF probe worker is not running: {exc}") from exc
-            reply = self._next_reply(timeout)
+            except BaseException:
+                # Interrupted with a request outstanding (KeyboardInterrupt, say): its reply must
+                # not reach the next caller, so the worker goes too.
+                self._stop()
+                raise
         if "error" in reply:
             raise PdfProbeError(str(reply["error"]))
         return reply
@@ -90,10 +96,30 @@ class _ProbeWorker:
         replies: queue.Queue[bytes | None] = queue.Queue()
         threading.Thread(target=_pump, args=(process, replies), daemon=True).start()
         self._process, self._replies = process, replies
-        if self._next_reply(WORKER_START_TIMEOUT_SECONDS).get("status") != _READY:
+        try:
+            self._wait_ready()
+        except BaseException:
             self._stop()
-            raise PdfProbeError("PDF probe worker did not start")
+            raise
         return process
+
+    def _wait_ready(self) -> None:
+        # Lines before the handshake (a site hook printing at interpreter start-up) are skipped.
+        deadline = time.monotonic() + WORKER_START_TIMEOUT_SECONDS
+        while True:
+            try:
+                line = self._replies.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise PdfProbeError(
+                    f"PDF probe worker did not start within {WORKER_START_TIMEOUT_SECONDS} seconds"
+                ) from None
+            if line is None:
+                raise PdfProbeError("PDF probe worker exited during start-up")
+            try:
+                if json.loads(line) == {"status": _READY}:
+                    return
+            except ValueError:
+                pass
 
     def _next_reply(self, timeout: float) -> dict[str, Any]:
         try:

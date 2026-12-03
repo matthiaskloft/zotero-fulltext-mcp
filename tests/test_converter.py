@@ -1017,8 +1017,7 @@ class PageScaledTimeoutCapTests(unittest.TestCase):
         from zotero_pdf_text.converter import MAX_PAGE_SCALED_TIMEOUT_SECONDS, _effective_timeout
 
         for density in (0.0, 40.0):
-            with patch("zotero_pdf_text.converter._sample_drawing_density", return_value=density):
-                timeout = _effective_timeout({"page_count": "100000"}, 600, Path("paper.pdf"))
+            timeout = _effective_timeout({"page_count": "100000"}, 600, density)
             self.assertEqual(timeout, MAX_PAGE_SCALED_TIMEOUT_SECONDS)
         self.assertLessEqual(MAX_PAGE_SCALED_TIMEOUT_SECONDS, 7200)
 
@@ -1026,8 +1025,7 @@ class PageScaledTimeoutCapTests(unittest.TestCase):
         # retry-timeout passes the candidate's longer budget as timeout_seconds.
         from zotero_pdf_text.converter import _effective_timeout
 
-        with patch("zotero_pdf_text.converter._sample_drawing_density", return_value=0.0):
-            self.assertEqual(_effective_timeout({"page_count": "100000"}, 14400, Path("paper.pdf")), 14400)
+        self.assertEqual(_effective_timeout({"page_count": "100000"}, 14400, 0.0), 14400)
 
     def test_a_capped_paper_ends_as_a_timeout_candidate(self):
         from zotero_pdf_text.converter import MAX_PAGE_SCALED_TIMEOUT_SECONDS

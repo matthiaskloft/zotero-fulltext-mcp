@@ -596,7 +596,9 @@ def _convert_row(
     math_sidecar_path = raw_output_path.with_suffix(".math.json")
     pages_sidecar_path = raw_output_path.with_suffix(".pages.json")
     # Raised to the page- and density-scaled budget just before extraction, so rows that end
-    # as skipped or reused never run the density probe.
+    # as skipped or reused never run the density probe. Sampled once: a timeout candidate
+    # records the same value, and a PDF that hangs the probe costs one probe timeout, not two.
+    density = 0.0
     effective_timeout = timeout_seconds
     source_sha256_before = ""
     # Set once this row has cleared a fresh images_dir for its own extraction: from then on the
@@ -646,6 +648,8 @@ def _convert_row(
             shutil.rmtree(images_dir, ignore_errors=True)
             owns_images = True
         skip_primary = row.get("zotero_attachment_key") in skip_keys
+        density = _sample_drawing_density(source_path)
+        effective_timeout = _effective_timeout(row, timeout_seconds, density)
         # Hash before and after extraction, not only after. The extractor reads the PDF at
         # `source_path` over a long window; if the file is replaced while it runs, hashing only
         # afterwards pairs PDF A's text with PDF B's hash. That is worse than no provenance,
@@ -653,7 +657,6 @@ def _convert_row(
         # This detects the race rather than preventing it -- a replace-and-restore inside the
         # window still slips through -- but it narrows "silently wrong forever" to a
         # pathological write pattern.
-        effective_timeout = _effective_timeout(row, timeout_seconds, source_path)
         source_sha256_before = _source_sha256(source_path)
         extraction_tool, fallback_note, primary_timed_out = _extract_markdown(
             source_path, raw_output_path, extraction_images_dir, effective_timeout, skip_primary=skip_primary
@@ -737,7 +740,7 @@ def _convert_row(
             )
         candidate = (
             _build_timeout_candidate(
-                row, source_path, effective_timeout, "fallback_used", "converted", source_sha256_before
+                row, density, effective_timeout, "fallback_used", "converted", source_sha256_before
             )
             if primary_timed_out
             else None
@@ -746,7 +749,7 @@ def _convert_row(
     except PrimaryExtractorTimeoutError as exc:
         result = _result(row, output_path, "error", str(exc))
         candidate = _build_timeout_candidate(
-            row, source_path, effective_timeout, "fallback_failed", "error", source_sha256_before
+            row, density, effective_timeout, "fallback_failed", "error", source_sha256_before
         )
         return result, candidate
     except subprocess.TimeoutExpired:
@@ -1032,13 +1035,12 @@ def _stat_or_none(path: Path) -> tuple[int, int] | None:
 
 def _build_timeout_candidate(
     row: dict[str, str],
-    source_path: Path,
+    density: float,
     effective_timeout: int,
     fallback_outcome: str,
     conversion_status: str,
     source_sha256: str = "",
 ) -> TimeoutCandidate:
-    density = _sample_drawing_density(source_path)
     return TimeoutCandidate(
         zotero_parent_key=row.get("zotero_parent_key", ""),
         zotero_attachment_key=row.get("zotero_attachment_key", ""),
@@ -1064,12 +1066,11 @@ def _build_timeout_candidate(
     )
 
 
-def _effective_timeout(row: dict[str, str], timeout_seconds: int, source_path: Path) -> int:
+def _effective_timeout(row: dict[str, str], timeout_seconds: int, density: float) -> int:
     try:
         page_count = int(row.get("page_count") or 0)
     except ValueError:
         page_count = 0
-    density = _sample_drawing_density(source_path)
     multiplier = 1.0 + min(density / DRAWING_DENSITY_DIVISOR, MAX_DRAWING_TIMEOUT_MULTIPLIER - 1.0)
     seconds_per_page = SECONDS_PER_PAGE_TIMEOUT * multiplier
     page_scaled = min(int(page_count * seconds_per_page), MAX_PAGE_SCALED_TIMEOUT_SECONDS)

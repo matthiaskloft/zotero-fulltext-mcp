@@ -28,6 +28,7 @@ NETWORK_PATHS = (
     f"/\\{HOST}\\share\\paper.pdf",  # mixed separators: still a UNC path to Windows
     f"attachments://{HOST}/share/paper.pdf",  # an anchored path joined onto the root replaces it
     f"attachments:\\\\{HOST}\\share\\paper.pdf",
+    f"/??/UNC/{HOST}/share/paper.pdf",  # NT namespace prefix: Windows passes it to the redirector
 )
 
 
@@ -106,11 +107,8 @@ class NetworkPathTests(unittest.TestCase):
         records = [_record(f"N{index}", stored) for index, stored in enumerate(NETWORK_PATHS)]
         with _no_lookup_of_host():
             rows = build_link_rows(config, records, [])
-        # Every form that names a path at all is reported foreign; the mixed-separator form has
-        # no path kind of its own on either OS family and is left out, as before.
         classified = {row.zotero_attachment_key: row.classification for row in rows}
-        self.assertTrue(classified)
-        self.assertEqual(set(classified.values()), {"foreign_path"})
+        self.assertEqual(classified, {record.attachment_key: "foreign_path" for record in records})
 
     def test_network_paths_under_a_network_root_are_still_resolved(self):
         root = Path(f"//{HOST}/zotero/linked")
