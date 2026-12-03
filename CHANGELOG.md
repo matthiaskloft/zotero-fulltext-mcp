@@ -250,8 +250,12 @@ All notable changes to this project are documented here. Format loosely follows
   network is refused, so nothing is imported (see Security). The fetch also connects directly
   to the checked address and no longer uses `HTTP_PROXY`/`HTTPS_PROXY` or the system proxy: on a
   network that reaches the web only through a proxy, `import-doi` stops with "could not reach
-  doi.org" and a `zotero_identifier` row in `zotero-write apply` gets an `ERROR`, as
-  `link-pdf --url` already did.
+  doi.org" and a `zotero_identifier` row in `zotero-write apply` through the local API gets an
+  `ERROR`, as `link-pdf --url` already did.
+- **Breaking (Zotero requests).** Debug-bridge, Better BibTeX JSON-RPC and connector requests no
+  longer use `HTTP_PROXY` or the system proxy, and no request to Zotero follows a redirect (see
+  Security). A setup that reached Zotero only through a proxy, or through a redirecting
+  endpoint, now gets a refused or unreachable request.
 - Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short
   section (acknowledgements, a funding note) is no longer merged into the first chunk of a
   reference list. A plain `rebuild-index` re-chunks (about 0.35% more chunks on a real library);
@@ -324,13 +328,16 @@ All notable changes to this project are documented here. Format loosely follows
   A registration agency redirect to plain http, this machine or the local network is refused
   (nothing is imported). Previously any redirect was followed. This fetch no longer uses a proxy
   (see Changed, **Breaking (`import-doi`, `zotero_identifier` rows)**).
-- Requests to the Zotero on this computer ignore `HTTP_PROXY` and the system proxy settings and
-  always go directly to Zotero: the local API (reads, the write key, uploaded PDF bytes),
-  debug-bridge (its token and scripts, including the `check-setup` ping), Better BibTeX's
-  JSON-RPC and the connector (`/connector/import` and its other calls, and the ping). Before,
-  only the local API skipped the proxy. None of these requests follows a redirect any more:
-  urllib resent the write key or the debug-bridge token to the redirect target; a redirect now
-  counts as a refused request.
+- Requests to Zotero ignore `HTTP_PROXY` and the system proxy settings and go directly to the
+  configured endpoint: the local API (reads, the write key, uploaded PDF bytes), debug-bridge (its
+  token and scripts, including the `check-setup` ping), Better BibTeX's JSON-RPC and the
+  connector (`/connector/import` and its other calls, and the ping). In 0.17.0 debug-bridge,
+  Better BibTeX and connector requests used the proxy settings, so a proxy could receive the
+  debug-bridge token (see Changed, **Breaking (Zotero requests)**). None of these requests
+  follows a redirect: urllib would resend the write key or the debug-bridge token to the
+  redirect target, so a redirect counts as a refused request. Only local API writes and
+  `authorize` require a loopback endpoint; a non-default `--debug-bridge-endpoint` or Better
+  BibTeX endpoint is used as given.
 - Local API writes and `zotero-local-api authorize` refuse an endpoint that is not `localhost` or
   a loopback address, so the write key is never sent to another host (see Changed,
   **Breaking (local API endpoint)**).
@@ -338,9 +345,9 @@ All notable changes to this project are documented here. Format loosely follows
   a redirect `Location` that is not a valid URL (`link-pdf --url`, `import-doi`); a host name
   with an empty or over-long label, which the resolver could not encode; and a doi.org record
   nested too deeply to parse (treated as no record). In `zotero-write apply` through the local
-  API, an unexpected error in one row no longer discards the results of earlier rows: the run
-  stops as after a write that got no answer, with an `UNKNOWN` line for that row and `NOT RUN`
-  for the rest.
+  API (new in this release), an unexpected error in one row keeps the results of earlier rows:
+  the run stops as after a write that got no answer, with an `UNKNOWN` line for that row and
+  `NOT RUN` for the rest.
 - Item keys in local API URLs, reads as well as writes, are percent-encoded as one path segment.
 - On Windows the local API write key is stored in `%LOCALAPPDATA%\zotero-fulltext-mcp\` instead
   of the roaming `%APPDATA%`, which roaming profiles copy to other machines;

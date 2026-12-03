@@ -1184,7 +1184,8 @@ The Zotero-writing CLI commands report results the assistant must not over-read:
   default delay is 5 s.
 - `zotero-write apply`: `via` is `local_api`, `debug_bridge` or `manual` (the script was only
   written). On `local_api`, `results` lists the lines of each row in plan order, in the script's wording
-  (plus `UNKNOWN <operation>` and `NOT RUN <operation> (row n)` after an unanswered write), and the
+  (plus `UNKNOWN <operation>` and `NOT RUN <operation> (row n)` after an unanswered write or an
+  unexpected error in a row), and the
   script is an audit copy, never to be run. `local_api_error` says why the local API was not
   used, or why it stopped. `auto_run_timed_out: true` means the plan may have been applied, on
   either path: check Zotero, never rerun the apply or the script.
