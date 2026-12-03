@@ -94,6 +94,12 @@ _INLINE_AUTHOR_RE = re.compile(
 )
 _DOI_RE = re.compile(r"10\.\d{4,9}/|\bdoi:|doi\.org", re.I)
 _PAGE_RANGE_RE = re.compile(r"\d+\s?[-–—]\s?\d+|\bpp?\.\s?\d")
+# A reference the author patterns miss (an institution as author, a Chicago-style entry): a
+# parenthesized year near the start, or a year with a URL, DOI or publisher.
+_EARLY_PAREN_YEAR_RE = re.compile(r"^.{0,120}?\((?:1[6-9]|20)\d{2}[a-z]?\)", re.S)
+_PUBLICATION_CUE_RE = re.compile(r"https?://|\bwww\.|\bpress\b|\bverlag\b", re.I)
+# Copyright and licence notes carry a year and a URL but are not references.
+_LICENCE_RE = re.compile(r"©|\bcopyright\b|\blicen[cs]", re.I)
 MIN_ENTRY_CHARS = 25
 MAX_ENTRY_CHARS = 1500
 
@@ -116,6 +122,8 @@ ADJACENT_SCAN_CHARS = 20000
 # DOIs per 1000 characters (entries have several).
 MIN_TAIL_PARAGRAPH_CHARS = 200
 MIN_TAIL_CHARS = 500
+# A run of entries keeps up to two following paragraphs of at most this length (a wrapped entry).
+MAX_CONTINUATION_CHARS = 200
 MAX_TAIL_CITATIONS_PER_1000 = 3
 # Front matter covers at most this share of a document.
 MAX_FRONT_MATTER_FRACTION = 0.3
@@ -344,12 +352,16 @@ def _list_tail_start(text: str, start: int, end: int) -> int | None:
 
     Tables, figure captions, author biographies and licence notes often follow a list under the
     same heading. They are cut off from the first long paragraph after the last entry, but only
-    when what is cut holds no entry and few years or DOIs: entries in a format the entry patterns
-    miss stay in the list.
+    when what is cut holds no entry and few years or DOIs. A dated reference the entry patterns
+    miss (_dated_reference) counts as an entry, so such references stay in the list.
     """
     paragraphs = [p for p in _paragraphs(text, start, end) if p[2].strip()]
     last = max(
-        (i for i, p in enumerate(paragraphs) if looks_like_entry(p[2]) or _run_on_entries(p[2])), default=None
+        (
+            i for i, p in enumerate(paragraphs)
+            if looks_like_entry(p[2]) or _run_on_entries(p[2]) or _dated_reference(p[2])
+        ),
+        default=None,
     )
     if last is None:
         return None
@@ -367,6 +379,19 @@ def _list_tail_start(text: str, start: int, end: int) -> int | None:
     if len(tail) < MIN_TAIL_CHARS or citations * 1000 > MAX_TAIL_CITATIONS_PER_1000 * len(tail):
         return None
     return cut
+
+
+def _dated_reference(paragraph: str) -> bool:
+    """Whether a paragraph reads as a reference in a format the entry patterns miss: a
+    parenthesized year near its start, or a year together with a URL, DOI or publisher."""
+    text = paragraph.strip()
+    if not MIN_ENTRY_CHARS <= len(text) <= MAX_ENTRY_CHARS or text.startswith(("#", "|")):
+        return False
+    if _LICENCE_RE.search(text):
+        return False
+    if _EARLY_PAREN_YEAR_RE.match(text):
+        return True
+    return bool(_YEAR_RE.search(text) and (_PUBLICATION_CUE_RE.search(text) or _DOI_RE.search(text)))
 
 
 def _with_entry_runs(text: str, regions: list[Region]) -> list[Region]:
@@ -434,10 +459,13 @@ def _entry_runs(text: str, start: int, end: int) -> list[tuple[int, int, int, in
     """(start, end, entries, paragraphs considered, entries with an author cue) per run of entries.
 
     A run tolerates up to two short non-entry paragraphs in a row (page furniture, wrapped entry
-    lines) and the plain-text fallback's page markers; a heading or a long paragraph ends it.
+    lines) and the plain-text fallback's page markers; a heading or a long paragraph ends it. Up
+    to two short paragraphs right after the last entry (the rest of a wrapped entry: publisher,
+    URL) stay in the run.
     """
     runs: list[tuple[int, int, int, int, int]] = []
-    run: list[int] | None = None  # start, end, entries, considered, cited, current gap
+    # start, end, entries, considered, cited, current gap, end including continuation lines
+    run: list[int] | None = None
     for p_start, p_end, paragraph in _paragraphs(text, start, end):
         stripped = paragraph.strip()
         if not stripped or FALLBACK_PAGE_MARKER_RE.fullmatch(stripped):
@@ -445,8 +473,8 @@ def _entry_runs(text: str, start: int, end: int) -> list[tuple[int, int, int, in
         cue = "" if stripped.startswith("#") else _entry_cue(stripped)
         if cue:
             if run is None:
-                run = [p_start, p_end, 0, 0, 0, 0]
-            run[1] = p_end
+                run = [p_start, p_end, 0, 0, 0, 0, p_end]
+            run[1] = run[6] = p_end
             run[2] += 1
             run[3] += 1 + run[5]
             run[4] += cue == "author"
@@ -456,10 +484,12 @@ def _entry_runs(text: str, start: int, end: int) -> list[tuple[int, int, int, in
             continue
         run[5] += 1
         if stripped.startswith("#") or run[5] > 2 or len(stripped) > 400:
-            runs.append((run[0], run[1], run[2], run[3], run[4]))
+            runs.append((run[0], run[6], run[2], run[3], run[4]))
             run = None
+        elif len(stripped) <= MAX_CONTINUATION_CHARS and (run[5] == 1 or run[6] > run[1]):
+            run[6] = p_end
     if run is not None:
-        runs.append((run[0], run[1], run[2], run[3], run[4]))
+        runs.append((run[0], run[6], run[2], run[3], run[4]))
     return runs
 
 

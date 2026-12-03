@@ -257,6 +257,27 @@ class DetectorGapTests(unittest.TestCase):
         self.assertEqual(_role_of(back_matter, "- Marlow, Q. (1990)"), ("references", "medium"))
         self.assertEqual(_role_of(back_matter, "# Table 1"), ("body", ""))
 
+    def test_the_wrapped_end_of_an_unheaded_lists_last_entry_stays_in_it(self):
+        text = (
+            f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n{PROSE}\n\n{_entries(10)}\n\n"
+            "Springfield: Synthetic Academic Press. https://example.org/measurement-handbook"
+        )
+        self.assertEqual(_role_of(text, "- Marlow, Q. (1990)"), ("references", "medium"))
+        self.assertEqual(_role_of(text, "Springfield: Synthetic"), ("references", "medium"))
+
+    def test_institutional_author_entries_at_the_end_stay_in_the_list(self):
+        reports = "\n\n".join(
+            f"The Rating Consortium ({year}). Technical report on the calibration of rating scales across "
+            "national assessment programmes, including the documentation of rater training, anchor items, "
+            "drift monitoring, scale linking procedures and the reporting standards agreed by the member "
+            "institutes in the consortium. Springfield: Synthetic Academic Institute for Educational "
+            "Measurement, Department of Rating Research."
+            for year in (2005, 2006)
+        )
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{_entries(10)}\n\n{reports}"
+        self.assertEqual(_role_of(text, "The Rating Consortium (2005)"), ("references", "high"))
+        self.assertEqual(_role_of(text, "The Rating Consortium (2006)"), ("references", "high"))
+
     def test_numbered_notes_are_not_a_reference_list(self):
         notes = "\n\n".join(
             f"{i + 1}. Rater drift was coded as in the {1990 + i} wave of the panel study." for i in range(10)
