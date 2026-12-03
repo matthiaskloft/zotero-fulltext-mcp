@@ -1,7 +1,7 @@
 # Development Roadmap
 
 What to work on next, and why. Reviewed against local code on **2026-12-03**;
-latest release: **0.18.0** (tagged 2026-12-03). Status describes implementation, not live GitHub issue/alert state.
+latest release: **0.18.0** (released 2026-12-03). Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
 
