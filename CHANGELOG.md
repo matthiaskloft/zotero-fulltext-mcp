@@ -5,6 +5,8 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-03
+
 ### Added
 
 - Upgrade check for the release checklist (#247, roadmap W7): `python tools/dev_tests.py
@@ -1609,7 +1611,8 @@ author's own machine.
 
 Initial import of the Zotero full-text conversion pipeline, CLI, and MCP server. Not tagged.
 
-[Unreleased]: https://github.com/matthiaskloft/zotero-fulltext-mcp/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/matthiaskloft/zotero-fulltext-mcp/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.18.0
 [0.17.0]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.17.0
 [0.16.1]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.16.1
 [0.16.0]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.16.0
