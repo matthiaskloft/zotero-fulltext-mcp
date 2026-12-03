@@ -550,8 +550,10 @@ until a plain `rebuild-index`.
 Measured on the maintainer's library (2,166 records, 2026-12-01, before the detector changes of
 #246): 1,881 records have a detected
 reference list and 116 a low-confidence candidate; by chunks, 89% are body, 7.6% references, 2.8%
-appendix and 0.4% front matter, and role boundaries add 0.35% chunks. Detection works per heading
-section, so a section mixing prose with a short reading list takes the label of its majority.
+appendix and 0.4% front matter, and role boundaries add 0.35% chunks. A headed section is
+decided as a whole, so a section mixing prose with a short reading list takes the label of its
+majority; only runs of entries without a heading, and non-list text after a list's last entry,
+split a section.
 Each chunk stores `heading_path` (enclosing headings joined by ` > `) and `page_start`/`page_end`,
 the physical, 1-based PDF pages its characters fall on, computed from the record's `page_map`; both
 page columns are null when the record has no page map. The `pages` table holds each mapped page's

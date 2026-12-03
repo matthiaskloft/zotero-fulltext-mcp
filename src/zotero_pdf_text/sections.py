@@ -84,9 +84,16 @@ _AUTHOR_START_RE = re.compile(
     rf"|^(?:[{_UPPER}]\.\s*-?)+\s?[{_UPPER}][\w'’\-]+"
     rf"|^[{_UPPER}][a-zß-ÿ]+ (?:[{_UPPER}]\.? )?[{_UPPER}][\w'’\-]+(?:,| and | & )"
 )
-# The same author patterns where one entry follows another inside a paragraph, after a sentence end.
-_INLINE_AUTHOR_RE = re.compile(r"(?<=[.)\]]) (?=" + _AUTHOR_START_RE.pattern[1:].replace("|^", "|") + ")")
+# Where one entry follows another inside a paragraph: after a sentence end, an author with
+# initials (Surname, I. | Surname IJ, | I. Surname). Full first names are left out: prose sentences
+# open the same way ("However, Smith ...").
+_INLINE_AUTHOR_RE = re.compile(
+    rf"(?<=[.)\]]) (?=[{_UPPER}][\w'’\-]+(?: [\w'’\-]+)?,\s*[{_UPPER}]\s?\."
+    rf"|[{_UPPER}][\w'’\-]+ [{_UPPER}]{{1,3}}\.?(?:,| and | & )"
+    rf"|(?:[{_UPPER}]\.\s*-?)+\s?[{_UPPER}][\w'’\-]+)"
+)
 _DOI_RE = re.compile(r"10\.\d{4,9}/|\bdoi:|doi\.org", re.I)
+_PAGE_RANGE_RE = re.compile(r"\d+\s?[-–—]\s?\d+|\bpp?\.\s?\d")
 MIN_ENTRY_CHARS = 25
 MAX_ENTRY_CHARS = 1500
 
@@ -175,12 +182,17 @@ def _run_on_entries(paragraph: str) -> int:
     """Entries in one paragraph that runs a list together (line breaks lost in extraction), else 0.
 
     Pieces start at an author pattern right after a sentence end; at least three must carry a
-    year, at no more than 600 characters each on average.
+    year and a page range or DOI (prose sentences opening with a name carry a year too), at no
+    more than 600 characters each on average.
     """
     text = re.sub(r"<[^>]*>", "", paragraph).strip()
     starts = [0] + [m.start() + 1 for m in _INLINE_AUTHOR_RE.finditer(text)]
     pieces = [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
-    entries = sum(1 for piece in pieces if len(piece) <= MAX_ENTRY_CHARS and _YEAR_RE.search(piece))
+    entries = sum(
+        1 for piece in pieces
+        if len(piece) <= MAX_ENTRY_CHARS and _YEAR_RE.search(piece)
+        and (_PAGE_RANGE_RE.search(piece) or _DOI_RE.search(piece))
+    )
     return entries if entries >= 3 and len(text) <= 600 * entries else 0
 
 
@@ -336,7 +348,9 @@ def _list_tail_start(text: str, start: int, end: int) -> int | None:
     miss stay in the list.
     """
     paragraphs = [p for p in _paragraphs(text, start, end) if p[2].strip()]
-    last = max((i for i, p in enumerate(paragraphs) if looks_like_entry(p[2])), default=None)
+    last = max(
+        (i for i, p in enumerate(paragraphs) if looks_like_entry(p[2]) or _run_on_entries(p[2])), default=None
+    )
     if last is None:
         return None
     cut = next(
@@ -393,9 +407,27 @@ def _with_entry_runs(text: str, regions: list[Region]) -> list[Region]:
                 candidates.append((Region(run_start, "body", "low"), run_end))
     if not found and not any(r.role == "references" for r in regions):
         found = candidates
-    for region, end in reversed(found):
-        regions = _insert_region(regions, region, end, length)
-    return _merge_regions(regions)
+    return _merge_regions(_overlay(regions, found, length))
+
+
+def _overlay(regions: list[Region], found: list[tuple[Region, int]], length: int) -> list[Region]:
+    """Overlay each (region, end) of ``found`` (in order, not overlapping) over [region.start, end);
+    the role in force at end resumes after it. One pass, so many overlays stay linear."""
+    out: list[Region] = []
+    i = 0
+    current = regions[0]
+    for region, end in found:
+        while i < len(regions) and regions[i].start < region.start:
+            current = regions[i]
+            out.append(current)
+            i += 1
+        out.append(region)
+        while i < len(regions) and regions[i].start < end:
+            current = regions[i]
+            i += 1
+        if end < length and (i == len(regions) or regions[i].start != end):
+            out.append(Region(end, current.role, current.confidence))
+    return out + regions[i:]
 
 
 def _entry_runs(text: str, start: int, end: int) -> list[tuple[int, int, int, int, int]]:
@@ -443,16 +475,6 @@ def _merge_regions(regions: list[Region]) -> list[Region]:
             continue
         out.append(region)
     return out
-
-
-def _insert_region(regions: list[Region], region: Region, end: int, length: int) -> list[Region]:
-    """Overlay region over [region.start, end); the role in force at end resumes after it."""
-    out = [r for r in regions if r.start < region.start] + [region]
-    tail = [r for r in regions if r.start >= end]
-    if end < length and (not tail or tail[0].start != end):
-        resume = region_at(regions, end)
-        out.append(Region(end, resume.role, resume.confidence))
-    return out + tail
 
 
 def _paragraphs(text: str, start: int, end: int) -> list[tuple[int, int, str]]:

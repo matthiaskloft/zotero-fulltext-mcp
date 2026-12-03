@@ -203,6 +203,36 @@ class DetectorGapTests(unittest.TestCase):
         text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{run_on}"
         self.assertEqual(_role_of(text, "## References"), ("references", "high"))
 
+    def test_prose_with_sentences_opening_like_names_is_not_run_on(self):
+        prose = (
+            "Rating scales drift over time (Quill, 2019). However, Marlow (2020) found no drift in a "
+            "second sample. Moreover, Quill (2021) argued that the design was too small. Indeed, Marlow "
+            "and Quill (2022) agreed on a larger study. Finally, Quill (2023) closed the debate. "
+        ) * 2
+        paragraphs = "\n\n".join([prose] * 3)
+        review = f"# Intro\n\n{PROSE}\n\n## Literature\n\n{paragraphs}\n\n## Method\n\n{PROSE}"
+        self.assertEqual(_role_of(review, "## Literature"), ("body", "low"))
+        after = f"# Intro\n\n{PROSE}\n\n## References\n\n{_entries(6)}\n\n## 12\n\n{paragraphs}"
+        self.assertEqual(_role_of(after, "## 12"), ("body", ""))
+        initials = (
+            "J. Marlow (2019) found strong effects in the main sample of adults. R. Quill (2020) replicated "
+            "this in children across several schools. K. Marlow (2021) extended it to older adults."
+        )
+        prose = "\n\n".join([PROSE] * 6)
+        review = f"# Intro\n\n{PROSE}\n\n## Literature\n\n{prose}\n\n{initials}\n\n## Method\n\n{PROSE}"
+        self.assertEqual(_role_of(review, "## Literature"), ("body", "low"))
+
+    def test_a_run_on_part_after_a_page_break_stays_in_the_list(self):
+        def run_on(first: int, count: int) -> str:
+            return " ".join(
+                f"Quill, R. ({1900 + i}). A long chapter title about the history of rating scales and the "
+                f"many committees that argued over them. In Marlow, Q. (Ed.), Collected essays on measurement "
+                f"and its institutions, volume {i}, pages {i + 10}-{i + 40}. Springfield Press, Springfield."
+                for i in range(first, first + count)
+            )
+        text = f"# Introduction\n\n{PROSE}\n\n## References\n\n{run_on(0, 3)}\n\n{run_on(3, 7)}"
+        self.assertEqual(_role_of(text, "Quill, R. (1905)"), ("references", "high"))
+
     def test_entries_just_before_the_heading_join_the_list(self):
         # A two-column page puts the first entries before the heading, under the previous section.
         text = (
@@ -229,10 +259,10 @@ class DetectorGapTests(unittest.TestCase):
 
     def test_numbered_notes_are_not_a_reference_list(self):
         notes = "\n\n".join(
-            f"{i + 1}. Low effort was measured as in the {1990 + i} wave of the panel study." for i in range(10)
+            f"{i + 1}. Rater drift was coded as in the {1990 + i} wave of the panel study." for i in range(10)
         )
         text = f"# Introduction\n\n{PROSE}\n\n{PROSE}\n\n## Notes\n\n{notes}\n\n## References\n\n{_entries(6)}"
-        self.assertEqual(_role_of(text, "1. Low effort"), ("body", ""))
+        self.assertEqual(_role_of(text, "1. Rater drift"), ("body", ""))
         self.assertEqual(_role_of(text, "## References"), ("references", "high"))
 
     def test_text_after_the_last_entry_is_cut_off(self):
