@@ -1355,11 +1355,11 @@ def _output_stem(row: dict[str, str]) -> str:
 
 
 _YAML_NAMED_ESCAPES = {
-    "\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t", "\x85": "\\N", " ": "\\L", " ": "\\P",
+    "\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t", "\x85": "\\N", "\u2028": "\\L", "\u2029": "\\P",
 }
 # Backslash, quote, C0 and C1 controls, DEL and the Unicode line separators: anything that could
 # end a front-matter line, for "\n" splitting and for str.splitlines() alike.
-_YAML_ESCAPED_CHARS_RE = re.compile(r'[\\"\x00-\x1f\x7f-\x9f  ]')
+_YAML_ESCAPED_CHARS_RE = re.compile(r'[\\"\x00-\x1f\x7f-\x9f\u2028\u2029]')
 
 
 def _yaml_escape(value: str) -> str:

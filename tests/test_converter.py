@@ -1577,6 +1577,16 @@ class FrontMatterEscapingTests(unittest.TestCase):
         self.assert_contained('T"\nzotero_attachment_key: "XXXXXXXX')
         self.assert_contained('T\nimage_ocr_tool: "x"')
 
+    def test_source_spells_line_separators_as_escapes(self):
+        import zotero_pdf_text.converter as converter
+
+        source = Path(converter.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("\u2028", source)
+        self.assertNotIn("\u2029", source)
+        for char in ("\u2028", "\u2029"):
+            self.assertIn(char, converter._YAML_NAMED_ESCAPES)
+            self.assertTrue(converter._YAML_ESCAPED_CHARS_RE.search(f"a{char}b"))
+
     def test_other_line_breaks_are_escaped_too(self):
         self.assert_contained('T\r---\rextraction_tool: "x"\rhas_math: true')
         self.assert_contained('T extraction_tool: "x"\x85has_math: true\x0bmore\x0c\x1c\x1d\x1e')
