@@ -114,8 +114,9 @@ def test_zotero_requests_skip_the_proxy(
     call: Callable[[str], object], listeners: Callable[..., Recorder], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     proxy, zotero = listeners(), listeners()
-    # A failing call through urlopen would cache a global opener built with this proxy; restore it.
-    monkeypatch.setattr(urllib.request, "_opener", urllib.request._opener)  # type: ignore[attr-defined]
+    # Drop urlopen's cached global opener, so a call through urlopen reads this proxy setting (and
+    # the opener it builds here is discarded afterwards).
+    monkeypatch.setattr(urllib.request, "_opener", None)
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     for name in ("HTTP_PROXY", "http_proxy"):

@@ -146,6 +146,25 @@ class TestWindowsKeyFileLocation:
         assert not roaming.exists()
         assert (writes.stored_key(SERVER_ID, local), writes.stored_key("otherserver1", local)) == (KEY, "OTHER")
 
+    def test_authorize_keeps_the_key_when_the_roaming_file_cannot_be_removed(
+        self, windows: tuple[Path, Path], zotero: tuple[Fake, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        roaming, local = windows
+        writes._save_keys(roaming, {"otherserver1": {"key": "OTHER"}})
+        unlink = Path.unlink
+
+        def locked(self: Path, missing_ok: bool = False) -> None:
+            if self == roaming:
+                raise PermissionError("in use")
+            unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", locked)
+        fake, endpoint = zotero
+        fake.on("POST", "/api/local/authorize", _grant(True))
+        result = writes.authorize(endpoint)
+        assert result.ok and str(roaming) in result.message
+        assert writes.stored_key(SERVER_ID, local) == KEY and roaming.is_file()
+
     def test_a_corrupt_roaming_file_is_ignored_with_a_warning(
         self, windows: tuple[Path, Path], caplog: pytest.LogCaptureFixture
     ) -> None:

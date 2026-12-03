@@ -241,10 +241,10 @@ All notable changes to this project are documented here. Format loosely follows
   (`--no-local-api` turns it off); files over 15 MB take it only when debug-bridge is unreachable.
   The debug-bridge path, which calls ZotMoov's `move()` directly, still deletes the source after
   copying. Delete the source yourself if you relied on it being moved.
-- **Breaking (local API endpoint).** Local API writes (`zotero-write apply`, `link-pdf`) and
+- Local API writes (`zotero-write apply`, `link-pdf`, both new in this release) and
   `zotero-local-api authorize` refuse an endpoint that is not `localhost` or a loopback address
-  (see Security). A setup that pointed them at Zotero on another machine now gets
-  `refusing local API writes to ...` and falls back as when write access is missing.
+  (see Security). Against Zotero on another machine they say `refusing local API writes to ...`
+  and fall back to debug-bridge as when write access is missing, which is what 0.17.0 did.
 - **Breaking (`import-doi`, `zotero_identifier` rows).** The doi.org record is fetched over
   https from public addresses only, and a redirect to plain http, this machine or the local
   network is refused, so nothing is imported (see Security). The fetch also connects directly
@@ -339,8 +339,7 @@ All notable changes to this project are documented here. Format loosely follows
   `authorize` require a loopback endpoint; a non-default `--debug-bridge-endpoint` or Better
   BibTeX endpoint is used as given.
 - Local API writes and `zotero-local-api authorize` refuse an endpoint that is not `localhost` or
-  a loopback address, so the write key is never sent to another host (see Changed,
-  **Breaking (local API endpoint)**).
+  a loopback address, so the write key is never sent to another host (see Changed).
 - Malformed input from a URL, a redirect or a record is refused instead of raising an exception:
   a redirect `Location` that is not a valid URL (`link-pdf --url`, `import-doi`); a host name
   with an empty or over-long label, which the resolver could not encode; and a doi.org record

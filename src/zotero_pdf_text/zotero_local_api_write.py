@@ -354,9 +354,14 @@ def authorize(
             "again and choose 'Always Allow'.",
             caps.zotero_version, caps.server_id, str(path),
         )
-    store_key(caps.server_id, key, caps.zotero_version, key_file)  # None: the default, after a move
+    note = ""
+    try:
+        store_key(caps.server_id, key, caps.zotero_version, key_file)  # None: the default, after a move
+    except LocalApiWriteError as exc:  # the roaming file could not be moved: keep the granted key anyway
+        store_key(caps.server_id, key, caps.zotero_version, path)
+        note = f" ({exc})"
     return AuthorizeResult(
-        "authorized", f"Write access granted by Zotero {caps.zotero_version}; key stored in {path}",
+        "authorized", f"Write access granted by Zotero {caps.zotero_version}; key stored in {path}{note}",
         caps.zotero_version, caps.server_id, str(path),
     )
 
