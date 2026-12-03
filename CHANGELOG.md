@@ -404,6 +404,25 @@ All notable changes to this project are documented here. Format loosely follows
   proxy received every crop. A redirect from the OCR server is refused for any host, and an answer
   over 16 MB is an error instead of being read into memory. Another host is still reached through
   the proxy settings, over plain HTTP; `docs/operations.md` now says so.
+- Network paths stored in Zotero (`\\host\share\...`, `//host/share/...` and their mixed-separator
+  forms, also behind `attachments:`) are no longer looked up unless they lie under
+  `linked_attachments`. On Windows such a lookup connects to the named host and offers the
+  user's credentials. `dry-run` (also run by `convert-new`) checked whether they existed and read
+  them as source PDFs when they did, and `find-orphan-parents` checked whether they existed. Now
+  `dry-run` reports them as `foreign_path` links without a lookup and never reads them, and `find-orphan-parents`
+  treats them as unchecked, so their items are not offered as parents for orphan PDFs (as for
+  `storage:` paths). A library whose `linked_attachments` is itself on a network share works as
+  before for paths under it.
+- A PDF can no longer stall or crash `dry-run`, `find-orphan-parents` or a conversion's
+  drawing-density check. The early-page text and the drawing sample now run in a separate worker
+  process with a 60-second limit per PDF, like conversion itself; one worker serves a whole run.
+  A PDF that exceeds the limit or crashes the worker is reported as before for an unreadable PDF
+  (`error` with `pdf_probe_failed` in the mapping report, skipped by `find-orphan-parents`, no
+  drawing-density increase in conversion). The conversion timeout scaled from page count and
+  drawing density is capped at 2 hours, because the page count is whatever the PDF declares; a
+  paper that needs longer ends as a timeout candidate (`list_timeout_candidates`) and
+  `retry-timeout` still gives it a longer limit. The drawing sample is no longer taken for papers
+  a conversion skips or reuses.
 
 ## [0.17.0] - 2026-11-24
 

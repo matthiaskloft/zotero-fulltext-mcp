@@ -93,6 +93,12 @@ fallback:
 - That budget is further multiplied (up to 5x) based on a cheap page-sampled vector-drawing density
   scan, since `pymupdf4llm`'s layout parser walks every vector path and pages full of statistical
   plots/diagrams cost far more per page than plain text.
+- The scaled budget is capped at 2 hours (`MAX_PAGE_SCALED_TIMEOUT_SECONDS`), because the page
+  count is whatever the PDF declares. A `--timeout-seconds` above the cap, and the longer limit
+  `retry-timeout` passes, still apply in full. A paper that needs more than the cap times out and
+  is recorded as a timeout candidate.
+- The density scan runs in a separate probe process (as does `dry-run`'s early-page text) and
+  counts as density 0 when it fails or takes longer than 60 seconds.
 
 A row's `error` field records `"Primary extractor failed; fallback used. Primary error: ..."` when
 this happened, even though `status` is still `converted` — check `extraction_tool` and `error`
@@ -191,13 +197,15 @@ excluded, as in the mapping report.
     no file at the resolved location.
   - `foreign_path`: an absolute path outside `linked_attachments` with no file there, or any
     absolute path written for the other OS family (a POSIX path on Windows, a drive-letter path on
-    macOS/Linux), which is never looked up.
+    macOS/Linux), which is never looked up. A network path (`\\host\share\...` or
+    `//host/share/...`) outside `linked_attachments` is `foreign_path` too and is never looked up,
+    whether or not a file is there: on Windows a lookup connects to the named host and offers the
+    user's credentials.
 
   A readable absolute path outside `linked_attachments` is not a link problem; it is mapped as a
-  normal source.
+  normal source, unless it is a network path.
 - `path_kind`: `attachments_relative`, `windows_absolute` (drive-letter or UNC network path) or
-  `posix_absolute`, decided from the stored string alone. On Windows, checking a UNC path for a
-  file can wait on an unreachable server.
+  `posix_absolute`, decided from the stored string alone.
 - `link_basename`: the file name in the stored path, parsed with that path's own syntax, so a
   Windows path gives the right name on macOS/Linux too.
 - `zotero_attachment_key`, `zotero_parent_key`, `link_mode`, `item_type`, `title`, `year`, `doi`,
