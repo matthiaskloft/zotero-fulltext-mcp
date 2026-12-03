@@ -16,7 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
+        python: ["3.11", "3.12"]
+    # The 3.11 legs keep the names the master ruleset requires: test (<os>).
+    name: ${{ matrix.python == '3.11' && format('test ({0})', matrix.os) || format('test ({0}, py{1})', matrix.os, matrix.python) }}
     runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,7 +33,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
 
       - name: Set up Python
-        run: uv python install 3.11
+        run: uv python install ${{ matrix.python }}
 
       - name: Install dependencies
         run: uv sync --extra mcp --extra test --locked

@@ -681,13 +681,27 @@ accept at most 100 results; the MCP server further caps requests at 20 results.
 Field and year filters: `--author`, `--title` and `--citation-key` each require all their words
 in that field (whole words, case- and diacritic-insensitive; `--author` matches every creator role),
 and `--year-from` / `--year-to` bound the publication year inclusively (records without a plain
-four-digit year are excluded). With a field filter the query matches body text only and `--query`
-may be omitted; a year filter alone is rejected. Invalid input prints a message to stderr and
-exits with status 2. See "SQLite FTS" in `docs/data-dictionary.md` for the exact semantics.
+four-digit year are excluded). `--abstract` requires all its words in the paper's Zotero abstract
+(papers without one never match). `--tag` requires a Zotero tag containing its words in order,
+as whole words within one tag (automatic tags count); repeat it to require several tags. With a
+field filter the query matches body text only and `--query` may be omitted; a year filter alone
+is rejected. `--abstract` and `--tag` need an index built by 0.18.0 or later; on an older one
+(`abstract_search: false` in `index-stats`) they exit with status 2 and a message asking for a
+plain `rebuild-index`. Invalid input prints a message to stderr and exits with status 2. See "SQLite FTS" in
+`docs/data-dictionary.md` for the exact semantics.
+
+`--reference-lists` chooses whether reference lists (bibliographies) are searched: `include`
+(the default) searches everything, `exclude` leaves them out (what papers say), and `only`
+searches just them, so a query for an author's name finds the papers that cite that author. `only`
+needs `--query` and matches body text only. On an index built without section roles, `exclude`
+searches everything, and `only` exits with status 2 and a message asking for a plain
+`rebuild-index`.
 
 ```powershell
 & $python -m zotero_pdf_text search-fts --db $data\index\zotero_text_index.sqlite `
   --author "Doe" --query "heuristics" --year-from 1970 --year-to 1985
+& $python -m zotero_pdf_text search-fts --db $data\index\zotero_text_index.sqlite `
+  --tag "item response theory" --query "measurement invariance" --reference-lists exclude
 ```
 
 Fetch bounded text:

@@ -60,6 +60,10 @@ as primary library records.
    are written to `orphan_candidates.csv`/`.jsonl` and a deduped master file, mirroring the
    timeout-candidate reporting pattern below. A confirmed pairing is still attached the existing
    way, via `link-pdf`.
+7. `refresh-annotations` (or `rebuild-index`/`update-index --refresh-annotations`) reads the
+   highlights, underlines and notes on PDF attachments from a verified copy of `zotero.sqlite`
+   and replaces `<output_root>/index/zotero_annotations.sqlite` in one step. The store sits beside
+   the index pointer, outside the generations; nothing is written to Zotero or the PDFs.
 
 ## Access Layers
 
@@ -85,17 +89,28 @@ as primary library records.
   (`skip_timeout_extraction`, `retry_timeout_extraction`, enabled with `--enable-retry-timeout`)
   require startup opt-in, an explicit valid config governing the selected index and a confirmation
   literal; they never write Zotero. Retrying is also rate-limited; skipping only records a persisted
-  skip-list entry.
+  skip-list entry. The annotation tools (`search_annotations`, `get_annotations`) are registered
+  only with `--enable-annotations` and read the annotation store; highlights and underlines carry
+  a `chunk_link` to the indexed passage, computed per request.
 - Full-text CLI: maintenance and operational commands, including Zotero process startup and
   image OCR, remain explicit local workflows.
 - Better BibTeX CLI/MCP bridge: the CLI returns or appends full `.bib` entries by citation key.
   The MCP export bridge is disabled by default and, when explicitly enabled, can only call the
   configured credential-free loopback endpoint on Zotero's local port.
 - Ingestion queue: dry-run dedupe for LLM literature-search imports.
-- Zotero write CLI: approval-gated write plans that generate local Zotero
-  JavaScript for creating items, linking local PDFs, updating exact-key metadata,
-  triggering Zotero identifier/PDF lookup, or moving exact keys to trash. This
-  is separate from MCP and never writes directly to `zotero.sqlite`.
+- Zotero write CLI: approval-gated write plans for creating items, linking local PDFs, updating
+  exact-key metadata, triggering Zotero identifier/PDF lookup, or moving exact keys to trash. It
+  is separate from MCP and never writes directly to `zotero.sqlite`. Writes take one of three
+  routes into the running Zotero:
+  - Zotero 10's local API, once `zotero-local-api authorize` has stored write access:
+    `zotero-write apply` for plans of supplied-metadata items, metadata updates, trashing and
+    PDF links, and `link-pdf` (`--file`, `--url`).
+  - The connector's `/connector/import` (Zotero 7 to 10, no plugin): `import-doi`, and
+    `zotero_identifier` rows of `zotero-write apply` on Zotero 10.
+  - Local Zotero JavaScript run by the optional debug-bridge plugin: everything else (`find-pdf`,
+    find-PDF plan rows, `zotero-write apply` and `link-pdf` on Zotero 7 to 9, `link-pdf` files
+    over 15 MB). `apply` also
+    writes this script as an audit copy when the local API applies the plan.
 - ZotMoov: optional Zotero-side file-management layer. It can move/rename PDFs
   found or stored by Zotero into the linked attachment folder; this project only
   records whether ZotMoov is expected and refreshes derived indexes afterward.

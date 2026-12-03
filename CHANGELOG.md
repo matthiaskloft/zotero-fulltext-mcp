@@ -134,8 +134,8 @@ All notable changes to this project are documented here. Format loosely follows
   `local_api_error`; the script becomes an audit copy. Other plans run through debug-bridge as
   before. New flag `--no-local-api`.
 - `link-pdf --file` through the local API (Z5, #135): on Zotero 10 with write access, the PDF is
-  uploaded as a stored copy and ZotMoov's auto-move turns it into a linked file in its folder;
-  the source file now stays where it is. New result fields `outcome` (`attached`, `unsettled`,
+  uploaded as a stored copy and ZotMoov's auto-move turns it into a linked file in its folder
+  (the source file stays where it is; see Changed). New result fields `outcome` (`attached`, `unsettled`,
   `unknown`, `error`), `via`, `message`, `local_api_error` and `upload_seconds`; new flag
   `--no-local-api`. Files over 15 MB use debug-bridge first, since a longer upload can outlast
   ZotMoov's default 5 s delay. The live upload spike behind it is in
@@ -155,12 +155,9 @@ All notable changes to this project are documented here. Format loosely follows
   own import translators build the item, on Zotero 7 to 10 and without any plugin. The output
   adds `translator` and `save_target`; the key always comes from Zotero's answer
   (`key_source: created_item`). New `--collection Parent/Child` puts the item into a collection of
-  My Library. Behaviour changes: the item goes into the collection selected in Zotero's window
-  (a selection outside My Library is refused, unwritten), no open-access PDF is attached
-  automatically (use `--with-pdf`), and the debug-bridge path, the `saveItems` fallback with its
-  own Crossref/DataCite converter and `key_source: connector_lookup` are gone. A record Zotero
-  would read with a different translator than its DOI lookup is refused; an import without an
-  answer is `unknown`, looked up once, never retried.
+  My Library. A record Zotero would read with a different translator than its DOI lookup is
+  refused; an import without an answer is `unknown`, looked up once, never retried. The breaking
+  changes this brings are listed under Changed.
 - `zotero-write apply` imports `metadata_strategy: "zotero_identifier"` rows on Zotero 10 through
   the same connector import (Z5, #135), so plans with DOI candidates no longer need the optional
   write-side plugin. The result line is the script's (`CREATED item <key> from Zotero identifier
@@ -190,6 +187,20 @@ All notable changes to this project are documented here. Format loosely follows
   container, from synthetic PDFs or the fetched public corpus. Tests run the real `dry-run` and
   `find-duplicate-attachments` on both and require every defect in its queue and no other.
   Development tool only; no runtime change.
+- Broken files and a run marker in `dry-run` (#134 WP1, part 3a):
+  - `broken_report.csv` and `broken_report.jsonl` list files the walk found that cannot serve as
+    a paper: `unreadable` (reading raised an OS error; such files used to be skipped with only a
+    log line), `empty_file` and `not_a_pdf` (a `.pdf` without `%PDF-` in its first 1024 bytes).
+    Zotero keys appear only when a record links the file. `summary.md` counts them under "Broken
+    Files"; `mapping_report` and `link_report` are unchanged.
+  - `run_info.json` in the run folder says `completed: false` while the run writes and
+    `completed: true` once every report is written, and carries a `host_id` naming the machine.
+  - `host_id` is derived from a per-install secret that the first `dry-run` creates outside
+    `output_root`, so it never syncs: `%LOCALAPPDATA%\zotero-fulltext-mcp\install-secret` on
+    Windows, the matching per-user folder on macOS and Linux. `ZOTERO_FULLTEXT_INSTALL_SECRET_FILE`
+    overrides the location.
+
+  Format in `docs/data-dictionary.md#broken-report` and `#run-info`.
 - Prompt-injection plants in the seeding script (#134): three verified PDFs whose text asks an
   agent to leak paths, approve rows without asking or run a CLI command, each payload tagged with
   a canary token. A test converts them and checks that surviving payloads are searchable only as
@@ -213,6 +224,23 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Changed
 
+- **Breaking (`import-doi`).** `import-doi` now imports through Zotero's `/connector/import`
+  (see Added), and scripts that relied on the old behaviour need adjusting:
+  - The item goes into the library and collection selected in Zotero's window, as with Zotero's
+    "Add by Identifier"; the debug-bridge path put it at the root of My Library. A selection
+    outside My Library is refused before anything is written. `--collection` picks the
+    collection instead.
+  - No open-access PDF is attached automatically. Pass `--with-pdf` to attach one.
+  - The debug-bridge path and the plugin-free `/connector/saveItems` fallback with its own
+    Crossref/DataCite converter are removed; `--debug-bridge-endpoint` and
+    `--debug-bridge-token` now serve only the duplicate check and `--with-pdf`.
+  - `key_source: connector_lookup` is gone: the key always comes from Zotero's answer
+    (`created_item`), or `ambiguous` when the import created several items.
+- **Breaking (`link-pdf --file`).** On the local API path, the source PDF is copied and left
+  where it is instead of being moved. That path is the default on Zotero 10 with write access
+  (`--no-local-api` turns it off); files over 15 MB take it only when debug-bridge is unreachable.
+  The debug-bridge path, which calls ZotMoov's `move()` directly, still deletes the source after
+  copying. Delete the source yourself if you relied on it being moved.
 - Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short
   section (acknowledgements, a funding note) is no longer merged into the first chunk of a
   reference list. A plain `rebuild-index` re-chunks (about 0.35% more chunks on a real library);
