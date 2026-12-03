@@ -234,8 +234,9 @@ All notable changes to this project are documented here. Format loosely follows
 - `convert --workers` above 1 no longer calls PyMuPDF from several threads at once (#242).
   Extraction already ran in a subprocess per paper, but the drawing-density sample that scales
   each paper's timeout opened the PDF in-process on the worker threads, which PyMuPDF does not
-  support. That sample now runs under a lock. It reads at most 40 pages, so conversions are not
-  noticeably slower, and timeouts are scaled as before.
+  support. That sample now runs under a lock; it reads at most 40 pages per paper, and extraction
+  itself still runs in parallel. Timeouts are scaled as before. A test pins which modules use
+  PyMuPDF, so a new in-process call gets reviewed for thread safety.
 - Extraction scorer version 5: observed text loses emphasis inside inline tags
   (`R<sup>_m_</sup>`), nested emphasis (`**_x_**`) and single-backtick code spans, and observed
   reference entries are compared with that markup removed. Benchmark-side only.
