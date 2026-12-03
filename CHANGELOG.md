@@ -416,9 +416,9 @@ All notable changes to this project are documented here. Format loosely follows
   proxy received every crop. A redirect from the OCR server is refused for any host, and an answer
   over 16 MB is an error instead of being read into memory. Another host is still reached through
   the proxy settings, over plain HTTP; `docs/operations.md` now says so. Loopback means
-  `localhost` (also written `localhost.`), an address in `127.0.0.0/8`, `::1`, or an IPv4-mapped
-  loopback address (`::ffff:127.0.0.1`), here and for local API writes; `0.0.0.0`, other names
-  ending in `.localhost` and shorthand such as `127.1` are other hosts.
+  `localhost`, an address in `127.0.0.0/8`, `::1`, or an IPv4-mapped
+  loopback address (`::ffff:127.0.0.1`), here and for local API writes; `localhost.`, `0.0.0.0`,
+  other names ending in `.localhost` and shorthand such as `127.1` are other hosts.
 - Network paths stored in Zotero (`\\host\share\...`, `//host/share/...`, their mixed-separator
   forms and the other prefixes Windows sends to a network host, also behind `attachments:`) are
   no longer looked up unless they lie under
