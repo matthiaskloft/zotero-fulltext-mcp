@@ -203,7 +203,10 @@ def open_checked(
                 location = response.getheader("Location")
                 if not location:
                     raise PdfFetchError(f"HTTP {response.status} redirect without a Location header")
-                current = urllib.parse.urljoin(current, location.strip())
+                try:
+                    current = urllib.parse.urljoin(current, location.strip())
+                except ValueError as exc:
+                    raise PdfFetchError(f"invalid redirect location: {exc}") from exc
                 continue
             yield response, current
             return

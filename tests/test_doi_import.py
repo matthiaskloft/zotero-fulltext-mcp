@@ -483,6 +483,7 @@ def test_fetch_follows_a_redirect_to_a_public_https_host() -> None:
     ("https://evil.example/x", {"evil.example": ["127.0.0.1"]}, "loopback"),
     ("https://evil.example/x", {"evil.example": ["192.168.1.10"]}, "private"),
     ("https://127.0.0.1:23119/connector/import", {}, "loopback"),
+    ("https://[bad/", {}, "invalid redirect location"),
 ])
 def test_fetch_refuses_a_redirect_to_this_machine_or_its_network(location, dns, error) -> None:
     web = _DoiWeb()
