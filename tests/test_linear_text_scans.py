@@ -104,7 +104,8 @@ class TimeBudgetTests(unittest.TestCase):
             "image lines": _repeat("![x](a)\n"),
             "image lines and blank lines": _repeat("![x](a)\n\n"),
             "one destination with title quotes": "![x](" + _repeat(' "a') + ")",
-            "destinations of title quotes": _repeat("![x](" + _repeat(' "a', 2000) + ")\n"),
+            # Just under MAX_IMAGE_DESTINATION_CHARS, so each still reaches the title pattern.
+            "destinations of title quotes": _repeat("![x](" + _repeat(' "a', 1020) + ")\n"),
         }
         # Each reference looks for its file once; that is linear, and left out to time the scans.
         with tempfile.TemporaryDirectory() as tmp, patch.object(image_ocr, "read_png_size", lambda _path: None):

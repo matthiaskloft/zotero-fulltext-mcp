@@ -389,10 +389,11 @@ All notable changes to this project are documented here. Format loosely follows
   `# <<<<...`), a long run of punctuation inside one word (scored for extraction quality) and
   HTML comments (`<!--` repeated, read with `--enable-annotations`). 200 KB took from seconds to
   hours in `rebuild-index`, `update-index` and highlight linking, on every rebuild. In
-  `ocr-images`, finding the image references of a paper with many images, or with a long image
-  title, did the same. On the shapes in the test suite each of these scans now takes at most
-  about 0.5 s for 200 KB (`ocr-images` adds one file lookup per image). This is no time limit per
-  record: a text shape not covered here can still be slow. The results are the same as before,
+  `ocr-images`, finding the image references of a paper with many images on their own lines, or
+  with a long image title, did the same. On the shapes in the test suite each of these scans now
+  takes at most about 0.5 s for 200 KB (`ocr-images` adds one file lookup per image). This is no
+  time limit per record: a text shape not covered here can still be slow, such as many images on
+  one long line in `ocr-images`. The results are the same as before,
   with two exceptions: only the first 200 characters of a heading are read to decide its section
   role, and `ocr-images` finds no image file for a destination longer than 1,024 characters. Each
   changed scan was compared with the code it replaces on generated text; an earlier revision of
