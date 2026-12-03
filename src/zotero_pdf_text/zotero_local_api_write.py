@@ -235,9 +235,7 @@ def _send(
     )
 
 
-def _quoted(key: str) -> str:
-    """An item key as one URL path segment."""
-    return urllib.parse.quote(key, safe="")
+_quoted = zotero_local_api.quoted_key
 
 
 def _text(body: bytes) -> str:

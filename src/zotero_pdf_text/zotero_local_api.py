@@ -114,6 +114,11 @@ def is_loopback_endpoint(endpoint: str) -> bool:
         return False
 
 
+def quoted_key(key: str) -> str:
+    """An item key as one URL path segment."""
+    return urllib.parse.quote(key, safe="")
+
+
 def _url(endpoint: str, path: str, params: Mapping[str, str] | None = None) -> str:
     url = endpoint.rstrip("/") + "/" + path.lstrip("/")
     if params:

@@ -326,6 +326,30 @@ def test_file_urls_keep_a_network_share_host(url: str, expected: str) -> None:
         assert link_pdf_local_api._local_path("http://127.0.0.1:9/api", "LINKED01") == os.path.normpath(expected)
 
 
+def test_item_keys_in_read_urls_are_one_path_segment() -> None:
+    from zotero_pdf_text import doi_import, link_pdf_local_api, zotero_local_api
+    from zotero_pdf_text.doi_import import DoiImportResult
+
+    endpoint, key, quoted = "http://127.0.0.1:9/api", "../x?y", "..%2Fx%3Fy"
+    with patch("zotero_pdf_text.zotero_local_api._request", return_value=(404, {}, b"")) as request:
+        link_pdf_local_api._local_path(endpoint, key)
+    assert request.call_args.args[0] == f"{endpoint}/users/0/items/{quoted}/file/view/url"
+
+    paths: list[str] = []
+
+    def get_json(endpoint: str, path: str, params: Any, timeout: float) -> Any:
+        paths.append(path)
+        raise zotero_local_api.LocalApiUnavailable("off")
+
+    with patch("zotero_pdf_text.zotero_local_api._get_json", side_effect=get_json):
+        link_pdf_local_api._roll_back(writes.LocalApiWriter(endpoint, "abcdefghijkl", "K" * 32), endpoint, key,
+                                      writes.LocalApiWriteError("refused", outcome=writes.NOT_APPLIED),
+                                      lambda *args, **kwargs: None)
+        doi_import._confirm_library(DoiImportResult(ok=True, doi="10.1/x", outcome="created", item_keys=[key]),
+                                    endpoint)
+    assert paths == [f"users/0/items/{quoted}"] * 2
+
+
 # ---------------------------------------------------------------------------
 # link-pdf --url: the downloaded file takes the same upload path
 # ---------------------------------------------------------------------------

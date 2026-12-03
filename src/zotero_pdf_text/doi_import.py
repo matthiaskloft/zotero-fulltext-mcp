@@ -456,7 +456,7 @@ def _confirm_library(result: DoiImportResult, endpoint: str) -> None:
     """
     key = result.item_keys[0]
     try:
-        zotero_local_api._get_json(endpoint, f"users/0/items/{key}", None,
+        zotero_local_api._get_json(endpoint, f"users/0/items/{zotero_local_api.quoted_key(key)}", None,
                                    zotero_local_api.LOCAL_API_TIMEOUT_SECONDS)
     except zotero_local_api.LocalApiItemNotFound:
         result.ok, result.outcome = False, "error"
