@@ -1,0 +1,19 @@
+#!/bin/sh
+# Refuse a commit message that carries a real identity, personal path, or credential.
+#
+# The pre-commit hook cannot see the message; git only hands it to this hook. The checks are the
+# file guard's own patterns (tools/check_commit_metadata.py). Enabled together with pre-commit:
+#
+#   git config core.hooksPath .githooks
+
+set -e
+
+HOOK_NAME=commit-msg
+. "${0%/*}/find-guard-python.sh"
+
+if ! "$PYTHON" tools/check_commit_metadata.py --message-file "$1"; then
+    echo >&2
+    echo "commit-msg: refused -- the commit message failed the personal-data guard." >&2
+    echo "  Your message is kept in $1; edit it and commit again." >&2
+    exit 1
+fi

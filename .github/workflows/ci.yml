@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          # Full history, so the commit-metadata step can read every commit of a pull request.
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
@@ -39,6 +41,16 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --extra mcp --extra test --locked
+
+      # The pre-commit and commit-msg hooks are opt-in per clone; this is the check nobody opts out
+      # of. A step of this job, not a job of its own, so the required test (<os>) checks gate it.
+      - name: Check commit identities and messages
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: uv run python tools/check_commit_metadata.py --range "$BASE_SHA..$HEAD_SHA"
 
       - name: Lint
         run: uv run ruff check src tests

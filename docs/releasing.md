@@ -27,8 +27,8 @@ Dependabot (`.github/dependabot.yml`) proposes updates weekly.
 1. Create GitHub environments named `pypi` and `testpypi` under repository Settings →
    Environments. Require a reviewer for `pypi` and restrict production deployments to
    `v*` **tags**, not branches named `v*`. Allow only the `master` **branch** for `testpypi`.
-   These environments are already configured in this repository; check their settings when
-   changing maintainers or copying this workflow elsewhere. The owner can approve their own
+   Check these settings against the list below when changing maintainers or copying this
+   workflow elsewhere. The owner can approve their own
    production run, so a solo maintainer can still publish after explicitly reviewing it.
 2. Sign in to [PyPI](https://pypi.org/manage/account/publishing/) and register a pending
    Trusted Publisher (or add a publisher to the existing project if you own it):
@@ -47,6 +47,26 @@ Dependabot (`.github/dependabot.yml`) proposes updates weekly.
 The publisher values must match exactly. The workflow filename is `release.yml`, not its
 full repository path; the account/environment registrations are separate for each index.
 No PyPI credentials are needed for build/test jobs.
+
+## Repository settings this release process relies on
+
+A tag push runs the `release.yml` of the tagged commit, so the checks in that file protect a
+release only as far as these settings, which live outside the repository, stop a tag that should
+not exist. Read them with `gh api --method GET` (`repos/OWNER/REPO/rulesets`,
+`repos/OWNER/REPO/environments/pypi`, `.../environments/pypi/deployment-branch-policies`):
+
+- **Tag ruleset for `v*`** (target `tag`, include `refs/tags/v*`): rules `creation`, `update`
+  and `deletion`, with only the maintainer as bypass actor. Without it anyone with write access
+  can push a release tag, or move or delete one.
+- **`pypi` environment**: the maintainer as required reviewer, and a deployment policy allowing
+  only `v*` **tags**. The reviewer is the last human check before an upload; the tag policy keeps
+  branches named `v*` out.
+- **`testpypi` environment**: a deployment policy allowing only the `master` **branch**.
+- **Trusted Publishers** on PyPI and TestPyPI bound to `release.yml` and the matching environment
+  (see above).
+- **`master` branch ruleset**: pull requests, linear history, no force pushes or deletion, and the
+  required checks `test (ubuntu-latest)`, `test (windows-latest)` and `test (macos-latest)`. The
+  `pypi` job's ancestor check relies on `master` only moving through reviewed pull requests.
 
 ## First-publication rehearsal
 

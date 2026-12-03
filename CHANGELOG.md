@@ -426,6 +426,25 @@ All notable changes to this project are documented here. Format loosely follows
   paper that needs longer ends as a timeout candidate (`list_timeout_candidates`) and
   `retry-timeout` still gives it a longer limit. The drawing sample is no longer taken for papers
   a conversion skips or reuses.
+- Personal-data guard (`tests/test_no_personal_data.py`): every tracked file is scanned except
+  known binary formats, so formats such as `CITATION.cff`, `.tex`, `.svg` and `.xml` are no longer
+  skipped. A tracked text file that is neither UTF-8 nor marked with a byte-order mark fails the
+  guard instead of being passed over. The credential check also recognises `sk-` keys with a
+  hyphenated prefix, PyPI tokens and Zotero API keys; an allowed email domain must match as a
+  whole domain, not as a suffix of another; home directories whose account name starts with a
+  non-ASCII letter are checked.
+- Commit hooks (`.githooks`): the `pre-commit` hook refuses the commit when Python or pytest is
+  missing instead of skipping its check, and now also checks the author and committer names. A new
+  `commit-msg` hook checks commit messages. CI checks the author, committer and message of every
+  pull-request commit with the same patterns (`tools/check_commit_metadata.py`). Hooks are checked
+  out with LF line endings.
+- Benchmark fetchers: `tools/fetch_public_pdf_corpus.py` loads `sources.json` through one
+  validating loader (ids that are plain file names, https URLs, well-formed SHA-256) and caps a
+  download's size. `tools/build_preprint_benchmark.py` only fetches or reuses a preprint whose
+  SHA-256 matches a pin in `benchmarks/preprints/sources.json`, also on a cache hit, and caps the
+  download's size. The pins are not filled in yet, so the builder refuses every paper until they are.
+- `docs/releasing.md` lists the repository settings the release process relies on: a tag ruleset
+  for `v*`, the `pypi` environment's required reviewer and tag policy, and the `master` ruleset.
 
 ## [0.17.0] - 2026-11-24
 

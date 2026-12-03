@@ -56,16 +56,20 @@ this repo. Treat it accordingly:
   string — those are read by everyone who installs this project, not just the original author.
   Prefer resolving such facts at runtime (e.g. via `coverage_report()`) or describing them
   qualitatively. This rule is enforced by `tests/test_no_personal_data.py`, which scans every
-  tracked text file for real home directories, real email addresses, institutional identifiers and
-  credential shapes. Placeholders must stay obviously fake: the guard allows a short list of names
+  tracked file except known binary formats (`BINARY_SUFFIXES`) for real home directories, real email
+  addresses, institutional identifiers and credential shapes, and fails on a text file it cannot
+  decode. Placeholders must stay obviously fake: the guard allows a short list of names
   (`you`, `jsmith`, `someone`, ...) and rejects everything else in that position, so introducing a
   new placeholder means adding it to `PLACEHOLDER_NAMES` rather than picking a realistic-looking
   name. Enable the matching pre-commit hook once per clone with
   `git config core.hooksPath .githooks` -- CI runs the same scan, but only after a push, and a push
   is what makes the content public. The hook also refuses a commit whose author or committer address
-  is outside `users.noreply.github.com`, `noreply.github.com` or `example.com`; identity headers are
+  is outside `users.noreply.github.com`, `noreply.github.com` or `example.com` (plus a few exact
+  service addresses listed in `tools/check_commit_metadata.py`); identity headers are
   as public and as permanent as file contents, and a content-only history rewrite does not touch
-  them.
+  them. A `commit-msg` hook checks commit messages, and CI checks the identities and messages of
+  every pull-request commit, with the same patterns (`tools/check_commit_metadata.py`). Without
+  Python and pytest the hooks refuse the commit rather than skip the check.
 
 ## Development Commands
 
