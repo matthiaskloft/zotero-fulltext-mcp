@@ -22,6 +22,8 @@ from __future__ import annotations
 import json
 import re
 
+from .identity import replace_markdown_images
+
 QUALITY_GOOD = "good"
 QUALITY_DEGRADED = "degraded"
 QUALITY_UNUSABLE = "unusable"
@@ -43,7 +45,6 @@ UNUSABLE_BELOW_SCORE = 0.15
 # Fewer characters than this is "no text layer" whatever the page count says.
 UNUSABLE_BELOW_CHARS = 200
 
-_IMAGE_MARKUP = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _WORDLIKE = re.compile(r"^[^\W\d_]{2,}$")
 _TOKEN_EDGE = re.compile(r"^[\W_]+|[\W_]+$")
 # U+FFFD plus the Private Use Areas, where a failed font mapping leaves its glyph codes.
@@ -52,7 +53,7 @@ _GARBAGE_CHARS = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd]")
 
 def quality_signals(text: str, page_count: str | int | None) -> dict[str, float]:
     """Measure the raw signals the score is built from. Pure and deterministic."""
-    body = _IMAGE_MARKUP.sub(" ", text or "")
+    body = replace_markdown_images(text or "", " ")
     chars = len(body.strip())
     pages = _parse_pages(page_count)
     tokens = body.split()

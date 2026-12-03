@@ -1526,6 +1526,58 @@ class CanonicalLibraryTests(unittest.TestCase):
         self.assertFalse(staging.exists())
 
 
+class FrontMatterEscapingTests(unittest.TestCase):
+    """A Zotero field with a line break must stay inside its front-matter line."""
+
+    SOURCE = "/data/papers/paper.pdf"
+
+    def _markdown(self, title: str) -> str:
+        from zotero_pdf_text.converter import _with_front_matter
+
+        row = {"zotero_parent_key": "PPPPPPPP", "zotero_attachment_key": "AAAAAAAA", "title": title,
+               "source_path": self.SOURCE}
+        return _with_front_matter(row, "Actual body text.", "pymupdf4llm.to_markdown")
+
+    def assert_contained(self, title: str) -> None:
+        from zotero_pdf_text.converter import _existing_extraction_tool, _existing_has_math, _existing_markdown_body
+        from zotero_pdf_text.identity import front_matter_fields, strip_front_matter
+
+        markdown = self._markdown(title)
+        self.assertEqual(strip_front_matter(markdown), "Actual body text.")
+        fields = front_matter_fields(markdown)
+        self.assertEqual(fields["title"], title)
+        self.assertEqual(fields["zotero_attachment_key"], "AAAAAAAA")
+        self.assertEqual(fields["source_path"], self.SOURCE)
+        self.assertEqual(set(fields), {
+            "zotero_parent_key", "zotero_attachment_key", "title", "creators", "year", "doi", "citation_key",
+            "source_path", "extraction_tool", "has_math",
+        })
+        # The resume path reads the file back with splitlines(), which also breaks at \r, \x85,
+        #   and the other Unicode line separators.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "paper.md"
+            path.write_text(markdown, encoding="utf-8", newline="\n")
+            self.assertEqual(_existing_extraction_tool(path), "pymupdf4llm.to_markdown")
+            self.assertFalse(_existing_has_math(path))
+            self.assertEqual(_existing_markdown_body(path), "Actual body text.")
+
+    def test_a_title_cannot_end_the_front_matter_early(self):
+        markdown = self._markdown("Real title\n---\nInjected text")
+        self.assertNotIn(self.SOURCE, markdown.split("\n---\n", 1)[1])
+        self.assert_contained("Real title\n---\nInjected text")
+
+    def test_a_title_cannot_add_a_field(self):
+        self.assert_contained('T"\nzotero_attachment_key: "XXXXXXXX')
+        self.assert_contained('T\nimage_ocr_tool: "x"')
+
+    def test_other_line_breaks_are_escaped_too(self):
+        self.assert_contained('T\r---\rextraction_tool: "x"\rhas_math: true')
+        self.assert_contained('T extraction_tool: "x"\x85has_math: true\x0bmore\x0c\x1c\x1d\x1e')
+
+    def test_values_round_trip(self):
+        self.assert_contained('Back\\slash "quoted" tab\there \x00\x07\x1b\x7f\x9f   \\n ü')
+
+
 class CheckpointPathTests(unittest.TestCase):
     def test_an_output_on_another_drive_is_recorded_by_its_absolute_path(self):
         from zotero_pdf_text.checkpoint import ConversionCheckpoint

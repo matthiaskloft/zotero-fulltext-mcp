@@ -379,6 +379,28 @@ All notable changes to this project are documented here. Format loosely follows
   (same commits the previous tags pointed to), with Dependabot proposing updates weekly. CI and
   live Zotero checkouts no longer keep the workflow token in the clone
   (`persist-credentials: false`).
+- A PDF whose text holds one long crafted line no longer stalls the index build. Image references
+  (`![x](a.png ` repeated without a closing `)`), heading marks (`# # # ...`) and HTML comments
+  (`<!--` repeated, read with `--enable-annotations`) took time growing with the square of the line
+  length: 200 KB took from seconds to hours in `rebuild-index`, `update-index` and highlight
+  linking, on every rebuild. These scans now take linear time (about 0.1 s for 200 KB) and give
+  the same results as before: chunks, image blanking, quality scores and highlight links were
+  compared on the 97 public benchmark PDFs and the synthetic OCR corpus, in both extractors'
+  output, with no difference. No rebuild is needed.
+- A line break in a Zotero field (title, creators, DOI, citation key) no longer breaks out of the
+  converted Markdown's front matter. It ended the front matter early, so the lines after it,
+  including `source_path` (the PDF's local path), became body text that was indexed and returned
+  by `search_fulltext` and `get_fulltext_chunk`, and it could add front-matter fields of its own.
+  Front-matter values now escape line breaks and other control characters as YAML double-quoted
+  escapes, which the reader decodes. Markdown written before this release keeps its front matter,
+  and a `--resume` refresh keeps the body, so a paper whose Zotero fields held a line break when it
+  was converted needs `convert-verified --force` for that paper, then `update-index`; all others
+  need nothing.
+- Image OCR (`ocr-images`) sends page crops to a loopback `image_ocr.host` (the default,
+  `localhost`) directly, ignoring `HTTP_PROXY` and the system proxy settings: before, a configured
+  proxy received every crop. A redirect from the OCR server is refused for any host, and an answer
+  over 16 MB is an error instead of being read into memory. Another host is still reached through
+  the proxy settings, over plain HTTP; `docs/operations.md` now says so.
 
 ## [0.17.0] - 2026-11-24
 

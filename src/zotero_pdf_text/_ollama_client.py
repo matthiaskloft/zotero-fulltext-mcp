@@ -18,10 +18,16 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from .zotero_local_api import _RefuseRedirects, is_loopback_endpoint, open_local
 
 DEFAULT_PROBE_TIMEOUT_SECONDS = 2.0
 DEFAULT_ATTEMPTS = 3
 RETRY_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+# An answer is one transcription of one crop, a few kilobytes; a model list is smaller still.
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_ERROR_BODY_BYTES = 64 * 1024
 
 
 class OllamaError(RuntimeError):
@@ -175,25 +181,44 @@ def _is_retryable(error: OllamaError) -> bool:
     return status in RETRY_STATUS_CODES
 
 
+def _open(request: urllib.request.Request, *, timeout: float) -> Any:
+    """Send ``request`` without following redirects, so page crops go only where configured.
+
+    A loopback host (the default, ``localhost``) is reached directly, ignoring ``HTTP_PROXY`` and
+    the system proxy settings, which would otherwise receive every crop. Another host is reached
+    as configured, proxy included; the request is plain HTTP either way.
+    """
+    if is_loopback_endpoint(request.full_url):
+        return open_local(request, timeout)
+    # Built per call: urlopen's shared opener keeps the proxy settings it first saw.
+    opener = urllib.request.build_opener(_RefuseRedirects())
+    return opener.open(request, timeout=timeout)
+
+
 def _read_json(request: urllib.request.Request, *, timeout: float) -> dict[str, object]:
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read()
+        with _open(request, timeout=timeout) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         # Pass Ollama's own error body through: it is explicit about unsupported model formats
         # and missing models in ways a generic status line is not.
         detail = ""
         try:
-            detail = exc.read().decode("utf-8", errors="replace").strip()
+            detail = exc.read(MAX_ERROR_BODY_BYTES).decode("utf-8", errors="replace").strip()
         except Exception:  # noqa: BLE001 - a body we cannot read must not mask the HTTP error
             pass
-        error = OllamaError(f"HTTP {exc.code}{': ' + detail[:500] if detail else ''}")
+        if 300 <= exc.code < 400:
+            error = OllamaError(f"HTTP {exc.code}: redirect refused; set image_ocr.host and port to the server itself")
+        else:
+            error = OllamaError(f"HTTP {exc.code}{': ' + detail[:500] if detail else ''}")
         error.status_code = exc.code  # type: ignore[attr-defined]
         raise error from exc
     except urllib.error.URLError as exc:
         raise OllamaError(str(exc.reason)) from exc
     except TimeoutError as exc:
         raise OllamaError(f"timed out after {timeout}s") from exc
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise OllamaError(f"response was larger than {MAX_RESPONSE_BYTES} bytes")
 
     try:
         parsed = json.loads(raw.decode("utf-8"))

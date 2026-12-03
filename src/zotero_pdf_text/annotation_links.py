@@ -45,8 +45,9 @@ APPROXIMATE_LENGTH_TOLERANCE = 0.2
 VERIFY_HEAD_CHARS = 16
 
 # Inline HTML the converter leaves in Markdown (<br>, <sup>, <span ...>): tag names would
-# otherwise enter the skeleton as letters the PDF never showed.
-_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>|<!--.*?-->", re.DOTALL)
+# otherwise enter the skeleton as letters the PDF never showed. Comments are found by
+# _html_comment_spans: a lazy "<!--.*?-->" retries at every "<!--" and reads to the end each time.
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>")
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,23 @@ def skeleton(text: str, base: int = 0) -> tuple[str, list[int]]:
     return "".join(chars), offsets
 
 
+def _html_comment_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of ``<!-- ... -->`` comments, each ending at the first ``-->`` after its opening.
+
+    A tag cannot contain ``<``, so no tag span crosses a comment's edge and blanking both lists
+    gives what one combined pattern gave. Once no ``-->`` is left, no later comment can close.
+    """
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while (start := text.find("<!--", pos)) != -1:
+        close = text.find("-->", start + 4)
+        if close == -1:
+            break
+        spans.append((start, close + 3))
+        pos = close + 3
+    return spans
+
+
 def searchable_text(text: str) -> str:
     """``text`` with images (alt text included), inline HTML tags and comments, and the fallback
     extractor's "## Page N" markers blanked, at unchanged offsets.
@@ -100,6 +118,7 @@ def searchable_text(text: str) -> str:
     """
     spans = [(start, end) for start, _alt_end, end in _image_references(text)]
     spans += [match.span() for match in _HTML_TAG_RE.finditer(text)]
+    spans += _html_comment_spans(text)
     spans += [match.span() for match in _FALLBACK_PAGE_MARKER_RE.finditer(text)]
     if not spans:
         return text

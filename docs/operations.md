@@ -994,6 +994,12 @@ Behaviour worth knowing:
   to `""` to overwrite in place instead, with no safety copy. Because the original is preserved,
   each run regenerates the enriched sibling from the pristine source — so `--force` always starts
   from clean placeholders rather than from an already-spliced file.
+- **Where the crops go.** Each crop is sent to the Ollama server at `image_ocr.host` and
+  `image_ocr.port` (default `localhost:11434`) over plain HTTP. With a loopback host (`localhost`,
+  `127.0.0.1`, `::1`) requests go straight to that server: `HTTP_PROXY` and the system proxy
+  settings are ignored. Any other host gets the page crops of your papers unencrypted, through a
+  proxy if one is configured; set it only to a server on a network you trust. A redirect from the
+  server is refused, and an answer over 16 MB is an error.
 - **Fits a small GPU.** Each request asks Ollama for a 16,384-token context (`image_ocr.num_ctx`)
   and at most 4,096 output tokens (`image_ocr.num_predict`). Without a context size Ollama loads
   glm-ocr's full 131,072-token window, about 11 GB, and runs most of it on the CPU. At 16k

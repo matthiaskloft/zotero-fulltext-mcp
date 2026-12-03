@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,8 @@ except Exception:  # pragma: no cover - exercised when dependency is absent
 
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Z0-9]+\b", re.IGNORECASE)
 YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
+# Quadratic over a long line of unterminated references: scan whole documents with
+# markdown_image_spans or replace_markdown_images, which match the same spans in linear time.
 MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 # A paper's own DOI stamp, author byline, and abstract normally land within the first page or two
@@ -49,9 +52,35 @@ def front_matter_fields(markdown: str) -> dict[str, str]:
         if separator and key.strip():
             value = value.strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
+                value = _yaml_unescape(value[1:-1]) if value[0] == '"' else value[1:-1]
             fields[key.strip()] = value
     return fields
+
+
+_YAML_ESCAPE_RE = re.compile(r"\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)", re.DOTALL)
+_YAML_SIMPLE_ESCAPES = {
+    "0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+    "e": "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": " ", "P": " ",
+}
+
+
+def _yaml_unescape(value: str) -> str:
+    """Decode the escapes of a YAML double-quoted scalar (as converter._yaml_escape writes them).
+
+    An escape YAML does not define (``\\U`` in a hand-written ``C:\\Users``) is kept as written
+    rather than refused.
+    """
+
+    def decode(match: re.Match[str]) -> str:
+        code = match.group(1)
+        if len(code) > 1:
+            try:
+                return chr(int(code[1:], 16))
+            except ValueError:  # beyond U+10FFFF
+                return match.group(0)
+        return _YAML_SIMPLE_ESCAPES.get(code, match.group(0))
+
+    return _YAML_ESCAPE_RE.sub(decode, value)
 
 
 def _evidence_window(text: str) -> str:
@@ -70,7 +99,43 @@ def strip_markdown_images(text: str) -> str:
     """
     if not text:
         return ""
-    return MARKDOWN_IMAGE_RE.sub(" ", text)
+    return replace_markdown_images(text, " ")
+
+
+def markdown_image_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Yield the spans ``MARKDOWN_IMAGE_RE.finditer`` matches, in linear time.
+
+    The regex retries at every ``![``, and each attempt reads on to the next ``)``, so a long line
+    of unterminated references costs quadratic time. Here the alt text ends at the first ``]``
+    and the destination at the next ``)``, as in the regex, but a failed attempt skips every
+    ``![`` that would fail the same way, and a missing ``]`` or ``)`` ends the search.
+    """
+    pos = 0
+    while (start := text.find("![", pos)) != -1:
+        alt_end = text.find("]", start + 2)
+        if alt_end == -1:
+            return
+        if not text.startswith("(", alt_end + 1):
+            pos = alt_end
+            continue
+        close = text.find(")", alt_end + 2)
+        if close == -1:
+            return
+        yield start, close + 1
+        pos = close + 1
+
+
+def replace_markdown_images(text: str, replacement: str) -> str:
+    """``MARKDOWN_IMAGE_RE.sub(replacement, text)``, in linear time (see markdown_image_spans)."""
+    parts: list[str] = []
+    pos = 0
+    for start, end in markdown_image_spans(text):
+        parts += [text[pos:start], replacement]
+        pos = end
+    if not parts:
+        return text
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 def normalize_text(value: str | None) -> str:

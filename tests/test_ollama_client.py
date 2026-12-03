@@ -8,6 +8,7 @@ model, no GPU -- milliseconds on every supported platform.
 
 import base64
 import json
+import os
 import socket
 import struct
 import tempfile
@@ -15,6 +16,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from zotero_pdf_text._ollama_client import OllamaError, generate, probe
 
@@ -267,6 +269,102 @@ class GenerateTests(unittest.TestCase):
             ) as fake:
                 with self.assertRaises(OllamaError):
                     generate(fake.base_url, "glm-ocr:q8_0", "Formula Recognition:", crop, timeout=5)
+
+
+class _Listener:
+    """A loopback HTTP server that records each request line and answers with ``answer``."""
+
+    def __init__(self, answer):
+        self.seen: list[tuple[str, str]] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # noqa: A003 - silence the default stderr logging
+                pass
+
+            def _handle(self):
+                length = int(self.headers.get("Content-Length", 0))
+                self.rfile.read(length)
+                outer.seen.append((self.command, self.path))
+                status, headers, body = answer(self)
+                self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = _handle
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_port}"
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+def _redirect_to_target(handler):
+    if handler.path.endswith("/target"):
+        return 200, {"Content-Type": "application/json"}, json.dumps({"response": "redirected"}).encode()
+    location = f"http://127.0.0.1:{handler.server.server_port}/target"
+    return 302, {"Location": location}, b""
+
+
+class TransportTests(unittest.TestCase):
+    """Page crops go only to the configured server: no proxy for loopback, no redirects, bounded."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.crop = Path(self.tmp.name) / "crop.png"
+        self.crop.write_bytes(_png())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _generate(self, base_url: str) -> str:
+        return generate(base_url, "glm-ocr:q8_0", "Formula Recognition:", self.crop, timeout=5, attempts=1)
+
+    def test_a_loopback_host_ignores_proxy_settings(self):
+        answer = (200, {"Content-Type": "application/json"}, json.dumps({"response": "from the proxy"}).encode())
+        with _Listener(lambda handler: answer) as proxy:
+            environment = {"HTTP_PROXY": proxy.url, "http_proxy": proxy.url, "NO_PROXY": "", "no_proxy": ""}
+            with patch.dict(os.environ, environment):
+                with self.assertRaises(OllamaError):
+                    # Nothing listens there, so only the proxy could answer.
+                    self._generate(f"http://127.0.0.1:{_free_port()}")
+        self.assertEqual(proxy.seen, [])
+
+    def test_a_redirect_from_a_loopback_host_is_refused(self):
+        with _Listener(_redirect_to_target) as server:
+            with self.assertRaisesRegex(OllamaError, "redirect refused"):
+                self._generate(server.url)
+        self.assertEqual(server.seen, [("POST", "/api/generate")])
+
+    def test_another_host_still_uses_the_proxy_but_refuses_its_redirect(self):
+        with _Listener(_redirect_to_target) as proxy:
+            environment = {"HTTP_PROXY": proxy.url, "http_proxy": proxy.url, "NO_PROXY": "", "no_proxy": ""}
+            with patch.dict(os.environ, environment):
+                with self.assertRaisesRegex(OllamaError, "redirect refused"):
+                    self._generate("http://ollama.invalid:11434")
+        self.assertEqual(proxy.seen, [("POST", "http://ollama.invalid:11434/api/generate")])
+
+    def test_an_oversized_response_is_refused(self):
+        body = json.dumps({"response": "x" * 5000}).encode()
+        with _Listener(lambda handler: (200, {"Content-Type": "application/json"}, body)) as server:
+            with patch("zotero_pdf_text._ollama_client.MAX_RESPONSE_BYTES", 1000):
+                with self.assertRaisesRegex(OllamaError, "larger than 1000 bytes"):
+                    self._generate(server.url)
+            self.assertEqual(self._generate(server.url), "x" * 5000)
 
 
 if __name__ == "__main__":

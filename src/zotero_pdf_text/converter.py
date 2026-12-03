@@ -1358,8 +1358,24 @@ def _output_stem(row: dict[str, str]) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")[:120] or "pdf"
 
 
+_YAML_NAMED_ESCAPES = {
+    "\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t", "\x85": "\\N", " ": "\\L", " ": "\\P",
+}
+# Backslash, quote, C0 and C1 controls, DEL and the Unicode line separators: anything that could
+# end a front-matter line, for "\n" splitting and for str.splitlines() alike.
+_YAML_ESCAPED_CHARS_RE = re.compile(r'[\\"\x00-\x1f\x7f-\x9f  ]')
+
+
 def _yaml_escape(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"')
+    """Escape ``value`` for a YAML double-quoted scalar on one line.
+
+    Zotero fields are written into the front matter as they are, and a line break in a title would
+    otherwise end the front matter early, turning the lines after it (``source_path`` among them)
+    into indexed body text, or add fields of its own. identity.front_matter_fields decodes these.
+    """
+    return _YAML_ESCAPED_CHARS_RE.sub(
+        lambda match: _YAML_NAMED_ESCAPES.get(match.group(), f"\\x{ord(match.group()):02x}"), value
+    )
 
 
 def _write_manifest(path: Path, results: list[ConversionResult]) -> None:
