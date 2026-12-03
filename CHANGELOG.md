@@ -217,6 +217,11 @@ All notable changes to this project are documented here. Format loosely follows
   locators issued before it answer `stale_locator` where a chunk changed. Custom chunk sizes set
   under `structure-v1` carry over. The extraction observer shares the index's reference-heading
   rule, which now also knows German and "further reading" variants (observer version 4).
+- `SECURITY.md` no longer has a supported-versions table; it still listed 0.10.x. The sentence
+  that fixes go to the latest tagged release stays, and checklist B4 no longer asks about the
+  table (#248).
+- GitHub release notes no longer end with a fixed "— Codex (GPT-6)" signature, which credited one
+  agent for every release (#249).
 
 ### Fixed
 
