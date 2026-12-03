@@ -16,10 +16,10 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 
-from zotero_pdf_text import annotation_links, fts, identity, quality
+from zotero_pdf_text import annotation_links, fts, identity, image_ocr, quality
 
 SIZE = 200_000
-# Each case runs in about 0.1 s; before the fix most took from 2 s to well over a minute.
+# Each case runs in 0.25 s or less; before the fix most took from 2 s to well over a minute.
 BUDGET_SECONDS = 1.0
 
 
@@ -35,6 +35,9 @@ IMAGE_SHAPES = {
     "open titles": _repeat('![x](a "b ') + ")",
     "mixed titles": _repeat("![x](a \"b ![x](a 'c ") + ")",
     "titles on the next line": _repeat('![x](a\n"t" ![x](b ') + ")",
+    # Quotes that put every later "(" inside a title for every other reference.
+    "titles around each reference": _repeat("![x](' 'a "),
+    "titles and parentheses": "'![a](<![a](" + _repeat("'\" \"(![a](\\\"'"),
 }
 
 
@@ -76,6 +79,9 @@ class TimeBudgetTests(unittest.TestCase):
         self.assert_fast("score_extraction", lambda: quality.score_extraction(UNTERMINATED_IMAGES, 1))
         self.assert_fast("strip_markdown_images", lambda: identity.strip_markdown_images(UNTERMINATED_IMAGES))
         self.assert_fast("strip_markdown_images, alt", lambda: identity.strip_markdown_images("![" * (SIZE // 2)))
+        self.assert_fast("sanitize_ocr_output", lambda: image_ocr.sanitize_ocr_output(UNTERMINATED_IMAGES))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assert_fast("find_crop_refs", lambda: image_ocr.find_crop_refs(UNTERMINATED_IMAGES, Path(tmp)))
 
     def test_index_build_of_one_crafted_record(self):
         record = {

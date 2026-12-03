@@ -19,6 +19,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from zotero_pdf_text._ollama_client import OllamaError, generate, probe
+from zotero_pdf_text.config import ImageOcrSettings
+from zotero_pdf_text.zotero_local_api import is_loopback_endpoint
 
 
 def _free_port() -> int:
@@ -338,7 +340,9 @@ class TransportTests(unittest.TestCase):
         answer = (200, {"Content-Type": "application/json"}, json.dumps({"response": "from the proxy"}).encode())
         with _Listener(lambda handler: answer) as proxy:
             environment = {"HTTP_PROXY": proxy.url, "http_proxy": proxy.url, "NO_PROXY": "", "no_proxy": ""}
-            with patch.dict(os.environ, environment):
+            # urlopen keeps the proxy settings it first saw in a module-wide opener; drop it so a
+            # client using that opener would read the settings above.
+            with patch.dict(os.environ, environment), patch("urllib.request._opener", None):
                 with self.assertRaises(OllamaError):
                     # Nothing listens there, so only the proxy could answer.
                     self._generate(f"http://127.0.0.1:{_free_port()}")
@@ -365,6 +369,14 @@ class TransportTests(unittest.TestCase):
                 with self.assertRaisesRegex(OllamaError, "larger than 1000 bytes"):
                     self._generate(server.url)
             self.assertEqual(self._generate(server.url), "x" * 5000)
+
+    def test_configured_loopback_hosts_are_recognized(self):
+        for host in ("localhost", "127.0.0.1", "::1", "[::1]"):
+            with self.subTest(host=host):
+                url = ImageOcrSettings(host=host).base_url
+                self.assertTrue(is_loopback_endpoint(url), url)
+        self.assertEqual(ImageOcrSettings(host="::1", port=8080).base_url, "http://[::1]:8080")
+        self.assertFalse(is_loopback_endpoint(ImageOcrSettings(host="ollama.example").base_url))
 
 
 if __name__ == "__main__":

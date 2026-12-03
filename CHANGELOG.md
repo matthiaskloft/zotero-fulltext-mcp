@@ -383,7 +383,8 @@ All notable changes to this project are documented here. Format loosely follows
   (`![x](a.png ` repeated without a closing `)`), heading marks (`# # # ...`) and HTML comments
   (`<!--` repeated, read with `--enable-annotations`) took time growing with the square of the line
   length: 200 KB took from seconds to hours in `rebuild-index`, `update-index` and highlight
-  linking, on every rebuild. These scans now take linear time (about 0.1 s for 200 KB) and give
+  linking, on every rebuild, and the same image references slowed `ocr-images`. These scans now
+  take linear time (at most about 0.2 s for 200 KB) and give
   the same results as before: chunks, image blanking, quality scores and highlight links were
   compared on the 97 public benchmark PDFs and the synthetic OCR corpus, in both extractors'
   output, with no difference. No rebuild is needed.
@@ -393,9 +394,11 @@ All notable changes to this project are documented here. Format loosely follows
   by `search_fulltext` and `get_fulltext_chunk`, and it could add front-matter fields of its own.
   Front-matter values now escape line breaks and other control characters as YAML double-quoted
   escapes, which the reader decodes. Markdown written before this release keeps its front matter,
-  and a `--resume` refresh keeps the body, so a paper whose Zotero fields held a line break when it
-  was converted needs `convert-verified --force` for that paper, then `update-index`; all others
-  need nothing.
+  and a `--resume` refresh keeps the body. So a paper whose Zotero fields held a line break when it
+  was converted needs reconverting: pass a one-row mapping report with its row to
+  `convert-verified --force`, then publish it with
+  `update-index --manifest <that run's manifest.csv> --replace-existing`. All other papers need
+  nothing.
 - Image OCR (`ocr-images`) sends page crops to a loopback `image_ocr.host` (the default,
   `localhost`) directly, ignoring `HTTP_PROXY` and the system proxy settings: before, a configured
   proxy received every crop. A redirect from the OCR server is refused for any host, and an answer

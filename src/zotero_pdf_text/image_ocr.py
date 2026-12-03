@@ -38,7 +38,13 @@ from .artifacts import (
 from .config import ImageOcrSettings
 from .converter import _with_front_matter
 from .fts import get_item_context
-from .identity import MARKDOWN_IMAGE_RE, front_matter_fields, strip_front_matter
+from .identity import (
+    MARKDOWN_IMAGE_RE,
+    front_matter_fields,
+    markdown_image_spans,
+    replace_markdown_images,
+    strip_front_matter,
+)
 from .indexer import TextIndexRecord, _sha256, load_indexed_keys
 from .library import images_dir_for
 from .lock import PipelineLockedError, pipeline_write_lock
@@ -291,9 +297,9 @@ def find_crop_refs(body: str, images_dir: Path) -> list[CropRef]:
     belong to a different machine than the one running this command.
     """
     refs: list[CropRef] = []
-    for match in MARKDOWN_IMAGE_RE.finditer(body):
-        markup = match.group(0)
-        preceding = _neighbouring_lines(body, match.start(), match.end(), forward=False, count=2)
+    for start, end in markdown_image_spans(body):
+        markup = body[start:end]
+        preceding = _neighbouring_lines(body, start, end, forward=False, count=2)
         link = _link_target(markup)
         basename = link_basename(link)
         png_path: Path | None = None
@@ -311,14 +317,14 @@ def find_crop_refs(body: str, images_dir: Path) -> list[CropRef]:
                     byte_size = 0
         refs.append(
             CropRef(
-                span=match.span(),
+                span=(start, end),
                 markup=markup,
                 link=link,
                 png_path=png_path,
                 width=width,
                 height=height,
                 text_before=preceding[0] if preceding else "",
-                text_after=_neighbouring_line(body, match.start(), match.end(), forward=True),
+                text_after=_neighbouring_line(body, start, end, forward=True),
                 byte_size=byte_size,
                 text_lead=preceding[1] if len(preceding) > 1 else "",
             )
@@ -433,7 +439,7 @@ def sanitize_ocr_output(text: str, *, max_chars: int = MAX_OCR_RESPONSE_CHARS) -
     A bare ``---`` line needs no handling: front-matter parsing only strips the *leading* block,
     so a horizontal rule in the body is inert.
     """
-    cleaned = MARKDOWN_IMAGE_RE.sub("", text).strip()
+    cleaned = replace_markdown_images(text, "").strip()
     if len(cleaned) > max_chars:
         cleaned = cleaned[:max_chars].rstrip() + "\n\n<!-- ocr output truncated -->"
     return cleaned
