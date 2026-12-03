@@ -281,7 +281,6 @@ class LegacyIndexTests(unittest.TestCase):
             self.assertTrue(stats["schema_current"])
 
 
-
 class McpTermCountTests(unittest.TestCase):
     """The MCP layer counts query and filter words the way search_fts does."""
 
@@ -298,6 +297,15 @@ class McpTermCountTests(unittest.TestCase):
         for call in (lambda: mcp_contract._validate_query("?!"), lambda: mcp_contract._validate_search_filter("--", "title")):
             with self.assertRaises(mcp_contract.PublicMcpError):
                 call()
+
+    def test_a_combining_mark_joins_words_into_one_term_for_the_length_limit(self):
+        from zotero_pdf_text import mcp_contract
+
+        joined = "a" * 40 + "́" + "b" * 40
+        with self.assertRaises(ValueError):
+            fts._normalize_terms(joined, "query")
+        with self.assertRaises(mcp_contract.PublicMcpError):
+            mcp_contract._validate_query(joined)
 
 
 if __name__ == "__main__":

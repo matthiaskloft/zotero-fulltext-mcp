@@ -86,10 +86,10 @@ def _term_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
     return re.compile(word + r"(?:\*(?!\w))?"), re.compile(word)
 
 
-
 def split_search_terms(value: str) -> list[str]:
     """The words of a query or filter as search_fts counts them, without prefix markers."""
     return _term_patterns()[1].findall(value)
+
 
 # unicode61 splits words at "_" (Python's \w does not), so the prefix FTS5 actually sees is the
 # part after the last underscore; that part is what MIN_PREFIX_CHARS counts.

@@ -220,7 +220,7 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Fixed
 
-- `search_fulltext` and `search_within_fulltext` accept a query or filter made only of symbols that
+- `search_fulltext`, `search_within_fulltext` and `search_annotations` accept a query or filter made only of symbols that
   normalize to letters or digits (`™`, `㎏`), as `search_fts` and the CLI already did; the MCP
   layer now counts words with the same rule. Punctuation alone is still `invalid_query`.
 - Search: removed the internal candidate cap (`min(500, max(limit * 5, 50))`). It was applied after
