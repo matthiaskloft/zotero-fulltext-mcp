@@ -25,7 +25,7 @@ from zotero_pdf_text.cli import main
 from zotero_pdf_text.doi_import import DoiImportResult
 from zotero_pdf_text.pdf_fetch import FetchedPdf, PdfFetchError
 
-PARENT = "AAAA1111"
+PARENT = "AAAA2345"
 URL = "https://papers.example/paper.pdf"
 PDF_BYTES = b"%PDF-1.7\nfake\n%%EOF\n"
 PDF_SHA = hashlib.sha256(PDF_BYTES).hexdigest()
@@ -42,8 +42,8 @@ def _timeout() -> JavaScriptResult:
 
 
 NO_ATTACHMENTS = _ok({"attachments": []})
-HAS_PDF = _ok({"attachments": [{"key": "PDF00001", "linkMode": 2, "contentType": "application/pdf"}]})
-HAS_HTML = _ok({"attachments": [{"key": "HTML0001", "linkMode": 1, "contentType": "text/html"}]})
+HAS_PDF = _ok({"attachments": [{"key": "PDF22222", "linkMode": 2, "contentType": "application/pdf"}]})
+HAS_HTML = _ok({"attachments": [{"key": "HTML2345", "linkMode": 1, "contentType": "text/html"}]})
 
 
 class FakeFetch:
@@ -153,7 +153,7 @@ def test_existing_pdf_is_refused_before_downloading() -> None:
 
     assert result.ok is False
     assert result.outcome == "refused_existing_pdf"
-    assert result.existing_pdfs == [{"key": "PDF00001", "link_mode": "linked_file", "content_type": "application/pdf"}]
+    assert result.existing_pdfs == [{"key": "PDF22222", "link_mode": "linked_file", "content_type": "application/pdf"}]
     assert "--allow-additional" in result.message
     assert fetch.calls == []
     assert bridge.call_count == 1
@@ -170,7 +170,7 @@ def test_allow_additional_proceeds_despite_existing_pdf(tmp_path: Path) -> None:
 
 
 def test_pdf_added_between_precheck_and_import_is_refused_in_script() -> None:
-    raced = _ok({"refused": True, "attachments": [{"key": "PDF00001", "linkMode": 0, "contentType": "application/pdf"}]})
+    raced = _ok({"refused": True, "attachments": [{"key": "PDF22222", "linkMode": 0, "contentType": "application/pdf"}]})
 
     result, _, fetch = _attach([NO_ATTACHMENTS, raced])
 
@@ -422,7 +422,7 @@ def test_with_pdf_url_step_outcome_becomes_pdf_outcome(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "import_result",
     [
-        DoiImportResult(ok=True, doi="10.1000/example", outcome="ambiguous", item_keys=["NEWITEM1", "NEWITEM2"]),
+        DoiImportResult(ok=True, doi="10.1000/example", outcome="ambiguous", item_keys=["NEWITEM9", "NEWITEM2"]),
     ],
     ids=["ambiguous"],
 )
@@ -439,30 +439,30 @@ def test_with_pdf_needs_a_certain_key(tmp_path: Path, import_result: DoiImportRe
 
 
 def test_with_pdf_runs_for_an_item_already_in_the_library(tmp_path: Path) -> None:
-    rc, report, find_mock, _ = _import_with_pdf(tmp_path, extra_args=["--with-pdf"], existing_key="OLDITEM1")
+    rc, report, find_mock, _ = _import_with_pdf(tmp_path, extra_args=["--with-pdf"], existing_key="PREVITM2")
 
     assert rc == 0
     assert report["status"] == "already_in_library"
-    assert report["key"] == "OLDITEM1"
+    assert report["key"] == "PREVITM2"
     assert report["key_source"] == "already_in_library"
-    assert find_mock.call_args.args == ("OLDITEM1",)
+    assert find_mock.call_args.args == ("PREVITM2",)
 
 
 def test_already_in_library_output_is_unchanged_without_with_pdf(tmp_path: Path) -> None:
-    rc, report, _, _ = _import_with_pdf(tmp_path, extra_args=[], existing_key="OLDITEM1")
+    rc, report, _, _ = _import_with_pdf(tmp_path, extra_args=[], existing_key="PREVITM2")
 
     assert rc == 0
     assert report == {
         "status": "already_in_library",
         "doi": "10.1000/example",
-        "key": "OLDITEM1",
+        "key": "PREVITM2",
         "duplicate_check": {"source": "debug_bridge", "live": True},
     }
 
 
 def test_with_pdf_skips_an_item_that_already_has_a_pdf(tmp_path: Path) -> None:
     rc, report, find_mock, _ = _import_with_pdf(
-        tmp_path, extra_args=["--with-pdf"], existing_key="OLDITEM1", attachments=HAS_PDF
+        tmp_path, extra_args=["--with-pdf"], existing_key="PREVITM2", attachments=HAS_PDF
     )
 
     assert rc == 0

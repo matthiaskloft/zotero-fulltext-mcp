@@ -954,8 +954,9 @@ answer. Choose **Always Allow**; a key from **Allow** works for one write only a
 The key is stored per Zotero instance (by its `Zotero-Server-ID`) in
 `%LOCALAPPDATA%\zotero-fulltext-mcp\local-api-keys.json` on Windows (not the roaming
 `%APPDATA%`, so a roaming profile never copies it to other machines; a key file that a
-development build before 0.18.0 left in `%APPDATA%` is still read, and the next `authorize` or
-`forget` moves its keys over; an unreadable one is ignored with a warning naming it),
+development build before 0.18.0 left in `%APPDATA%` is still read, and the next `forget` or an
+`authorize` that ends with an Always Allow key moves its keys over; an unreadable one is ignored
+with a warning naming it),
 `~/Library/Application Support/zotero-fulltext-mcp/` on macOS and
 `$XDG_CONFIG_HOME/zotero-fulltext-mcp/` (default `~/.config`) elsewhere, or in the file named by
 `ZOTERO_LOCAL_API_KEY_FILE`. It is never printed. `forget` deletes the stored key; Zotero keeps

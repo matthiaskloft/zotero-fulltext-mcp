@@ -200,6 +200,70 @@ class TestWindowsKeyFileLocation:
         assert not roaming.exists() and writes.stored_key(SERVER_ID) is None
         assert writes.stored_key("otherserver1") == "OTHER"
 
+    @staticmethod
+    def _lock(monkeypatch: pytest.MonkeyPatch, roaming: Path, *, rewrite: bool) -> None:
+        """Make the roaming file undeletable and, unless ``rewrite``, unwritable too."""
+        unlink, write_text = Path.unlink, Path.write_text
+
+        def locked_unlink(self: Path, missing_ok: bool = False) -> None:
+            if self == roaming:
+                raise PermissionError("in use")
+            unlink(self, missing_ok=missing_ok)
+
+        def locked_write(self: Path, *args: Any, **kwargs: Any) -> int:
+            if self == roaming and not rewrite:
+                raise PermissionError("read-only")
+            return write_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", locked_unlink)
+        monkeypatch.setattr(Path, "write_text", locked_write)
+
+    def test_forget_works_when_the_roaming_file_cannot_be_removed(
+        self, windows: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        roaming, local = windows
+        writes._save_keys(roaming, {SERVER_ID: {"key": KEY}, "otherserver1": {"key": "OTHER"}})
+        self._lock(monkeypatch, roaming, rewrite=True)
+        warnings: list[str] = []
+        assert writes.forget_key(SERVER_ID, warnings=warnings)
+        assert writes.stored_key(SERVER_ID) is None and writes.stored_key("otherserver1") == "OTHER"
+        assert roaming.is_file() and writes.stored_key(SERVER_ID, roaming) is None
+        assert len(warnings) == 1 and str(roaming) in warnings[0]
+
+    def test_the_forget_warning_does_not_claim_a_key_it_did_not_find(
+        self, windows: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        roaming, local = windows
+        writes._save_keys(roaming, {"otherserver1": {"key": "OTHER"}})
+        writes._save_keys(local, {SERVER_ID: {"key": KEY}})
+        self._lock(monkeypatch, roaming, rewrite=False)
+        warnings: list[str] = []
+        assert writes.forget_key(SERVER_ID, warnings=warnings)
+        assert writes.stored_key(SERVER_ID) is None
+        assert len(warnings) == 1 and str(roaming) in warnings[0] and "taken out" not in warnings[0]
+
+    def test_forget_says_so_when_the_key_stays_in_the_roaming_file(
+        self, windows: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        roaming, local = windows
+        writes._save_keys(roaming, {SERVER_ID: {"key": KEY}})
+        self._lock(monkeypatch, roaming, rewrite=False)
+        with pytest.raises(writes.LocalApiWriteError, match="still") as raised:
+            writes.forget_key(SERVER_ID)
+        assert str(roaming) in str(raised.value)
+        assert writes.stored_key(SERVER_ID, local) is None  # gone from the local file all the same
+
+    def test_cli_forget_reports_the_roaming_file_it_could_not_remove(
+        self, windows: tuple[Path, Path], zotero: tuple[Fake, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        roaming, _ = windows
+        writes._save_keys(roaming, {SERVER_ID: {"key": KEY}})
+        self._lock(monkeypatch, roaming, rewrite=True)
+        rc, out = TestCli()._run("forget", "--endpoint", zotero[1], "--json")
+        payload = json.loads(out)
+        assert rc == 0 and payload["forgotten"] is True
+        assert any(str(roaming) in warning for warning in payload["warnings"])
+
     def test_the_override_is_used_as_is(self, windows: tuple[Path, Path], tmp_path: Path,
                                         monkeypatch: pytest.MonkeyPatch) -> None:
         roaming, _ = windows
@@ -236,11 +300,12 @@ class TestLocalOnly:
         result = writes.authorize("http://192.168.1.20:23119/api")
         assert result.outcome == "unavailable" and "refusing" in result.message
 
-    def test_item_keys_are_one_path_segment(self, zotero: tuple[Fake, str]) -> None:
+    def test_a_path_is_not_an_item_key(self, zotero: tuple[Fake, str]) -> None:
         fake, writer = _writer(zotero)
-        with pytest.raises(writes.LocalApiWriteError):
+        sent = len(fake.requests)
+        with pytest.raises(writes.LocalApiWriteError, match="not a Zotero item key"):
             writer.trash_item("../../x?y", 1)
-        assert fake.requests[-1][1] == "/api/users/0/items/..%2F..%2Fx%3Fy"
+        assert len(fake.requests) == sent
 
 
 class TestAuthorize:
@@ -281,6 +346,28 @@ class TestAuthorize:
         fake.root_status = 403
         assert writes.authorize(endpoint).outcome == "unavailable"
         assert [r[0] for r in fake.requests] == ["GET"]
+
+    def test_an_unreadable_key_file_is_refused_before_asking(self, zotero: tuple[Fake, str]) -> None:
+        fake, endpoint = zotero
+        fake.on("POST", "/api/local/authorize", _grant(True))
+        writes.key_file_path().write_text("{not json", encoding="utf-8")
+        result = writes.authorize(endpoint)
+        assert result.outcome == "unavailable" and str(writes.key_file_path()) in result.message
+        assert not [r for r in fake.requests if r[1] == "/api/local/authorize"]
+
+    def test_a_key_that_cannot_be_saved_is_reported_not_raised(
+        self, zotero: tuple[Fake, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake, endpoint = zotero
+        fake.on("POST", "/api/local/authorize", _grant(True))
+
+        def disk_full(*args: Any, **kwargs: Any) -> Any:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(writes.tempfile, "mkstemp", disk_full)
+        result = writes.authorize(endpoint)
+        assert not result.ok and "not" in result.message and str(writes.key_file_path()) in result.message
+        assert KEY not in result.message
 
     def test_no_answer_explains_the_open_dialog(self, zotero: tuple[Fake, str]) -> None:
         _, endpoint = zotero
@@ -423,6 +510,18 @@ class TestPatchAndTrash:
         _, _, headers, body = fake.requests[-1]
         assert body == {"deleted": True} and headers["if-unmodified-since-version"] == "11"
 
+    @pytest.mark.parametrize("key", [".", "..", "", "ABCD/234", "%2e%2e"])
+    def test_a_key_that_is_not_an_item_key_is_refused_unsent(self, zotero: tuple[Fake, str], key: str) -> None:
+        fake, writer = _writer(zotero)
+        sent = len(fake.requests)
+        for write in (lambda: writer.trash_item(key, 1), lambda: writer.erase_item(key, 1),
+                      lambda: writer.upload_attachment_file(key, b"x", "a.pdf", md5="0", mtime_ms=0,
+                                                            content_type="application/pdf")):
+            with pytest.raises(writes.LocalApiWriteError, match="not a Zotero item key") as raised:
+                write()
+            assert raised.value.outcome == writes.NOT_APPLIED
+        assert len(fake.requests) == sent
+
     def test_stale_version_is_not_applied(self, zotero: tuple[Fake, str]) -> None:
         fake, writer = _writer(zotero)
         fake.on("PATCH", "/api/users/0/items/ITEMKEY2", lambda h, b: (412, "modified since", {}))
@@ -458,6 +557,23 @@ class TestCli:
         rc, out = self._run("forget", "--endpoint", endpoint, "--json")
         assert rc == 0 and json.loads(out)["forgotten"] is True
         assert writes.stored_key(SERVER_ID) is None
+
+    def test_authorize_with_an_unreadable_key_file_exits_one_without_asking(
+        self, zotero: tuple[Fake, str]
+    ) -> None:
+        fake, endpoint = zotero
+        fake.on("POST", "/api/local/authorize", _grant(True))
+        writes.key_file_path().write_text("{not json", encoding="utf-8")
+        rc, out = self._run("authorize", "--endpoint", endpoint, "--json")
+        assert rc == 1 and str(writes.key_file_path()) in json.loads(out)["message"]
+        assert not [r for r in fake.requests if r[1] == "/api/local/authorize"]
+
+    def test_authorize_reports_a_key_store_error(self, zotero: tuple[Fake, str]) -> None:
+        _, endpoint = zotero
+        failure = writes.LocalApiWriteError("cannot write the local API key file X", outcome=writes.NOT_APPLIED)
+        with patch.object(writes, "authorize", side_effect=failure):
+            rc, out = self._run("authorize", "--endpoint", endpoint, "--json")
+        assert rc == 1 and "cannot write" in json.loads(out)["error"]
 
     def test_denied_authorize_exits_one(self, zotero: tuple[Fake, str]) -> None:
         fake, endpoint = zotero

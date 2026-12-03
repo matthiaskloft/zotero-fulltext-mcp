@@ -342,18 +342,32 @@ All notable changes to this project are documented here. Format loosely follows
   a loopback address, so the write key is never sent to another host (see Changed).
 - Malformed input from a URL, a redirect or a record is refused instead of raising an exception:
   a redirect `Location` that is not a valid URL (`link-pdf --url`, `import-doi`); a host name
-  with an empty or over-long label, which the resolver could not encode; and a doi.org record
-  nested too deeply to parse (treated as no record). In `zotero-write apply` through the local
-  API (new in this release), an unexpected error in one row keeps the results of earlier rows:
-  the run stops as after a write that got no answer, with an `UNKNOWN` line for that row and
-  `NOT RUN` for the rest.
-- Item keys in local API URLs, reads as well as writes, are percent-encoded as one path segment.
+  with an empty or over-long label, which the resolver could not encode; a doi.org record
+  nested too deeply to parse (treated as no record); and a doi.org record whose `charset` names
+  a codec that cannot decode it (such as `undefined` or `punycode`). In `zotero-write apply`
+  through the local API (new in this release), an unexpected error in one row keeps the results
+  of earlier rows: the run stops as after a write that got no answer, with an `UNKNOWN` line for
+  that row (naming any item it had created) and `NOT RUN` for the rest, and the instructions name
+  the row that stopped instead of saying the plan was applied.
+- Item keys are checked against Zotero's key shape (eight characters from
+  `23456789ABCDEFGHIJKLMNPQRSTUVWXYZ`): `zotero-write validate` and `apply` refuse a plan whose
+  `zotero_parent_key` or `zotero_attachment_key` is anything else (such as `..` or an empty key),
+  and no local API request is built with such a key; reads report the item as not found, writes
+  as not applied. Valid keys are still percent-encoded as one path segment.
+- `zotero-local-api authorize` reads the key file before it asks Zotero, and refuses with a
+  message naming the file when it cannot be read, so a granted key is not lost to a key file
+  that cannot be read. A key Zotero granted that then cannot be written to the file is reported
+  as not stored, with the file's name, instead of ending in a traceback.
 - On Windows the local API write key is stored in `%LOCALAPPDATA%\zotero-fulltext-mcp\` instead
   of the roaming `%APPDATA%`, which roaming profiles copy to other machines;
   `ZOTERO_LOCAL_API_KEY_FILE` still overrides both. Only development builds before this release
-  kept a key file in `%APPDATA%`: it is still read, and the next `authorize` or `forget` moves
-  its keys over (read-only commands such as `check-setup` and `zotero-local-api status` move
-  nothing). An unreadable file there is ignored with a warning that names it.
+  kept a key file in `%APPDATA%`: it is still read, and its keys are moved over by the next
+  `forget` or by an `authorize` that ends with a key granted through Always Allow (a denied or
+  failed `authorize` and read-only commands such as `check-setup` and `zotero-local-api status`
+  move nothing). An unreadable file there is ignored with a warning that names it. When the old
+  file cannot be deleted, `forget` still removes the key, from it as well, and warns with the
+  file's name; when it can be neither deleted nor rewritten, `forget` fails with a message that
+  the key is still used from that file until it is deleted.
 
 ## [0.17.0] - 2026-11-24
 

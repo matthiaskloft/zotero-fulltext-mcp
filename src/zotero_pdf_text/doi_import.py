@@ -212,7 +212,7 @@ def fetch_doi_record(
         raise _Refused(f"doi.org has no metadata record for {doi} (it answered with a web page)", no_record=True)
     try:
         text = body.decode(charset)
-    except (LookupError, UnicodeDecodeError) as exc:
+    except (LookupError, ValueError) as exc:  # ValueError: UnicodeError, also a NUL in the charset
         raise _Refused(f"the record from doi.org is not valid {charset} text") from exc
     return DoiRecord(text=text, content_type=content_type)
 

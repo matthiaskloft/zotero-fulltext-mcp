@@ -59,13 +59,13 @@ class FakeZotero:
         self.selected: dict[str, Any] = {"libraryID": 1, "libraryName": "My Library", "libraryEditable": True,
                                          "editable": True, "id": None, "name": "My Library", "targets": TARGETS}
         self.import_status = 201
-        self.import_body: Any = [{"key": "NEWITEM1", "version": 5, "itemType": "journalArticle",
+        self.import_body: Any = [{"key": "NEWITEM9", "version": 5, "itemType": "journalArticle",
                                   "title": "DBpedia", "DOI": CROSSREF_DOI}]
         self.import_delay = 0.0
         self.update_status = 200
         self.update_delay = 0.0
         self.selected_delay = 0.0
-        self.local_items: dict[str, int] = {"NEWITEM1": 200}
+        self.local_items: dict[str, int] = {"NEWITEM9": 200}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -172,7 +172,7 @@ def test_a_datacite_record_with_a_csl_type_would_be_read_as_csl() -> None:
 def test_imports_into_the_selected_library_with_zoteros_answer(zotero: FakeZotero) -> None:
     result = zotero.run()
 
-    assert (result.ok, result.outcome, result.item_key, result.translator) == (True, "imported", "NEWITEM1", CROSSREF)
+    assert (result.ok, result.outcome, result.item_key, result.translator) == (True, "imported", "NEWITEM9", CROSSREF)
     assert result.save_target == {"library": "My Library", "collection": None, "library_confirmed": True}
     [selected] = zotero.posts("/connector/getSelectedCollection")
     assert selected["body"] == b"{}"
@@ -237,7 +237,7 @@ def test_a_failed_collection_move_keeps_the_item_and_says_so(zotero: FakeZotero)
     zotero.update_status = 400
     result = zotero.run(collection="Unique")
 
-    assert (result.ok, result.outcome, result.item_key) == (False, "imported", "NEWITEM1")
+    assert (result.ok, result.outcome, result.item_key) == (False, "imported", "NEWITEM9")
     assert result.save_target["collection_applied"] is False
     assert "do not rerun" in result.message
     assert len(zotero.posts("/connector/import")) == 1
@@ -296,39 +296,39 @@ def test_the_import_post_being_refused_is_unwritten(zotero: FakeZotero) -> None:
 
 
 def test_items_without_the_doi_are_an_error_not_a_success(zotero: FakeZotero) -> None:
-    zotero.import_body = [{"key": "OTHER001", "itemType": "journalArticle", "DOI": "10.1000/other"}]
+    zotero.import_body = [{"key": "XTHER234", "itemType": "journalArticle", "DOI": "10.1000/other"}]
     result = zotero.run()
 
-    assert (result.ok, result.outcome, result.item_keys) == (False, "error", ["OTHER001"])
+    assert (result.ok, result.outcome, result.item_keys) == (False, "error", ["XTHER234"])
     assert "do not rerun" in result.message
 
 
 def test_the_doi_matches_case_insensitively_and_in_extra(zotero: FakeZotero) -> None:
     zotero.import_body = [
-        {"key": "NOTE0001", "itemType": "note", "parentItem": "NEWITEM1"},
-        {"key": "NEWITEM1", "itemType": "preprint", "DOI": "10.48550/ARXIV.1706.03762"},
+        {"key": "NTE23456", "itemType": "note", "parentItem": "NEWITEM9"},
+        {"key": "NEWITEM9", "itemType": "preprint", "DOI": "10.48550/ARXIV.1706.03762"},
     ]
-    zotero.local_items = {"NEWITEM1": 200}
+    zotero.local_items = {"NEWITEM9": 200}
     result = zotero.run("10.48550/arXiv.1706.03762", "datacite_10.48550_arXiv.1706.03762.json")
-    assert (result.outcome, result.item_key, result.translator) == ("imported", "NEWITEM1", DATACITE)
+    assert (result.outcome, result.item_key, result.translator) == ("imported", "NEWITEM9", DATACITE)
 
-    zotero.import_body = [{"key": "NEWITEM1", "itemType": "book", "extra": "DOI: 10.2788/14231"}]
-    assert zotero.run("10.2788/14231", "csl_10.2788_14231.json").item_key == "NEWITEM1"
+    zotero.import_body = [{"key": "NEWITEM9", "itemType": "book", "extra": "DOI: 10.2788/14231"}]
+    assert zotero.run("10.2788/14231", "csl_10.2788_14231.json").item_key == "NEWITEM9"
 
 
 def test_several_items_with_the_doi_are_ambiguous(zotero: FakeZotero) -> None:
-    zotero.import_body = [{"key": k, "itemType": "journalArticle", "DOI": CROSSREF_DOI} for k in ("A1111111", "B2222222")]
-    zotero.local_items = {"A1111111": 200, "B2222222": 200}
+    zotero.import_body = [{"key": k, "itemType": "journalArticle", "DOI": CROSSREF_DOI} for k in ("A2222222", "B2222222")]
+    zotero.local_items = {"A2222222": 200, "B2222222": 200}
     result = zotero.run()
-    assert (result.ok, result.outcome, result.item_key, result.item_keys) == (True, "ambiguous", "", ["A1111111", "B2222222"])
+    assert (result.ok, result.outcome, result.item_key, result.item_keys) == (True, "ambiguous", "", ["A2222222", "B2222222"])
     assert result.save_target["library_confirmed"] is True
 
 
 def test_ambiguous_items_outside_my_library_are_an_error(zotero: FakeZotero) -> None:
-    zotero.import_body = [{"key": k, "itemType": "journalArticle", "DOI": CROSSREF_DOI} for k in ("A1111111", "B2222222")]
+    zotero.import_body = [{"key": k, "itemType": "journalArticle", "DOI": CROSSREF_DOI} for k in ("A2222222", "B2222222")]
     zotero.local_items = {}
     result = zotero.run()
-    assert (result.ok, result.outcome) == (False, "error") and "A1111111" in result.error
+    assert (result.ok, result.outcome) == (False, "error") and "A2222222" in result.error
 
 
 @pytest.mark.parametrize("case,no_record", [
@@ -505,12 +505,25 @@ def test_fetch_refuses_a_redirect_to_this_machine_or_its_network(location, dns, 
     (_Answer(404), "does not know"),
     (_Answer(200, b"<html></html>", "text/html; charset=utf-8"), "web page"),
     (_Answer(200, b"x" * (doi_import.MAX_RECORD_BYTES + 1), "application/json"), "larger than"),
+    # Codecs that raise a plain UnicodeError or ValueError, neither a LookupError nor a decode error.
+    (_Answer(200, b'{"a": 1}', "application/json; charset=undefined"), "not valid"),
+    (_Answer(200, b'{"a": 1}', "application/json; charset=punycode"), "not valid"),
+    (_Answer(200, b'{"a": 1}', "application/json; charset=utf-8\x00"), "not valid"),
 ])
 def test_fetch_failures_are_refusals(answer, error) -> None:
     web = _DoiWeb()
     web.answer("/10.1000/x", answer)
     with pytest.raises(doi_import._Refused, match=error):
         web.fetch("10.1000/x")
+
+
+def test_a_record_in_an_unusable_charset_is_refused_unwritten(zotero: FakeZotero) -> None:
+    web = _DoiWeb()
+    web.answer("/" + CROSSREF_DOI, _Answer(200, b'{"a": 1}', "application/json; charset=undefined"))
+    result = import_doi(CROSSREF_DOI, connector_endpoint=zotero.endpoint,
+                        local_api_endpoint=zotero.endpoint + "/api", fetch=web.fetch)
+    assert result.outcome == "refused" and "not valid" in result.error
+    assert not zotero.posts("/connector/import")
 
 
 def test_an_odd_record_type_is_no_translator_not_a_crash() -> None:
@@ -522,7 +535,7 @@ def test_a_collection_move_without_an_answer_may_have_happened(zotero: FakeZoter
     with patch.object(doi_import, "CONNECTOR_TIMEOUT_SECONDS", 0.2):
         result = zotero.run(collection="Unique")
 
-    assert (result.ok, result.outcome, result.item_key) == (False, "imported", "NEWITEM1")
+    assert (result.ok, result.outcome, result.item_key) == (False, "imported", "NEWITEM9")
     assert result.save_target["collection_applied"] is None
     assert "may or may not" in result.message
 

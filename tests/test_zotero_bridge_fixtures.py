@@ -82,7 +82,7 @@ def test_find_pdf_fixture_key_is_the_single_pdf_check_pdf_saw_afterwards() -> No
 # JavaScript level: the generated find-pdf script in Node against a fake Zotero
 # ---------------------------------------------------------------------------
 
-PARENT, STORED, LINKED, OTHER = "AAAA1111", "BBBB2222", "CCCC3333", "DDDD4444"
+PARENT, STORED, LINKED, OTHER = "AAAA2345", "BBBB2222", "CCCC3333", "DDDD4444"
 DOWNLOAD_MS = 3000
 PDF = {"key": STORED, "linkMode": 1, "contentType": "application/pdf", "path": "/fake/storage/BBBB2222/paper.pdf"}
 

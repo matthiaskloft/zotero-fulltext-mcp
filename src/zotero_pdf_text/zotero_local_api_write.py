@@ -45,8 +45,7 @@ AUTHORIZE_COMMAND = "zotero-pdf-text zotero-local-api authorize"
 AUTHORIZE_TIMEOUT_SECONDS = 300
 WRITE_TIMEOUT_SECONDS = 60
 MAX_WRITE_OBJECTS = 50  # Zotero refuses larger batches with 413
-# Zotero.Utilities.isValidObjectKey: eight characters from this alphabet.
-_KEY_ALPHABET = "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ"
+_KEY_ALPHABET = zotero_local_api.ITEM_KEY_CHARS
 
 NOT_APPLIED = "not_applied"
 UNKNOWN = "unknown"
@@ -134,25 +133,39 @@ def _legacy_keys() -> tuple[Path | None, dict[str, dict[str, Any]]]:
         return None, {}
 
 
-def _writable_key_file() -> Path:
-    """`key_file_path`, after moving the keys of a roaming key file into it (its own keys win).
+def _move_legacy_keys() -> tuple[Path, Path | None, OSError | None]:
+    """Move the keys of a roaming key file into `key_file_path` (its own keys win).
 
-    Only writes move the file; reads use the roaming keys where they are. The keys are copied
-    first, then the roaming file is removed, so a failure leaves them readable in one of the two
-    places.
+    Returns the key file and, when the roaming file was copied but could not be removed, that
+    file and the error. The keys are copied first, then the roaming file is removed, so a failure
+    leaves them readable in one of the two places.
+
+    Not guarded across processes: one that read the roaming file just before another moved it
+    and forgot a key can write that key back. Both need two commands racing on an old file.
     """
     path = key_file_path()
     legacy, keys = _legacy_keys()
     if legacy is None:
-        return path
+        return path, None, None
     _save_keys(path, {**keys, **_load_keys(path)})
     try:
         legacy.unlink(missing_ok=True)  # another process may have moved it in between
     except OSError as exc:
+        return path, legacy, exc
+    return path, None, None
+
+
+def _writable_key_file() -> Path:
+    """`key_file_path`, after moving the keys of a roaming key file into it.
+
+    Only writes move the file; reads use the roaming keys where they are.
+    """
+    path, legacy, error = _move_legacy_keys()
+    if legacy is not None:
         raise LocalApiWriteError(
-            f"copied the local API keys to {path} but could not remove the roaming copy {legacy}: {exc}",
+            f"copied the local API keys to {path} but could not remove the roaming copy {legacy}: {error}",
             outcome=NOT_APPLIED,
-        ) from exc
+        ) from error
     return path
 
 
@@ -169,8 +182,11 @@ def _load_keys(path: Path) -> dict[str, dict[str, Any]]:
 
 def _save_keys(path: Path, keys: dict[str, dict[str, Any]]) -> None:
     """Write atomically, readable by the owner only on POSIX (Windows keeps LOCALAPPDATA per user)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".local-api-keys-", dir=path.parent)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".local-api-keys-", dir=path.parent)
+    except OSError as exc:
+        raise LocalApiWriteError(f"cannot write the local API key file {path}: {exc}", outcome=NOT_APPLIED) from exc
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump({"keys": keys}, handle, indent=2, sort_keys=True)
@@ -178,8 +194,11 @@ def _save_keys(path: Path, keys: dict[str, dict[str, Any]]) -> None:
         if os.name == "posix":
             os.chmod(tmp, 0o600)
         os.replace(tmp, path)
-    except BaseException:
+    except BaseException as exc:
         Path(tmp).unlink(missing_ok=True)
+        if isinstance(exc, OSError):
+            raise LocalApiWriteError(f"cannot write the local API key file {path}: {exc}",
+                                     outcome=NOT_APPLIED) from exc
         raise
 
 
@@ -205,13 +224,48 @@ def store_key(server_id: str, key: str, zotero_version: str | None, path: Path |
     _save_keys(path, keys)
 
 
-def forget_key(server_id: str, path: Path | None = None) -> bool:
-    path = path or _writable_key_file()
+def forget_key(server_id: str, path: Path | None = None, *, warnings: list[str] | None = None) -> bool:
+    """Remove the key stored for ``server_id``; whether one was stored.
+
+    Without ``path`` the roaming key file is moved first (`_move_legacy_keys`). When it cannot
+    be removed, the key is still taken out of it, and ``warnings`` gets a line naming the file;
+    when it can neither be removed nor rewritten, `LocalApiWriteError` says the key is still used.
+    """
+    if path is not None:
+        legacy, move_error = None, None
+    else:
+        path, legacy, move_error = _move_legacy_keys()
     keys = _load_keys(path)
-    if keys.pop(server_id, None) is None:
-        return False
-    _save_keys(path, keys)
-    return True
+    forgotten = keys.pop(server_id, None) is not None
+    if forgotten:
+        _save_keys(path, keys)
+    if legacy is None:
+        return forgotten
+    try:
+        legacy_keys = _load_keys(legacy)
+    except LocalApiWriteError:  # unreadable now: reads ignore it, so the key is not used from it
+        legacy_keys = {}
+    taken_out = legacy_keys.pop(server_id, None) is not None
+    try:
+        if taken_out:
+            # In place: a file that cannot be removed may still be writable, and a torn write
+            # leaves an unreadable file, which is ignored.
+            legacy.write_text(json.dumps({"keys": legacy_keys}, indent=2, sort_keys=True) + "\n",
+                              encoding="utf-8")
+            forgotten = True
+    except OSError as exc:
+        raise LocalApiWriteError(
+            f"removed the key from {path}, but it is still stored in the old roaming key file {legacy}, "
+            f"which could be neither removed ({move_error}) nor rewritten ({exc}); it is still used "
+            "until you delete that file",
+            outcome=NOT_APPLIED,
+        ) from exc
+    message = (f"could not remove the old roaming key file {legacy} ({move_error}); its keys were copied "
+               f"to {path}{' and this key was taken out of it' if taken_out else ''}. Delete that file.")
+    logger.warning("%s", message)
+    if warnings is not None:
+        warnings.append(message)
+    return forgotten
 
 
 # ---------------------------------------------------------------------------
@@ -257,7 +311,12 @@ def _send(
     )
 
 
-_quoted = zotero_local_api.quoted_key
+def _quoted(key: str) -> str:
+    """`zotero_local_api.quoted_key` for a write: a key that is not one is refused, nothing sent."""
+    try:
+        return zotero_local_api.quoted_key(key)
+    except zotero_local_api.LocalApiItemNotFound as exc:
+        raise LocalApiWriteError(str(exc), outcome=NOT_APPLIED, keys=[key]) from exc
 
 
 def _text(body: bytes) -> str:
@@ -303,6 +362,11 @@ def authorize(
     path = key_file or key_file_path()
     if not zotero_local_api.is_loopback_endpoint(endpoint):
         return AuthorizeResult("unavailable", _NOT_LOOPBACK.format(endpoint=endpoint), key_file=str(path))
+    try:  # a key granted now must not be lost to a key file that cannot be read
+        _load_keys(path)
+    except LocalApiWriteError as exc:
+        return AuthorizeResult("unavailable", f"{exc}. Fix or delete that file, then run `{AUTHORIZE_COMMAND}` "
+                               "again; Zotero was not asked.", key_file=str(path))
     caps = zotero_local_api.probe(endpoint)
     if not caps.enabled:
         return AuthorizeResult("unavailable", caps.error or "Zotero's local API is not enabled",
@@ -356,10 +420,16 @@ def authorize(
         )
     note = ""
     try:
-        store_key(caps.server_id, key, caps.zotero_version, key_file)  # None: the default, after a move
-    except LocalApiWriteError as exc:  # the roaming file could not be moved: keep the granted key anyway
-        store_key(caps.server_id, key, caps.zotero_version, path)
-        note = f" ({exc})"
+        try:
+            store_key(caps.server_id, key, caps.zotero_version, key_file)  # None: the default, after a move
+        except LocalApiWriteError as exc:  # e.g. the roaming file could not be moved: keep the key anyway
+            store_key(caps.server_id, key, caps.zotero_version, path)
+            note = f" ({exc})"
+    except LocalApiWriteError as exc:
+        return AuthorizeResult(
+            "unavailable", f"Zotero granted write access, but the key was not stored ({exc}). Fix {path}, then "
+            f"run `{AUTHORIZE_COMMAND}` again.", caps.zotero_version, caps.server_id, str(path),
+        )
     return AuthorizeResult(
         "authorized", f"Write access granted by Zotero {caps.zotero_version}; key stored in {path}{note}",
         caps.zotero_version, caps.server_id, str(path),

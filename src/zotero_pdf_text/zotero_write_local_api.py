@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -86,6 +85,7 @@ class LocalApiApplyResult:
     results: list[str] = field(default_factory=list)
     outcome_unknown: bool = False  # a write may have applied: check Zotero, never rerun blindly
     error: str = ""
+    unexpected_row: int = 0  # the row (from 1) an unexpected error stopped, else 0
 
 
 def _norm(value: object) -> str:
@@ -175,7 +175,7 @@ def _get_item(endpoint: str, key: str) -> dict[str, Any] | None:
     """The item's response JSON, or None when it does not exist."""
     try:
         entry = zotero_local_api._get_json(
-            endpoint, f"users/0/items/{urllib.parse.quote(key, safe='')}", None, _SCHEMA_TIMEOUT_SECONDS
+            endpoint, f"users/0/items/{zotero_local_api.quoted_key(key)}", None, _SCHEMA_TIMEOUT_SECONDS
         )
     except zotero_local_api.LocalApiItemNotFound:
         return None
@@ -225,6 +225,7 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
 
     for index, spec in enumerate(specs):
         operation = spec["operation"]
+        known_before = set(known)  # what the row adds is what it created
         try:
             if operation in CREATE_OPERATIONS:
                 parent_key = _create(spec, schema, writer, out.results, known, duplicate)
@@ -243,6 +244,8 @@ def apply_through_local_api(specs: list[dict[str, Any]], writer: LocalApiWriter)
                 message = (f"unexpected error ({type(exc).__name__}: {exc}); this row may be partly "
                            "applied. Check Zotero before applying this plan again.")
                 keys = []
+                out.unexpected_row = index + 1
+            keys = list(dict.fromkeys([*(key for key in known if key not in known_before), *keys]))
             out.outcome_unknown = True
             out.error = message
             out.results.append(f"UNKNOWN {operation}: {message} Keys involved: {', '.join(keys) or 'none'}")

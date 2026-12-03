@@ -76,7 +76,7 @@ def link_via_local_api(
     if not source.is_file():
         return result("error", ok=False, error=f"source file does not exist: {file_path}")
     try:
-        parent = _get(endpoint, f"users/0/items/{urllib.parse.quote(parent_key, safe='')}")
+        parent = _get(endpoint, f"users/0/items/{zotero_local_api.quoted_key(parent_key)}")
         existing = zotero_local_api.list_file_attachments(parent_key, endpoint)
     except zotero_local_api.LocalApiItemNotFound:
         return result("error", ok=False, error="parent item not found")

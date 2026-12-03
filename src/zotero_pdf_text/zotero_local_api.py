@@ -17,6 +17,7 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -114,8 +115,24 @@ def is_loopback_endpoint(endpoint: str) -> bool:
         return False
 
 
+# Zotero.Utilities.allowedKeyChars (zotero/utilities); isValidObjectKey takes exactly eight of them.
+ITEM_KEY_CHARS = "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ"
+_ITEM_KEY = re.compile(f"[{ITEM_KEY_CHARS}]{{8}}")
+
+
+def is_item_key(key: object) -> bool:
+    """Whether ``key`` has the shape of a Zotero item key."""
+    return isinstance(key, str) and _ITEM_KEY.fullmatch(key) is not None
+
+
 def quoted_key(key: str) -> str:
-    """An item key as one URL path segment."""
+    """An item key as one URL path segment.
+
+    Anything that is not a Zotero item key (``..``, an empty string, a path) raises
+    `LocalApiItemNotFound` before a request is built: no item can have it.
+    """
+    if not is_item_key(key):
+        raise LocalApiItemNotFound(f"{key!r} is not a Zotero item key (eight characters from {ITEM_KEY_CHARS})")
     return urllib.parse.quote(key, safe="")
 
 
@@ -230,7 +247,7 @@ def _child_attachments(parent_key: str, endpoint: str, library: str, timeout: fl
     the children of a trashed parent, which are not trashed themselves. Each child carries
     `deleted: true` only when it is in the trash itself.
     """
-    quoted = urllib.parse.quote(parent_key, safe="")
+    quoted = quoted_key(parent_key)
     _item_data(_get_json(endpoint, f"{library}/items/{quoted}", None, timeout))
     entries = _get_json(endpoint, f"{library}/items/{quoted}/children", {"includeTrashed": "1"}, timeout)
     if not isinstance(entries, list):
