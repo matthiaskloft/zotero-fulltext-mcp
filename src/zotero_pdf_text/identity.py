@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,8 @@ except Exception:  # pragma: no cover - exercised when dependency is absent
 
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Z0-9]+\b", re.IGNORECASE)
 YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
+# Quadratic over a long line of unterminated references: scan whole documents with
+# markdown_image_spans or replace_markdown_images, which match the same spans in linear time.
 MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 # A paper's own DOI stamp, author byline, and abstract normally land within the first page or two
@@ -49,9 +52,35 @@ def front_matter_fields(markdown: str) -> dict[str, str]:
         if separator and key.strip():
             value = value.strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
+                value = _yaml_unescape(value[1:-1]) if value[0] == '"' else value[1:-1]
             fields[key.strip()] = value
     return fields
+
+
+_YAML_ESCAPE_RE = re.compile(r"\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)", re.DOTALL)
+_YAML_SIMPLE_ESCAPES = {
+    "0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+    "e": "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": " ", "P": " ",
+}
+
+
+def _yaml_unescape(value: str) -> str:
+    """Decode the escapes of a YAML double-quoted scalar (as converter._yaml_escape writes them).
+
+    An escape YAML does not define (``\\U`` in a hand-written ``C:\\Users``) is kept as written
+    rather than refused.
+    """
+
+    def decode(match: re.Match[str]) -> str:
+        code = match.group(1)
+        if len(code) > 1:
+            try:
+                return chr(int(code[1:], 16))
+            except ValueError:  # beyond U+10FFFF
+                return match.group(0)
+        return _YAML_SIMPLE_ESCAPES.get(code, match.group(0))
+
+    return _YAML_ESCAPE_RE.sub(decode, value)
 
 
 def _evidence_window(text: str) -> str:
@@ -70,7 +99,43 @@ def strip_markdown_images(text: str) -> str:
     """
     if not text:
         return ""
-    return MARKDOWN_IMAGE_RE.sub(" ", text)
+    return replace_markdown_images(text, " ")
+
+
+def markdown_image_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Yield the spans ``MARKDOWN_IMAGE_RE.finditer`` matches, in linear time.
+
+    The regex retries at every ``![``, and each attempt reads on to the next ``)``, so a long line
+    of unterminated references costs quadratic time. Here the alt text ends at the first ``]``
+    and the destination at the next ``)``, as in the regex, but a failed attempt skips every
+    ``![`` that would fail the same way, and a missing ``]`` or ``)`` ends the search.
+    """
+    pos = 0
+    while (start := text.find("![", pos)) != -1:
+        alt_end = text.find("]", start + 2)
+        if alt_end == -1:
+            return
+        if not text.startswith("(", alt_end + 1):
+            pos = alt_end
+            continue
+        close = text.find(")", alt_end + 2)
+        if close == -1:
+            return
+        yield start, close + 1
+        pos = close + 1
+
+
+def replace_markdown_images(text: str, replacement: str) -> str:
+    """``MARKDOWN_IMAGE_RE.sub(replacement, text)``, in linear time (see markdown_image_spans)."""
+    parts: list[str] = []
+    pos = 0
+    for start, end in markdown_image_spans(text):
+        parts += [text[pos:start], replacement]
+        pos = end
+    if not parts:
+        return text
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 def normalize_text(value: str | None) -> str:
@@ -235,16 +300,47 @@ def resolve_attachment_paths(zotero_path: str | None, linked_root: Path) -> list
     against `linked_root`, i.e. `config.linked_attachments`) and absolute paths. `zotero_path`
     reflects whatever OS Zotero itself ran on when the attachment was linked, not the OS this tool
     happens to run on -- both a Windows drive-letter path and a POSIX absolute path are recognized
-    regardless of the current platform. Returns an empty list for `storage:`-relative paths or
-    anything else this tool does not attempt to resolve on disk.
+    regardless of the current platform. Returns an empty list for `storage:`-relative paths,
+    network paths outside `linked_root` (see `is_network_path`), or anything else this tool does
+    not attempt to resolve on disk.
     """
     zotero_path = zotero_path or ""
     if zotero_path.startswith("attachments:"):
         relative = zotero_path.split(":", 1)[1].replace("/", os.sep).replace("\\", os.sep)
-        return [linked_root / relative]
-    if re.match(r"^[A-Za-z]:[\\/]", zotero_path) or zotero_path.startswith("/"):
-        return [Path(zotero_path)]
-    return []
+        # An anchored `relative` replaces linked_root in the join, so check the joined path.
+        path = linked_root / relative
+    elif re.match(r"^[A-Za-z]:[\\/]", zotero_path) or zotero_path.startswith("/"):
+        path = Path(zotero_path)
+    else:
+        return []
+    if is_network_path(str(path)) and not is_within(path, linked_root):
+        return []
+    return [path]
+
+
+def is_network_path(path: str) -> bool:
+    """True for a path Windows reads as a network (UNC) or device path, decided from the string.
+
+    Any two leading separators of either kind qualify (``\\\\host\\share``, ``//host/share``,
+    ``/\\host``), and so does the NT object-namespace prefix ``\\??\\`` (``/??/UNC/host/...``),
+    which Windows passes through to the network redirector. Looking such a path up on Windows
+    connects to the named host and offers the user's credentials, so a path stored in Zotero in
+    this form is never looked up unless it lies under `linked_attachments`. The rule is applied on
+    every OS, so classification does not depend on where the tool runs.
+    """
+    head = path[:4].replace("/", "\\")
+    return head.startswith("\\\\") or head == "\\??\\"
+
+
+def is_within(path: Path, root: Path) -> bool:
+    """True if `path` is `root` or below it, compared lexically without touching the filesystem.
+
+    ``os.path.abspath`` only rewrites the string (``..`` included); it never resolves links or
+    asks the filesystem, so this is safe for network paths.
+    """
+    candidate = os.path.normcase(os.path.abspath(path))
+    base = os.path.normcase(os.path.abspath(root)).rstrip("\\/")
+    return candidate == base or candidate.startswith(base + os.sep)
 
 
 def safe_folder_id(logical_id: str) -> str:

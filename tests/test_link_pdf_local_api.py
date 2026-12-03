@@ -42,7 +42,7 @@ class FakeZotero:
 
     def _linked(self, content: bytes) -> str:
         self.counter += 1
-        linked = f"LINKED{self.counter:02d}"
+        linked = f"LINKED{'ABCDEFGHJK'[self.counter - 1]}2"  # LINKEDA2, LINKEDB2, ...: valid Zotero keys
         path = self.folder / f"Moved-{self.counter}.pdf"
         path.write_bytes(content)
         self.files[linked] = path
@@ -168,7 +168,7 @@ def test_upload_then_zotmoov_move_is_attached(zotero: tuple[FakeZotero, str], pd
     result, script = _link(bridge, pdf)
     script.assert_not_called()
     assert (result.ok, result.outcome, result.via, result.moved) == (True, "attached", "local_api", True)
-    assert (result.key, result.attachment_key) == ("LINKED01", "LINKED01")
+    assert (result.key, result.attachment_key) == ("LINKEDA2", "LINKEDA2")
     assert Path(result.path) == (fake.folder / "Moved-1.pdf").resolve()  # absolute, like debug-bridge
     [upload] = fake.uploads.values()
     assert upload["md5"] == hashlib.md5(pdf.read_bytes()).hexdigest()  # noqa: S324
@@ -189,7 +189,7 @@ def test_zotmoov_copy_is_attached_with_a_warning(zotero: tuple[FakeZotero, str],
     fake, bridge = zotero
     fake.zotmoov = "copy"
     result, _ = _link(bridge, pdf)
-    assert result.outcome == "attached" and result.key == "LINKED01" and "copy" in result.warning
+    assert result.outcome == "attached" and result.key == "LINKEDA2" and "copy" in result.warning
 
 
 def test_refused_bytes_roll_back_the_empty_attachment(zotero: tuple[FakeZotero, str], pdf: Path) -> None:
@@ -225,11 +225,11 @@ def test_missing_parent_and_source_are_errors_without_writes(zotero: tuple[FakeZ
 def test_without_write_access_debug_bridge_links(zotero: tuple[FakeZotero, str], pdf: Path) -> None:
     fake, bridge = zotero
     writes.forget_key(SERVER_ID)
-    bridged = JavaScriptResult(ok=True, result={"linked": True, "moved": True, "key": "BRIDGED1", "path": "/x.pdf"},
+    bridged = JavaScriptResult(ok=True, result={"linked": True, "moved": True, "key": "BRIDGED2", "path": "/x.pdf"},
                                error="", endpoint=bridge)
     with patch("zotero_pdf_text.bibtex.execute_javascript", return_value=bridged):
         result = link_local_pdf(PARENT, str(pdf), debug_bridge_endpoint=bridge)
-    assert (result.via, result.outcome, result.key) == ("debug_bridge", "attached", "BRIDGED1")
+    assert (result.via, result.outcome, result.key) == ("debug_bridge", "attached", "BRIDGED2")
     assert writes.AUTHORIZE_COMMAND in result.local_api_error and fake.uploads == {}
 
 
@@ -242,13 +242,13 @@ def test_local_api_can_be_turned_off(zotero: tuple[FakeZotero, str], pdf: Path) 
 
 def test_a_large_file_prefers_debug_bridge(zotero: tuple[FakeZotero, str], pdf: Path) -> None:
     fake, bridge = zotero
-    bridged = JavaScriptResult(ok=True, result={"linked": True, "moved": True, "key": "BRIDGED1", "path": "/x.pdf"},
+    bridged = JavaScriptResult(ok=True, result={"linked": True, "moved": True, "key": "BRIDGED2", "path": "/x.pdf"},
                                error="", endpoint=bridge)
     with patch("zotero_pdf_text.link_pdf_local_api.LARGE_FILE_BYTES", 10), \
             patch("zotero_pdf_text.bibtex.execute_javascript", return_value=bridged) as script:
         result = link_local_pdf(PARENT, str(pdf), debug_bridge_endpoint=bridge)
     script.assert_called_once()
-    assert (result.via, result.outcome, result.key) == ("debug_bridge", "attached", "BRIDGED1")
+    assert (result.via, result.outcome, result.key) == ("debug_bridge", "attached", "BRIDGED2")
     assert "larger" in result.local_api_error and fake.uploads == {}
 
 
@@ -281,14 +281,14 @@ def test_an_unrelated_linked_file_is_not_taken_for_this_upload(zotero: tuple[Fak
     fake.stranger, fake.zotmoov = True, "off"
     result, _ = _link(bridge, pdf)
     assert (result.outcome, result.moved) == ("unsettled", False)  # the stranger's key is not reported
-    assert result.key != "LINKED01"
+    assert result.key != "LINKEDA2"
 
 
 def test_the_matching_file_wins_over_an_unrelated_one(zotero: tuple[FakeZotero, str], pdf: Path) -> None:
     fake, bridge = zotero
     fake.stranger = True
     result, _ = _link(bridge, pdf)
-    assert (result.outcome, result.key) == ("attached", "LINKED02")
+    assert (result.outcome, result.key) == ("attached", "LINKEDB2")
 
 
 @pytest.mark.parametrize("error", ["HTTP 401: Unauthorized", "HTTP 404: Not Found", "HTTP 403: Forbidden"])
@@ -323,7 +323,29 @@ def test_file_urls_keep_a_network_share_host(url: str, expected: str) -> None:
 
     with patch("zotero_pdf_text.zotero_local_api._request", return_value=(200, {}, url.encode())):
         # normpath: \\fileserver\papers\... on Windows, //fileserver/papers/... kept on POSIX
-        assert link_pdf_local_api._local_path("http://127.0.0.1:9/api", "LINKED01") == os.path.normpath(expected)
+        assert link_pdf_local_api._local_path("http://127.0.0.1:9/api", "LINKEDA2") == os.path.normpath(expected)
+
+
+@pytest.mark.parametrize("key", ["../x?y", "..", ""])
+def test_read_urls_refuse_what_is_not_an_item_key(key: str) -> None:
+    from zotero_pdf_text import doi_import, link_pdf_local_api, zotero_local_api
+    from zotero_pdf_text.doi_import import DoiImportResult
+
+    endpoint = "http://127.0.0.1:9/api"
+    with (
+        patch("zotero_pdf_text.zotero_local_api._request", side_effect=AssertionError("no request")),
+        patch("zotero_pdf_text.zotero_local_api._get_json", side_effect=AssertionError("no request")),
+    ):
+        assert link_pdf_local_api._local_path(endpoint, key) is None
+        rolled_back = link_pdf_local_api._roll_back(
+            writes.LocalApiWriter(endpoint, "abcdefghijkl", "K" * 32), endpoint, key,
+            writes.LocalApiWriteError("refused", outcome=writes.NOT_APPLIED), lambda *args, **kwargs: kwargs)
+        assert "failed too" in rolled_back["error"]
+        result = DoiImportResult(ok=True, doi="10.1/x", outcome="created", item_keys=[key])
+        doi_import._confirm_library(result, endpoint)
+        assert result.outcome == "error"
+        with pytest.raises(zotero_local_api.LocalApiItemNotFound):
+            zotero_local_api.quoted_key(key)
 
 
 # ---------------------------------------------------------------------------
@@ -331,7 +353,7 @@ def test_file_urls_keep_a_network_share_host(url: str, expected: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _url(bridge: str, content: bytes, *, large_limit: int | None = None, bridge_result: Any = None,
-         during_fetch: Any = None, **kwargs: Any) -> Any:
+         during_fetch: Any = None, bridge_calls: list[Any] | None = None, **kwargs: Any) -> Any:
     import hashlib as _hashlib
 
     from zotero_pdf_text.bibtex import attach_pdf_from_url
@@ -350,7 +372,9 @@ def _url(bridge: str, content: bytes, *, large_limit: int | None = None, bridge_
         patch("zotero_pdf_text.bibtex.fetch_pdf", side_effect=fake_fetch),
         patch("zotero_pdf_text.link_pdf_local_api.SETTLE_SECONDS", 1.0),
         patch("zotero_pdf_text.link_pdf_local_api.POLL_SECONDS", 0.05),
-        patch("zotero_pdf_text.bibtex.execute_javascript", return_value=bridge_result),
+        patch("zotero_pdf_text.bibtex.execute_javascript",
+              side_effect=lambda *a, **k: (bridge_calls.append(a) if bridge_calls is not None else None)
+              or bridge_result),
     ]
     if large_limit is not None:
         patches.append(patch("zotero_pdf_text.link_pdf_local_api.LARGE_FILE_BYTES", large_limit))
@@ -370,7 +394,7 @@ def test_url_upload_is_attached_and_hash_verified(zotero: tuple[FakeZotero, str]
     fake, bridge = zotero
     result = _url(bridge, PDF_BYTES)
     assert (result.via, result.outcome, result.ok, result.verified_hash) == ("local_api", "attached", True, True)
-    assert result.key == "LINKED01" and result.link_mode == "linked_file" and result.moved
+    assert result.key == "LINKEDA2" and result.link_mode == "linked_file" and result.moved
 
 
 def test_url_upload_unsettled_keeps_key_empty(zotero: tuple[FakeZotero, str]) -> None:
@@ -383,7 +407,7 @@ def test_url_upload_unsettled_keeps_key_empty(zotero: tuple[FakeZotero, str]) ->
 
 def test_url_existing_pdf_is_refused_before_download(zotero: tuple[FakeZotero, str]) -> None:
     fake, bridge = zotero
-    fake.items["OLDPDF23"] = {"key": "OLDPDF23", "itemType": "attachment", "parentItem": PARENT, "version": 2,
+    fake.items["PREVPDF2"] = {"key": "PREVPDF2", "itemType": "attachment", "parentItem": PARENT, "version": 2,
                               "linkMode": "imported_file", "contentType": "application/pdf", "filename": "a.pdf"}
     result = _url(bridge, PDF_BYTES)
     assert result.outcome == "refused_existing_pdf" and fake.uploads == {}
@@ -424,6 +448,19 @@ def test_url_large_file_uploads_when_debug_bridge_never_ran(zotero: tuple[FakeZo
     refused = JavaScriptResult(ok=False, result=None, error="HTTP 401: Unauthorized", endpoint=bridge)
     result = _url(bridge, PDF_BYTES, large_limit=10, bridge_result=refused)
     assert (result.via, result.outcome, result.verified_hash) == ("local_api", "attached", True)
+
+
+def test_url_large_file_fails_fast_when_neither_bridge_nor_local_api_can_take_it(
+    zotero: tuple[FakeZotero, str]
+) -> None:
+    fake, bridge = zotero
+    writes.forget_key(SERVER_ID)
+    down = JavaScriptResult(ok=False, result=None, error="debug-bridge unreachable: refused", endpoint=bridge)
+    calls: list[Any] = []
+    result = _url(bridge, PDF_BYTES, large_limit=10, bridge_result=down, bridge_calls=calls)
+    assert len(calls) == 1 and fake.uploads == {}
+    assert (result.ok, result.outcome, result.message) == (False, "error", "Nothing was attached.")
+    assert "debug-bridge unreachable" in result.error and writes.AUTHORIZE_COMMAND in result.error
 
 
 def test_url_without_write_access_imports_through_debug_bridge(zotero: tuple[FakeZotero, str]) -> None:

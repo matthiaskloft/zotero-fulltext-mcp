@@ -1,2 +1,4 @@
 benchmarks/extraction/pilot_manifest.json text eol=lf
 benchmarks/extraction/pilot_manifest.sha256 text eol=lf
+# Hooks run under sh; a CRLF checkout (core.autocrlf on Windows) would break them.
+.githooks/* text eol=lf

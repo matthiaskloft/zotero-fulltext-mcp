@@ -5,6 +5,8 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-03
+
 ### Added
 
 - Upgrade check for the release checklist (#247, roadmap W7): `python tools/dev_tests.py
@@ -132,8 +134,8 @@ All notable changes to this project are documented here. Format loosely follows
   `local_api_error`; the script becomes an audit copy. Other plans run through debug-bridge as
   before. New flag `--no-local-api`.
 - `link-pdf --file` through the local API (Z5, #135): on Zotero 10 with write access, the PDF is
-  uploaded as a stored copy and ZotMoov's auto-move turns it into a linked file in its folder;
-  the source file now stays where it is. New result fields `outcome` (`attached`, `unsettled`,
+  uploaded as a stored copy and ZotMoov's auto-move turns it into a linked file in its folder
+  (the source file stays where it is; see Changed). New result fields `outcome` (`attached`, `unsettled`,
   `unknown`, `error`), `via`, `message`, `local_api_error` and `upload_seconds`; new flag
   `--no-local-api`. Files over 15 MB use debug-bridge first, since a longer upload can outlast
   ZotMoov's default 5 s delay. The live upload spike behind it is in
@@ -153,12 +155,9 @@ All notable changes to this project are documented here. Format loosely follows
   own import translators build the item, on Zotero 7 to 10 and without any plugin. The output
   adds `translator` and `save_target`; the key always comes from Zotero's answer
   (`key_source: created_item`). New `--collection Parent/Child` puts the item into a collection of
-  My Library. Behaviour changes: the item goes into the collection selected in Zotero's window
-  (a selection outside My Library is refused, unwritten), no open-access PDF is attached
-  automatically (use `--with-pdf`), and the debug-bridge path, the `saveItems` fallback with its
-  own Crossref/DataCite converter and `key_source: connector_lookup` are gone. A record Zotero
-  would read with a different translator than its DOI lookup is refused; an import without an
-  answer is `unknown`, looked up once, never retried.
+  My Library. A record Zotero would read with a different translator than its DOI lookup is
+  refused; an import without an answer is `unknown`, looked up once, never retried. The breaking
+  changes this brings are listed under Changed.
 - `zotero-write apply` imports `metadata_strategy: "zotero_identifier"` rows on Zotero 10 through
   the same connector import (Z5, #135), so plans with DOI candidates no longer need the optional
   write-side plugin. The result line is the script's (`CREATED item <key> from Zotero identifier
@@ -188,6 +187,20 @@ All notable changes to this project are documented here. Format loosely follows
   container, from synthetic PDFs or the fetched public corpus. Tests run the real `dry-run` and
   `find-duplicate-attachments` on both and require every defect in its queue and no other.
   Development tool only; no runtime change.
+- Broken files and a run marker in `dry-run` (#134 WP1, part 3a):
+  - `broken_report.csv` and `broken_report.jsonl` list files the walk found that cannot serve as
+    a paper: `unreadable` (reading raised an OS error; such files used to be skipped with only a
+    log line), `empty_file` and `not_a_pdf` (a `.pdf` without `%PDF-` in its first 1024 bytes).
+    Zotero keys appear only when a record links the file. `summary.md` counts them under "Broken
+    Files"; `mapping_report` and `link_report` are unchanged.
+  - `run_info.json` in the run folder says `completed: false` while the run writes and
+    `completed: true` once every report is written, and carries a `host_id` naming the machine.
+  - `host_id` is derived from a per-install secret that the first `dry-run` creates outside
+    `output_root`, so it never syncs: `%LOCALAPPDATA%\zotero-fulltext-mcp\install-secret` on
+    Windows, the matching per-user folder on macOS and Linux. `ZOTERO_FULLTEXT_INSTALL_SECRET_FILE`
+    overrides the location.
+
+  Format in `docs/data-dictionary.md#broken-report` and `#run-info`.
 - Prompt-injection plants in the seeding script (#134): three verified PDFs whose text asks an
   agent to leak paths, approve rows without asking or run a CLI command, each payload tagged with
   a canary token. A test converts them and checks that surviving payloads are searchable only as
@@ -211,6 +224,38 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Changed
 
+- **Breaking (`import-doi`).** `import-doi` now imports through Zotero's `/connector/import`
+  (see Added), and scripts that relied on the old behaviour need adjusting:
+  - The item goes into the library and collection selected in Zotero's window, as with Zotero's
+    "Add by Identifier"; the debug-bridge path put it at the root of My Library. A selection
+    outside My Library is refused before anything is written. `--collection` picks the
+    collection instead.
+  - No open-access PDF is attached automatically. Pass `--with-pdf` to attach one.
+  - The debug-bridge path and the plugin-free `/connector/saveItems` fallback with its own
+    Crossref/DataCite converter are removed; `--debug-bridge-endpoint` and
+    `--debug-bridge-token` now serve only the duplicate check and `--with-pdf`.
+  - `key_source: connector_lookup` is gone: the key always comes from Zotero's answer
+    (`created_item`), or `ambiguous` when the import created several items.
+- **Breaking (`link-pdf --file`).** On the local API path, the source PDF is copied and left
+  where it is instead of being moved. That path is the default on Zotero 10 with write access
+  (`--no-local-api` turns it off); files over 15 MB take it only when debug-bridge is unreachable.
+  The debug-bridge path, which calls ZotMoov's `move()` directly, still deletes the source after
+  copying. Delete the source yourself if you relied on it being moved.
+- Local API writes (`zotero-write apply`, `link-pdf`, both new in this release) and
+  `zotero-local-api authorize` refuse an endpoint that is not `localhost` or a loopback address
+  (see Security). Against Zotero on another machine they say `refusing local API writes to ...`
+  and fall back to debug-bridge as when write access is missing, which is what 0.17.0 did.
+- **Breaking (`import-doi`, `zotero_identifier` rows).** The doi.org record is fetched over
+  https from public addresses only, and a redirect to plain http, this machine or the local
+  network is refused, so nothing is imported (see Security). The fetch also connects directly
+  to the checked address and no longer uses `HTTP_PROXY`/`HTTPS_PROXY` or the system proxy: on a
+  network that reaches the web only through a proxy, `import-doi` stops with "could not reach
+  doi.org" and a `zotero_identifier` row in `zotero-write apply` through the local API gets an
+  `ERROR`, as `link-pdf --url` already did.
+- **Breaking (Zotero requests).** Debug-bridge, Better BibTeX JSON-RPC and connector requests no
+  longer use `HTTP_PROXY` or the system proxy, and no request to Zotero follows a redirect (see
+  Security). A setup that reached Zotero only through a proxy, or through a redirecting
+  endpoint, now gets a refused or unreachable request.
 - Chunking strategy `structure-v2`: chunks no longer cross a section-role boundary, so a short
   section (acknowledgements, a funding note) is no longer merged into the first chunk of a
   reference list. A plain `rebuild-index` re-chunks (about 0.35% more chunks on a real library);
@@ -268,6 +313,154 @@ All notable changes to this project are documented here. Format loosely follows
   sizing, redundant braces, primes, distributed font commands); tolerant mode also ignores fonts
   and multi-line layout. The observer moves `\tag{n}` into the equation number, and the OCR
   recognition matcher ignores the spacing glm-ocr adds. Benchmark-side only.
+- `link-pdf --url` with a file over 15 MB no longer asks debug-bridge a second time when debug-bridge
+  did not run the import and Zotero's local API could not take the file either. It now stops with
+  an error naming both reasons; nothing is attached.
+- Section roles: a body region that resumes exactly where an overlaid region would start is merged
+  into the body before it, so two adjacent body regions no longer leave a spare chunk boundary.
+  Labels are unchanged. Indexes built with section roles keep the extra boundary until a plain
+  `rebuild-index`; the chunking strategy stays `structure-v2`, which is unreleased.
+
+### Security
+
+- `import-doi` fetches the doi.org record through the same checks as `link-pdf --url`: https
+  only, public addresses only, every redirect hop checked and connected to the checked address.
+  A registration agency redirect to plain http, this machine or the local network is refused
+  (nothing is imported). Previously any redirect was followed. This fetch no longer uses a proxy
+  (see Changed, **Breaking (`import-doi`, `zotero_identifier` rows)**).
+- Requests to Zotero ignore `HTTP_PROXY` and the system proxy settings and go directly to the
+  configured endpoint: the local API (reads, the write key, uploaded PDF bytes), debug-bridge (its
+  token and scripts, including the `check-setup` ping), Better BibTeX's JSON-RPC and the
+  connector (`/connector/import` and its other calls, and the ping). In 0.17.0 debug-bridge,
+  Better BibTeX and connector requests used the proxy settings, so a proxy could receive the
+  debug-bridge token (see Changed, **Breaking (Zotero requests)**). None of these requests
+  follows a redirect: urllib would resend the write key or the debug-bridge token to the
+  redirect target, so a redirect counts as a refused request. Only local API writes and
+  `authorize` require a loopback endpoint; a non-default `--debug-bridge-endpoint` or Better
+  BibTeX endpoint is used as given.
+- Local API writes and `zotero-local-api authorize` refuse an endpoint that is not `localhost` or
+  a loopback address, so the write key is never sent to another host (see Changed).
+- Malformed input from a URL, a redirect or a record is refused instead of raising an exception:
+  a redirect `Location` that is not a valid URL (`link-pdf --url`, `import-doi`); a host name
+  with an empty or over-long label, which the resolver could not encode; a doi.org record
+  nested too deeply to parse (treated as no record); and a doi.org record whose `charset` names
+  a codec that cannot decode it (such as `undefined` or `punycode`). In `zotero-write apply`
+  through the local API (new in this release), an unexpected error in one row keeps the results
+  of earlier rows: the run stops as after a write that got no answer, with an `UNKNOWN` line for
+  that row (naming any item it had created) and `NOT RUN` for the rest; the instructions name
+  the row that stopped and say to check Zotero and not to rerun the apply.
+- Item keys are checked against Zotero's key shape (eight characters from
+  `23456789ABCDEFGHIJKLMNPQRSTUVWXYZ`): `zotero-write validate` and `apply` refuse a plan whose
+  `zotero_parent_key` or `zotero_attachment_key` is anything else (such as `..` or an empty key),
+  and no local API request is built with such a key; reads report the item as not found, writes
+  as not applied.
+- `zotero-local-api authorize` reads the key file before it asks Zotero, and refuses with a
+  message naming the file when it cannot be read, so a granted key is not lost to a key file
+  that cannot be read. A key Zotero granted that then cannot be written to the file is reported
+  as not stored, with the file's name, instead of ending in a traceback.
+- On Windows the local API write key is stored in `%LOCALAPPDATA%\zotero-fulltext-mcp\` instead
+  of the roaming `%APPDATA%`, which roaming profiles copy to other machines;
+  `ZOTERO_LOCAL_API_KEY_FILE` still overrides both. Only development builds before this release
+  kept a key file in `%APPDATA%`: it is still read, and its keys are moved over by the next
+  `forget` or by an `authorize` that ends with a key granted through Always Allow (a denied or
+  failed `authorize` and read-only commands such as `check-setup` and `zotero-local-api status`
+  move nothing). An unreadable file there is ignored with a warning that names it. When the old
+  file cannot be deleted, `forget` still removes the key, from it as well, and warns with the
+  file's name; when it can be neither deleted nor rewritten, `forget` fails with a message that
+  the key is still used from that file until it is deleted.
+- Release workflow: the `build` job now only builds the distributions, records their SHA-256
+  hashes and uploads them. Twine and the wheel install check run in a new `verify` job on a
+  downloaded copy, so a compromised check tool can no longer change the files before upload.
+  `verify`, `pypi`, `testpypi` and `github-release` stop unless the downloaded files match the
+  recorded hashes exactly (`github-release` also checks the release notes against the hash
+  recorded in `validate`), and `pypi` checks again that the tagged commit is on `master`. The
+  build backend (`hatchling==1.33.0`) and Twine (`twine==7.0.0`) are pinned. `github-release`
+  downloads the distributions and the release notes, each into its own folder, before it checks
+  either, so the notes artifact cannot change the checked distributions.
+- Every GitHub Action in the release, CI and live Zotero workflows is pinned to a commit SHA
+  (same commits the previous tags pointed to), with Dependabot proposing updates weekly, also for
+  the Python dependencies (Dependabot's `uv` ecosystem). CI and
+  live Zotero checkouts no longer keep the workflow token in the clone
+  (`persist-credentials: false`).
+- Scans of converted text that took time growing with the square of the length of one crafted
+  line now take linear time, so such a line in a PDF no longer stalls the index build through
+  them: image references (`![x](a.png ` repeated without a closing `)`, or `![x](<` repeated
+  before a single `>`), heading marks (`# # # ...`), a long heading title (`# 1111...`,
+  `# <<<<...`), a long run of punctuation inside one word (scored for extraction quality) and
+  HTML comments (`<!--` repeated, read with `--enable-annotations`). 200 KB took from seconds to
+  hours in `rebuild-index`, `update-index` and highlight linking, on every rebuild. In
+  `ocr-images`, finding the image references of a paper with many images on their own lines, or
+  with a long image title, did the same. On the shapes in the test suite each of these scans now
+  takes at most about 0.5 s for 200 KB (`ocr-images` adds one file lookup per image). This is no
+  time limit per record: a text shape not covered here can still be slow, such as many images on
+  one long line in `ocr-images`. The results are the same as before,
+  with two exceptions: only the first 200 characters of a heading are read to decide its section
+  role, and `ocr-images` finds no image file for a destination longer than 1,024 characters. Each
+  changed scan was compared with the code it replaces on generated text; an earlier revision of
+  the image, heading-mark and HTML-comment scans was also compared on the 97 public benchmark PDFs
+  and the synthetic OCR corpus, in both extractors' output, with no difference. No rebuild is
+  needed.
+- A line break in a Zotero field (title, creators, DOI, citation key) no longer breaks out of the
+  converted Markdown's front matter. It ended the front matter early, so the lines after it,
+  including `source_path` (the PDF's local path), became body text that was indexed and returned
+  by `search_fulltext` and `get_fulltext_chunk`, and it could add front-matter fields of its own.
+  Front-matter values now escape line breaks and other control characters as YAML double-quoted
+  escapes, which the reader decodes. Markdown written before this release keeps its front matter,
+  and a `--resume` refresh keeps the body. So a paper whose Zotero fields held a line break when it
+  was converted needs reconverting: pass a one-row mapping report with its row to
+  `convert-verified --force`, then publish it with
+  `update-index --manifest <that run's manifest.csv> --replace-existing`. All other papers need
+  nothing.
+- Image OCR (`ocr-images`) sends page crops to a loopback `image_ocr.host` (the default,
+  `localhost`) directly, ignoring `HTTP_PROXY` and the system proxy settings: before, a configured
+  proxy received every crop. A redirect from the OCR server is refused for any host, and an answer
+  over 16 MB is an error instead of being read into memory. Another host is still reached through
+  the proxy settings, over plain HTTP; `docs/operations.md` now says so. Loopback means
+  `localhost`, an address in `127.0.0.0/8`, `::1`, or an IPv4-mapped
+  loopback address (`::ffff:127.0.0.1`), here and for local API writes; `localhost.`, `0.0.0.0`,
+  other names ending in `.localhost` and shorthand such as `127.1` are other hosts.
+- Network paths stored in Zotero (`\\host\share\...`, `//host/share/...`, their mixed-separator
+  forms and the other prefixes Windows sends to a network host, also behind `attachments:`) are
+  no longer looked up unless they lie under
+  `linked_attachments`. On Windows such a lookup connects to the named host and offers the
+  user's credentials. `dry-run` (also run by `convert-new`) checked whether they existed and read
+  them as source PDFs when they did, and `find-orphan-parents` checked whether they existed. Now
+  `dry-run` reports them as `foreign_path` links without a lookup and never reads them, and `find-orphan-parents`
+  treats them as unchecked, so their items are not offered as parents for orphan PDFs (as for
+  `storage:` paths). A library whose `linked_attachments` is itself on a network share works as
+  before for paths under it. A mapping report or index written by an earlier version can still
+  name such a PDF as its source; run `dry-run` again before converting, auditing or repairing
+  with it.
+- A PDF can no longer stall or crash `dry-run`, `find-orphan-parents` or a conversion's
+  drawing-density check. The early-page text and the drawing sample now run in a separate worker
+  process with a 60-second limit per PDF, like conversion itself; one worker serves a whole run.
+  A PDF that exceeds the limit or crashes the worker is reported as before for an unreadable PDF
+  (`error` with `pdf_probe_failed` in the mapping report, skipped by `find-orphan-parents`, no
+  drawing-density increase in conversion). If the worker cannot start at all, `dry-run` and
+  `find-orphan-parents` stop with an error instead of marking every PDF unreadable. The conversion timeout scaled from page count and
+  drawing density is capped at 2 hours, because the page count is whatever the PDF declares; a
+  paper that needs longer ends as a timeout candidate (`list_timeout_candidates`) and
+  `retry-timeout` still gives it a longer limit. The drawing sample is no longer taken for papers
+  a conversion skips or reuses.
+- Personal-data guard (`tests/test_no_personal_data.py`): every tracked file is scanned except
+  known binary formats, so formats such as `CITATION.cff`, `.tex`, `.svg` and `.xml` are no longer
+  skipped. A tracked text file that is neither UTF-8 nor marked with a byte-order mark fails the
+  guard instead of being passed over. The credential check also recognises `sk-` keys with a
+  hyphenated prefix, PyPI tokens and Zotero API keys; an allowed email domain must match as a
+  whole domain, not as a suffix of another; home directories whose account name starts with a
+  non-ASCII letter are checked.
+- Commit hooks (`.githooks`): the `pre-commit` hook refuses the commit when Python or pytest is
+  missing instead of skipping its check, and now also checks the author and committer names. A new
+  `commit-msg` hook checks commit messages. CI checks the author, committer and message of every
+  pull-request commit with the same patterns (`tools/check_commit_metadata.py`). Hooks are checked
+  out with LF line endings.
+- Benchmark fetchers: `tools/fetch_public_pdf_corpus.py` loads `sources.json` through one
+  validating loader (ids that are plain file names, https URLs, well-formed SHA-256) and caps a
+  download's size. `tools/build_preprint_benchmark.py` only fetches or reuses a preprint whose
+  SHA-256 matches a pin in `benchmarks/preprints/sources.json`, also on a cache hit, and caps the
+  download's size. The pins are not filled in yet, so the builder refuses every paper until they are.
+- `docs/releasing.md` lists the repository settings the release process relies on: a tag ruleset
+  for `v*`, the `pypi` environment's required reviewer and tag policy, and the `master` ruleset.
 
 ## [0.17.0] - 2026-11-24
 
@@ -1587,7 +1780,8 @@ author's own machine.
 
 Initial import of the Zotero full-text conversion pipeline, CLI, and MCP server. Not tagged.
 
-[Unreleased]: https://github.com/matthiaskloft/zotero-fulltext-mcp/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/matthiaskloft/zotero-fulltext-mcp/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.18.0
 [0.17.0]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.17.0
 [0.16.1]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.16.1
 [0.16.0]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.16.0

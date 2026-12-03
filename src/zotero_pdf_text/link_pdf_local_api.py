@@ -76,7 +76,7 @@ def link_via_local_api(
     if not source.is_file():
         return result("error", ok=False, error=f"source file does not exist: {file_path}")
     try:
-        parent = _get(endpoint, f"users/0/items/{urllib.parse.quote(parent_key, safe='')}")
+        parent = _get(endpoint, f"users/0/items/{zotero_local_api.quoted_key(parent_key)}")
         existing = zotero_local_api.list_file_attachments(parent_key, endpoint)
     except zotero_local_api.LocalApiItemNotFound:
         return result("error", ok=False, error="parent item not found")
@@ -169,7 +169,7 @@ def _local_path(endpoint: str, key: str) -> str | None:
     """The attachment's file on this machine, from `items/<key>/file/view/url` (a file:// URL)."""
     try:
         status, _, body = zotero_local_api._request(
-            zotero_local_api._url(endpoint, f"users/0/items/{key}/file/view/url"),
+            zotero_local_api._url(endpoint, f"users/0/items/{zotero_local_api.quoted_key(key)}/file/view/url"),
             zotero_local_api.LOCAL_API_TIMEOUT_SECONDS,
         )
     except zotero_local_api.LocalApiUnavailable:
@@ -209,7 +209,7 @@ def _roll_back(writer: LocalApiWriter, endpoint: str, attachment_key: str, cause
     (`Zotero.DataObjects.get` ignores unknown ids).
     """
     try:
-        version = int(_get(endpoint, f"users/0/items/{attachment_key}").get("version") or 0)
+        version = int(_get(endpoint, f"users/0/items/{zotero_local_api.quoted_key(attachment_key)}").get("version") or 0)
         writer.erase_item(attachment_key, version)
     except (LocalApiWriteError, zotero_local_api.LocalApiUnavailable) as exc:
         return result(

@@ -28,14 +28,19 @@ enable the guard hook once:
 git config core.hooksPath .githooks
 ```
 
-Before each commit it does two things. It checks the author and committer address, because a
-history rewrite can replace file contents while leaving every identity header untouched -- an
+Before each commit it does two things. It checks the author and committer name and address, because
+a history rewrite can replace file contents while leaving every identity header untouched -- an
 address committed here outlives the text that prompted the rewrite. Then it runs
-`../tests/test_no_personal_data.py`, which scans tracked text files for real home directories, real
-email addresses, institutional identifiers and credential shapes. It reads both the working tree
+`../tests/test_no_personal_data.py`, which scans every tracked file except known binary formats for
+real home directories, real email addresses, institutional identifiers and credential shapes, and
+fails on a text file it cannot decode rather than skipping it. It reads both the working tree
 and, where they differ, the staged blob, since a commit publishes the index rather than whatever
-happens to be on disk. The same
-test runs in CI, but CI runs after the push -- and a push to a public repository is the moment the
+happens to be on disk. A `commit-msg` hook in the same directory checks the commit message with the
+same patterns (`../tools/check_commit_metadata.py`). Without Python and pytest both hooks refuse the
+commit instead of skipping the check; `git commit --no-verify` remains your own, visible choice.
+
+The same file scan runs in CI, and CI also checks the identities and messages of every commit in a
+pull request, but CI runs after the push -- and a push to a public repository is the moment the
 content becomes public. Removing something afterwards means rewriting history, which is why the
 cheap local check is worth the second it costs.
 

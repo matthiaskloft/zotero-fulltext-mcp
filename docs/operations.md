@@ -681,13 +681,27 @@ accept at most 100 results; the MCP server further caps requests at 20 results.
 Field and year filters: `--author`, `--title` and `--citation-key` each require all their words
 in that field (whole words, case- and diacritic-insensitive; `--author` matches every creator role),
 and `--year-from` / `--year-to` bound the publication year inclusively (records without a plain
-four-digit year are excluded). With a field filter the query matches body text only and `--query`
-may be omitted; a year filter alone is rejected. Invalid input prints a message to stderr and
-exits with status 2. See "SQLite FTS" in `docs/data-dictionary.md` for the exact semantics.
+four-digit year are excluded). `--abstract` requires all its words in the paper's Zotero abstract
+(papers without one never match). `--tag` requires a Zotero tag containing its words in order,
+as whole words within one tag (automatic tags count); repeat it to require several tags. With a
+field filter the query matches body text only and `--query` may be omitted; a year filter alone
+is rejected. `--abstract` and `--tag` need an index built by 0.18.0 or later; on an older one
+(`abstract_search: false` in `index-stats`) they exit with status 2 and a message asking for a
+plain `rebuild-index`. Invalid input prints a message to stderr and exits with status 2. See "SQLite FTS" in
+`docs/data-dictionary.md` for the exact semantics.
+
+`--reference-lists` chooses whether reference lists (bibliographies) are searched: `include`
+(the default) searches everything, `exclude` leaves them out (what papers say), and `only`
+searches just them, so a query for an author's name finds the papers that cite that author. `only`
+needs `--query` and matches body text only. On an index built without section roles, `exclude`
+searches everything, and `only` exits with status 2 and a message asking for a plain
+`rebuild-index`.
 
 ```powershell
 & $python -m zotero_pdf_text search-fts --db $data\index\zotero_text_index.sqlite `
   --author "Doe" --query "heuristics" --year-from 1970 --year-to 1985
+& $python -m zotero_pdf_text search-fts --db $data\index\zotero_text_index.sqlite `
+  --tag "item response theory" --query "measurement invariance" --reference-lists exclude
 ```
 
 Fetch bounded text:
@@ -880,7 +894,7 @@ through Zotero's local API when every approved row is `create_item`,
 `results`, in the script's wording (`create_item: CREATED item <key>`, `SKIP existing item`,
 `UPDATED`, `TRASHED`, `LINKED <parent> -> <title>`, `SKIP existing attachment`, `MISSING`, `WARN`,
 `ERROR`, plus `UNKNOWN` and `NOT RUN` when a write got no
-answer and the run stopped). Rows run one at a time in plan order, as in the script. The script
+answer or a row failed unexpectedly, and the run stopped; earlier rows keep their lines). Rows run one at a time in plan order, as in the script. The script
 file is only an audit copy, and
 running it would apply the plan again. A linked PDF stays where the plan's `pdf_path` points, as
 with the script; it must still exist when the row runs.
@@ -893,7 +907,8 @@ one of its collections) must be selected: otherwise the local API path is not ta
 written through it, `local_api_error` says why) and the plan goes to debug-bridge, whose script
 writes to My Library regardless, or is left for running by hand. When
 doi.org has no record for the DOI, the row falls back to the supplied metadata with a `WARN`
-line, as in the script. When doi.org cannot be reached, the row gets an `ERROR` and nothing is
+line, as in the script. When doi.org cannot be reached (also on a network that reaches the web
+only through a proxy: the doi.org fetch never uses one), the row gets an `ERROR` and nothing is
 created (the script would fall back), so the plan can simply be applied again later.
 
 Any other plan (`find_pdf_for_item`, `create_item_and_find_pdf`) runs through debug-bridge as
@@ -937,7 +952,11 @@ other applications on this computer to communicate with Zotero" in Zotero's Adva
 and whether write access is stored. `authorize` opens a dialog in Zotero and waits for your
 answer. Choose **Always Allow**; a key from **Allow** works for one write only and is not kept.
 The key is stored per Zotero instance (by its `Zotero-Server-ID`) in
-`%APPDATA%\zotero-fulltext-mcp\local-api-keys.json` on Windows,
+`%LOCALAPPDATA%\zotero-fulltext-mcp\local-api-keys.json` on Windows (not the roaming
+`%APPDATA%`, so a roaming profile never copies it to other machines; a key file that a
+development build before 0.18.0 left in `%APPDATA%` is still read, and the next `forget` or an
+`authorize` that ends with an Always Allow key moves its keys over; an unreadable one is ignored
+with a warning naming it),
 `~/Library/Application Support/zotero-fulltext-mcp/` on macOS and
 `$XDG_CONFIG_HOME/zotero-fulltext-mcp/` (default `~/.config`) elsewhere, or in the file named by
 `ZOTERO_LOCAL_API_KEY_FILE`. It is never printed. `forget` deletes the stored key; Zotero keeps
@@ -975,6 +994,15 @@ Behaviour worth knowing:
   to `""` to overwrite in place instead, with no safety copy. Because the original is preserved,
   each run regenerates the enriched sibling from the pristine source — so `--force` always starts
   from clean placeholders rather than from an already-spliced file.
+- **Where the crops go.** Each crop is sent to the Ollama server at `image_ocr.host` and
+  `image_ocr.port` (default `localhost:11434`) over plain HTTP. With a loopback host (`localhost`,
+  an address in `127.0.0.0/8` such as `127.0.0.1`, `::1`, or an IPv4-mapped
+  loopback address such as `::ffff:127.0.0.1`) requests go straight to that server: `HTTP_PROXY`
+  and the system proxy settings are ignored. Any other host gets the page crops of your papers
+  unencrypted, through a proxy if one is configured; set it only to a server on a network you
+  trust. That includes `localhost.`, `0.0.0.0`, other names ending in `.localhost`, and shorthand
+  such as `127.1`; write `localhost` or `127.0.0.1` instead. A redirect from the
+  server is refused, and an answer over 16 MB is an error.
 - **Fits a small GPU.** Each request asks Ollama for a 16,384-token context (`image_ocr.num_ctx`)
   and at most 4,096 output tokens (`image_ocr.num_predict`). Without a context size Ollama loads
   glm-ocr's full 131,072-token window, about 11 GB, and runs most of it on the CPU. At 16k

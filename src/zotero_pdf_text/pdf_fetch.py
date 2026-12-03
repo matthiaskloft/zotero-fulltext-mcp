@@ -27,7 +27,8 @@ import socket
 import ssl
 import time
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -128,7 +129,7 @@ def resolve_public_addresses(host: str, port: int, resolver: Resolver | None = N
     """Resolve ``host`` and require every address to be public. Raises PdfFetchError."""
     try:
         addresses = (resolver or _system_resolver)(host, port)
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:  # UnicodeError: an empty or over-long label
         raise PdfFetchError(f"could not resolve host {host!r}: {exc}") from exc
     if not addresses:
         raise PdfFetchError(f"host {host!r} resolved to no address")
@@ -154,8 +155,33 @@ def fetch_pdf(
     """Download the PDF at ``url`` to ``dest_dir / file_name``. Raises PdfFetchError."""
     if max_bytes <= 0:
         raise PdfFetchError("max_bytes must be positive")
-    connect = connection_factory or _pinned_https_connection
     deadline = time.monotonic() + total_timeout
+    with open_checked(
+        url, {"Accept": "application/pdf"}, max_redirects=max_redirects, timeout=timeout,
+        resolver=resolver, connection_factory=connection_factory,
+    ) as (response, final_url):
+        if response.status != 200:
+            raise PdfFetchError(f"HTTP {response.status} from {urllib.parse.urlsplit(final_url).hostname}")
+        return _stream_to_file(response, dest_dir, file_name, max_bytes, final_url, deadline)
+
+
+@contextmanager
+def open_checked(
+    url: str,
+    headers: Mapping[str, str],
+    *,
+    max_redirects: int = DEFAULT_MAX_REDIRECTS,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    resolver: Resolver | None = None,
+    connection_factory: ConnectionFactory | None = None,
+) -> Iterator[tuple[_Response, str]]:
+    """GET ``url`` under the module's URL and address policy, following redirects by hand.
+
+    Every hop is checked (https, no userinfo, public addresses only) and connected to the checked
+    address. Yields the first non-redirect response, of any status, and the URL that answered it;
+    the connection is closed on exit. Raises PdfFetchError.
+    """
+    connect = connection_factory or _pinned_https_connection
     current = url.strip()
     for _hop in range(max_redirects + 1):
         parts = check_url(current)
@@ -168,11 +194,7 @@ def fetch_pdf(
             try:
                 connection.request(
                     "GET", target,
-                    headers={
-                        "User-Agent": _USER_AGENT,
-                        "Accept": "application/pdf",
-                        "Accept-Encoding": "identity",
-                    },
+                    headers={"User-Agent": _USER_AGENT, **headers, "Accept-Encoding": "identity"},
                 )
                 response = connection.getresponse()
             except (OSError, http.client.HTTPException, UnicodeError) as exc:
@@ -181,11 +203,13 @@ def fetch_pdf(
                 location = response.getheader("Location")
                 if not location:
                     raise PdfFetchError(f"HTTP {response.status} redirect without a Location header")
-                current = urllib.parse.urljoin(current, location.strip())
+                try:
+                    current = urllib.parse.urljoin(current, location.strip())
+                except ValueError as exc:
+                    raise PdfFetchError(f"invalid redirect location: {exc}") from exc
                 continue
-            if response.status != 200:
-                raise PdfFetchError(f"HTTP {response.status} from {host}")
-            return _stream_to_file(response, dest_dir, file_name, max_bytes, current, deadline)
+            yield response, current
+            return
         finally:
             connection.close()
     raise PdfFetchError(f"more than {max_redirects} redirects")

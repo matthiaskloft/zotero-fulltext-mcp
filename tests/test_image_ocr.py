@@ -81,6 +81,13 @@ class LinkBasenameTests(unittest.TestCase):
         self.assertEqual(link_basename('images/doc/crop-01.png "A title"'), "crop-01.png")
         self.assertEqual(link_basename("images/doc/crop%2001.png"), "crop 01.png")
 
+    def test_a_destination_longer_than_any_image_path_gives_no_name(self):
+        from zotero_pdf_text.fts import MAX_IMAGE_DESTINATION_CHARS
+
+        long_dir = "d/" * (MAX_IMAGE_DESTINATION_CHARS // 2)
+        self.assertEqual(link_basename(long_dir[: MAX_IMAGE_DESTINATION_CHARS - 8] + "crop.png"), "crop.png")
+        self.assertEqual(link_basename(long_dir + "crop.png"), "")
+
 
 class FindCropRefsTests(unittest.TestCase):
     def test_resolves_by_basename_when_link_points_at_another_machine(self):

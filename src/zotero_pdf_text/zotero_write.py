@@ -10,6 +10,7 @@ from .bibtex import DEFAULT_DEBUG_BRIDGE_ENDPOINT, execute_javascript
 from .identity import normalize_text
 from .ingestion import ImportCandidate, dedupe_candidates, load_candidates, load_existing_items
 from .zotero_db import copy_committed_database
+from .zotero_local_api import ITEM_KEY_CHARS, is_item_key
 
 
 WRITE_OPERATIONS = {
@@ -355,7 +356,15 @@ def _apply_via_local_api(
     audit = (
         f"The script ({out_script}) is an audit copy only: do not run it, it would apply the plan again."
     )
-    if applied.outcome_unknown:
+    if applied.unexpected_row:
+        done = ("Earlier rows went through Zotero's local API (see `results`), then the"
+                if applied.unexpected_row > 1 else "The")
+        instructions = (
+            f"{done} local API apply stopped at an unexpected error in row {applied.unexpected_row} "
+            f"({applied.error}). That row may be partly applied: check Zotero for the planned items before "
+            f"doing anything else; do not rerun this apply. {audit}"
+        )
+    elif applied.outcome_unknown:
         instructions = (
             f"Applied through Zotero's local API, but Zotero did not confirm the last write "
             f"({applied.error}). The outcome is unknown: check Zotero for the planned items before "
@@ -701,6 +710,11 @@ def _validate_write_record(
             errors.append(f"{prefix}: trash_item requires risk_level='destructive'")
         if not (record.target.get("zotero_parent_key") or record.target.get("zotero_attachment_key")):
             errors.append(f"{prefix}: trash_item requires an exact Zotero key in target")
+    for field_name in ("zotero_parent_key", "zotero_attachment_key"):
+        key = record.target.get(field_name)
+        if key and not is_item_key(key):
+            errors.append(f"{prefix}: target.{field_name} {key!r} is not a Zotero item key "
+                          f"(eight characters from {ITEM_KEY_CHARS})")
     if not record.dedupe:
         warnings.append(f"{prefix}: missing dedupe evidence")
 

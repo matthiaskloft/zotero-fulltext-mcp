@@ -32,7 +32,10 @@ class ImageOcrSettings:
 
     @property
     def base_url(self) -> str:
-        return f"http://{self.host}:{self.port}"
+        # An IPv6 literal such as ::1 needs brackets in a URL, or its host reads as empty and a
+        # loopback server is not recognized as one.
+        host = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
+        return f"http://{host}:{self.port}"
 
 
 @dataclass(frozen=True)

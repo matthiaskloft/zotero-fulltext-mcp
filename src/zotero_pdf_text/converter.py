@@ -35,6 +35,7 @@ from ._atomic import atomic_write_text, replace_with_retry
 from .artifacts import ArtifactError, current_generation_jsonl
 from .checkpoint import ConversionCheckpoint, body_sha256, classify_entry
 from .pages import page_map_for_body, page_map_sidecar_path, write_page_map_sidecar
+from .pdf_probe import sample_drawing_density
 from .timeout_candidates import (
     TimeoutCandidate,
     append_master_candidates,
@@ -46,11 +47,6 @@ try:
     import pymupdf4llm
 except Exception:  # pragma: no cover - exercised only if dependency is missing
     pymupdf4llm = None
-
-try:
-    import pymupdf as fitz
-except Exception:  # pragma: no cover - exercised only if dependency is missing
-    fitz = None  # type: ignore[assignment]
 
 PRIMARY_EXTRACTION_TOOL = "pymupdf4llm.to_markdown"
 FALLBACK_EXTRACTION_TOOL = "pymupdf.get_text"
@@ -64,10 +60,11 @@ SECONDS_PER_PAGE_TIMEOUT = 4
 DRAWING_SAMPLE_PAGES = 40
 DRAWING_DENSITY_DIVISOR = 10.0
 MAX_DRAWING_TIMEOUT_MULTIPLIER = 5.0
-# PyMuPDF does not support use from several threads at once, and `convert --workers N` runs
-# rows on a thread pool. Extraction runs in a subprocess per paper; this lock serialises the
-# only in-process MuPDF call, the drawing-density sample (#242).
-_PYMUPDF_LOCK = threading.Lock()
+# Upper bound on the timeout derived from page count and drawing density. The page count is
+# whatever the PDF declares, so without a bound a small file claiming 100,000 pages would hold a
+# worker for days. A paper that needs longer ends as a timeout candidate, and `retry-timeout`
+# passes its larger budget as `timeout_seconds`, which this bound does not limit.
+MAX_PAGE_SCALED_TIMEOUT_SECONDS = 7200
 
 SKIP_LIST_FILENAME = "timeout_skip_list.json"
 # Inside a `.conversion-*` staging directory: the previous images moved aside during a staged
@@ -598,7 +595,11 @@ def _convert_row(
     extraction_images_dir = images_dir
     math_sidecar_path = raw_output_path.with_suffix(".math.json")
     pages_sidecar_path = raw_output_path.with_suffix(".pages.json")
-    effective_timeout = _effective_timeout(row, timeout_seconds, source_path)
+    # Raised to the page- and density-scaled budget just before extraction, so rows that end
+    # as skipped or reused never run the density probe. Sampled once: a timeout candidate
+    # records the same value, and a PDF that hangs the probe costs one probe timeout, not two.
+    density = 0.0
+    effective_timeout = timeout_seconds
     source_sha256_before = ""
     # Set once this row has cleared a fresh images_dir for its own extraction: from then on the
     # directory holds only this attempt's images, and they are removed unless the row publishes
@@ -647,6 +648,8 @@ def _convert_row(
             shutil.rmtree(images_dir, ignore_errors=True)
             owns_images = True
         skip_primary = row.get("zotero_attachment_key") in skip_keys
+        density = _sample_drawing_density(source_path)
+        effective_timeout = _effective_timeout(row, timeout_seconds, density)
         # Hash before and after extraction, not only after. The extractor reads the PDF at
         # `source_path` over a long window; if the file is replaced while it runs, hashing only
         # afterwards pairs PDF A's text with PDF B's hash. That is worse than no provenance,
@@ -737,7 +740,7 @@ def _convert_row(
             )
         candidate = (
             _build_timeout_candidate(
-                row, source_path, effective_timeout, "fallback_used", "converted", source_sha256_before
+                row, density, effective_timeout, "fallback_used", "converted", source_sha256_before
             )
             if primary_timed_out
             else None
@@ -746,7 +749,7 @@ def _convert_row(
     except PrimaryExtractorTimeoutError as exc:
         result = _result(row, output_path, "error", str(exc))
         candidate = _build_timeout_candidate(
-            row, source_path, effective_timeout, "fallback_failed", "error", source_sha256_before
+            row, density, effective_timeout, "fallback_failed", "error", source_sha256_before
         )
         return result, candidate
     except subprocess.TimeoutExpired:
@@ -1032,13 +1035,12 @@ def _stat_or_none(path: Path) -> tuple[int, int] | None:
 
 def _build_timeout_candidate(
     row: dict[str, str],
-    source_path: Path,
+    density: float,
     effective_timeout: int,
     fallback_outcome: str,
     conversion_status: str,
     source_sha256: str = "",
 ) -> TimeoutCandidate:
-    density = _sample_drawing_density(source_path)
     return TimeoutCandidate(
         zotero_parent_key=row.get("zotero_parent_key", ""),
         zotero_attachment_key=row.get("zotero_attachment_key", ""),
@@ -1064,33 +1066,27 @@ def _build_timeout_candidate(
     )
 
 
-def _effective_timeout(row: dict[str, str], timeout_seconds: int, source_path: Path) -> int:
+def _effective_timeout(row: dict[str, str], timeout_seconds: int, density: float) -> int:
     try:
         page_count = int(row.get("page_count") or 0)
     except ValueError:
         page_count = 0
-    density = _sample_drawing_density(source_path)
     multiplier = 1.0 + min(density / DRAWING_DENSITY_DIVISOR, MAX_DRAWING_TIMEOUT_MULTIPLIER - 1.0)
     seconds_per_page = SECONDS_PER_PAGE_TIMEOUT * multiplier
-    return max(timeout_seconds, int(page_count * seconds_per_page))
+    page_scaled = min(int(page_count * seconds_per_page), MAX_PAGE_SCALED_TIMEOUT_SECONDS)
+    return max(timeout_seconds, page_scaled)
 
 
 def _sample_drawing_density(source_path: Path) -> float:
     """Average vector-drawing count per page, from a bounded page sample.
 
-    A best-effort signal like math_detection's font/text sampling: any failure (missing
-    fitz, unreadable PDF) must not block conversion, so it just falls back to 0 density,
-    i.e. the plain page-count timeout.
+    A best-effort signal like math_detection's font/text sampling: any failure (unreadable
+    PDF, probe crash or timeout) must not block conversion, so it just falls back to 0 density,
+    i.e. the plain page-count timeout. The sample runs in the probe worker process, never in
+    this one (#242, S3).
     """
-    if fitz is None:
-        return 0.0
     try:
-        with _PYMUPDF_LOCK, fitz.open(source_path) as document:
-            sample_size = min(len(document), DRAWING_SAMPLE_PAGES)
-            if sample_size == 0:
-                return 0.0
-            total_drawings = sum(len(document[i].get_drawings()) for i in range(sample_size))
-        return total_drawings / sample_size
+        return sample_drawing_density(source_path, sample_pages=DRAWING_SAMPLE_PAGES)
     except Exception:
         return 0.0
 
@@ -1358,8 +1354,24 @@ def _output_stem(row: dict[str, str]) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")[:120] or "pdf"
 
 
+_YAML_NAMED_ESCAPES = {
+    "\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t", "\x85": "\\N", "\u2028": "\\L", "\u2029": "\\P",
+}
+# Backslash, quote, C0 and C1 controls, DEL and the Unicode line separators: anything that could
+# end a front-matter line, for "\n" splitting and for str.splitlines() alike.
+_YAML_ESCAPED_CHARS_RE = re.compile(r'[\\"\x00-\x1f\x7f-\x9f\u2028\u2029]')
+
+
 def _yaml_escape(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"')
+    """Escape ``value`` for a YAML double-quoted scalar on one line.
+
+    Zotero fields are written into the front matter as they are, and a line break in a title would
+    otherwise end the front matter early, turning the lines after it (``source_path`` among them)
+    into indexed body text, or add fields of its own. identity.front_matter_fields decodes these.
+    """
+    return _YAML_ESCAPED_CHARS_RE.sub(
+        lambda match: _YAML_NAMED_ESCAPES.get(match.group(), f"\\x{ord(match.group()):02x}"), value
+    )
 
 
 def _write_manifest(path: Path, results: list[ConversionResult]) -> None:

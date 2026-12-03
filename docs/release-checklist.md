@@ -78,7 +78,7 @@ releases, so it applies this group only when the diff adds or changes a command 
 | D1 | **Known vulnerabilities.** Audit the locked versions (`uv export --format requirements-txt --no-emit-project --extra mcp --extra zotero-write`, then `pip-audit -r` on the result). Pip users do not get the lockfile, so also check that each declared lower bound excludes the vulnerable versions found. | The audit output, and any lower bound that needs raising. | A vulnerability that is reachable in this project |
 | D2 | **New dependencies are justified.** | For each dependency added since `vPREV`: what it is used for and why the standard library or an existing dependency does not do it. | No |
 | D3 | **Workflow permissions.** Only the upload jobs have `id-token: write`, they do not check out code, and no new job gets write permissions it does not use. | The jobs with non-default permissions and the reason for each. | No |
-| D4 | **Action references.** List every `uses:` line that was added or changed. | Each action with its reference, marking any that points at a branch instead of a tag or commit. | No |
+| D4 | **Action references.** List every `uses:` line that was added or changed. | Each action with its reference, marking any that is not a full commit SHA with a `# vX.Y.Z` comment. | No |
 
 ### A: architecture
 

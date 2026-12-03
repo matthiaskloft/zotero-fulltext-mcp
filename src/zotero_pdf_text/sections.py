@@ -127,6 +127,9 @@ MAX_CONTINUATION_CHARS = 200
 MAX_TAIL_CITATIONS_PER_1000 = 3
 # Front matter covers at most this share of a document.
 MAX_FRONT_MATTER_FRACTION = 0.3
+# Only this much of a heading is read for its name. No section name is that long, and the heading
+# patterns take quadratic time on one long crafted title ("# 1111…", "# <<<<…").
+MAX_HEADING_TITLE_CHARS = 200
 
 
 @dataclass(frozen=True)
@@ -144,8 +147,11 @@ class Region:
 
 
 def normalize_heading(title: str) -> str:
-    """Heading text without emphasis, HTML tags, numbering and trailing punctuation, lower-cased."""
-    text = re.sub(r"<[^>]*>", " ", title)
+    """Heading text without emphasis, HTML tags, numbering and trailing punctuation, lower-cased.
+
+    Reads the first MAX_HEADING_TITLE_CHARS characters of ``title`` only.
+    """
+    text = re.sub(r"<[^>]*>", " ", title[:MAX_HEADING_TITLE_CHARS])
     text = re.sub(r"[*_`~]+", " ", text)
     text = " ".join(text.split()).strip(" .:")
     name = _NUMBERING_RE.sub("", text).lower()
@@ -496,13 +502,18 @@ def _entry_runs(text: str, start: int, end: int) -> list[tuple[int, int, int, in
 def _merge_regions(regions: list[Region]) -> list[Region]:
     """One region per role run; for body, a low-confidence candidate stays its own region so it can
     be reported. A merged run keeps the confidence of its first region."""
+    def same_run(previous: Region, region: Region) -> bool:
+        return previous.role == region.role and (region.role != "body" or previous.confidence == region.confidence)
+
     out: list[Region] = []
     for region in regions:
-        if out and out[-1].role == region.role and (region.role != "body" or out[-1].confidence == region.confidence):
+        if out and same_run(out[-1], region):
             continue
         if out and region.start == out[-1].start:
-            out[-1] = region
-            continue
+            # The region replaces an empty one, and may continue the run before it.
+            out.pop()
+            if out and same_run(out[-1], region):
+                continue
         out.append(region)
     return out
 

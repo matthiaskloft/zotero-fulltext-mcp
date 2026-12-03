@@ -224,6 +224,26 @@ class ZoteroWriteTests(unittest.TestCase):
             self.assertTrue(any("risk_level='destructive'" in error for error in validation.errors))
             self.assertTrue(any("exact Zotero key" in error for error in validation.errors))
 
+    def test_validate_refuses_target_keys_that_are_not_zotero_item_keys(self):
+        bad = [".", "..", "ABCD234", "ABCD23456", "abcd2345", "OLDPDF23", "LINKED01", "ABCD/234", "ABCD2345\n"]
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp) / "write_plan.jsonl"
+            records = [
+                WritePlanRecord(operation="trash_item", approval_status="approved", risk_level="destructive",
+                                target={field: key}, dedupe={"action": "manual"})
+                for key in bad for field in ("zotero_parent_key", "zotero_attachment_key")
+            ]
+            records.append(WritePlanRecord(operation="trash_item", approval_status="approved",
+                                           risk_level="destructive", target={"zotero_parent_key": "ABCD2345"},
+                                           dedupe={"action": "manual"}))
+            write_plan(plan, records)
+
+            validation = validate_write_plan(plan, require_approved=True)
+
+            key_errors = [error for error in validation.errors if "is not a Zotero item key" in error]
+            self.assertEqual(len(key_errors), 2 * len(bad))
+            self.assertFalse(any(error.startswith(f"record {len(records)}:") for error in validation.errors))
+
     def test_validate_find_pdf_requires_metadata_or_exact_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan = Path(tmp) / "write_plan.jsonl"

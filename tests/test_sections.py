@@ -187,6 +187,15 @@ class DetectorGapTests(unittest.TestCase):
         self.assertEqual(normalize_heading("N O T E S"), "n o t e s")
         self.assertEqual(normalize_heading("Teil I Die Welt"), "teil i die welt")
 
+    def test_only_the_start_of_a_long_heading_is_read(self):
+        from zotero_pdf_text.sections import MAX_HEADING_TITLE_CHARS
+
+        prose = "a" * (MAX_HEADING_TITLE_CHARS - len("Introduction "))
+        self.assertEqual(normalize_heading(f"Introduction {prose}"), f"introduction {prose}")
+        self.assertEqual(normalize_heading(f"Introduction {prose} and more"), f"introduction {prose}")
+        self.assertEqual(normalize_heading("1" * 50_000), "1" * MAX_HEADING_TITLE_CHARS)
+        self.assertNotRegex(normalize_heading("1" * 50_000 + " References"), REFERENCES_HEADING_RE)
+
     def test_entry_markers_in_bold_blockquote_and_labels(self):
         for entry in (
             "**12.** Marlow Q, Quill R. A title. J Tests 2019;1:2-3.",
@@ -511,6 +520,22 @@ class SharedHeadingTests(unittest.TestCase):
         from extraction import observe
 
         self.assertIs(observe._REFERENCES_HEADING, REFERENCES_HEADING_RE)
+
+
+def test_merge_regions_joins_a_run_split_by_an_empty_region() -> None:
+    """An overlay that ends where the next one starts leaves an empty region; replacing it must not
+    leave two adjacent body regions (a spare chunk boundary)."""
+    from zotero_pdf_text.sections import Region, _merge_regions
+
+    merged = _merge_regions([
+        Region(0, "body", "high"), Region(100, "references", "medium"), Region(100, "body", "high"),
+        Region(200, "references", "high"),
+    ])
+    assert merged == [Region(0, "body", "high"), Region(200, "references", "high")]
+    # A low-confidence body candidate still stays its own region.
+    assert _merge_regions([
+        Region(0, "body", "high"), Region(100, "references", "medium"), Region(100, "body", "low"),
+    ]) == [Region(0, "body", "high"), Region(100, "body", "low")]
 
 
 if __name__ == "__main__":

@@ -124,7 +124,11 @@ which runs Zotero's own import translator (`translator` in the output) and saves
 the library or collection selected in Zotero's window (`save_target`). A selection outside My
 Library is refused before anything is written; `--collection Parent/Child` (or a unique name)
 puts the item into that collection of My Library instead, and Zotero's window then shows it.
-Unlike "Add by Identifier" it attaches no open-access PDF by itself; use `--with-pdf`. Before it imports,
+Unlike "Add by Identifier" it attaches no open-access PDF by itself; use `--with-pdf`. The
+doi.org request and each redirect go directly to the checked public address over https, never
+through `HTTP_PROXY`/`HTTPS_PROXY` or the system proxy, so on a network that reaches the web
+only through a proxy `import-doi` stops with "could not reach doi.org" and imports nothing (as
+`link-pdf --url` does). Before it imports,
 `import-doi` looks for an existing item with that DOI, and `check-pdf` looks for an existing PDF.
 Both read live from Zotero, through its local API when that is enabled and otherwise through
 debug-bridge; when neither answers they read a hash-verified copy of `zotero.sqlite` (so

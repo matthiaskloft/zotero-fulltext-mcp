@@ -158,15 +158,15 @@ class BibtexTests(unittest.TestCase):
         self.assertEqual(result.error, "debug-bridge unreachable")
 
     def test_execute_javascript_flags_only_a_response_timeout_as_timed_out(self):
-        with patch("zotero_pdf_text.bibtex.urllib.request.urlopen", side_effect=TimeoutError("timed out")) as urlopen:
+        with patch("zotero_pdf_text.zotero_local_api.open_local", side_effect=TimeoutError("timed out")) as urlopen:
             timed_out = execute_javascript("return 1;", timeout=90)
         self.assertFalse(timed_out.ok)
         self.assertTrue(timed_out.timed_out)
         self.assertIn("90 s", timed_out.error)
-        self.assertEqual(urlopen.call_args.kwargs["timeout"], 90)
+        self.assertEqual(urlopen.call_args.args[1], 90)
 
         refused = urllib.error.URLError(ConnectionRefusedError("refused"))
-        with patch("zotero_pdf_text.bibtex.urllib.request.urlopen", side_effect=refused):
+        with patch("zotero_pdf_text.zotero_local_api.open_local", side_effect=refused):
             unreachable = execute_javascript("return 1;")
         self.assertFalse(unreachable.ok)
         self.assertFalse(unreachable.timed_out)

@@ -20,6 +20,7 @@ from zotero_pdf_text.ingestion import ImportCandidate
 from zotero_pdf_text.zotero_write import WritePlanRecord, apply_write_plan, write_plan
 
 SERVER_ID = "abcdefghijkl"
+_KEY_DIGITS = str.maketrans("01", "QR")  # Zotero keys have no 0 or 1
 TARGETS = [{"id": "L1", "name": "My Library", "level": 0}, {"id": "C7", "name": "Inbox", "level": 1},
            {"id": "L5", "name": "Group", "level": 0}]
 GROUP_SELECTED = {"libraryID": 5, "libraryName": "Group", "libraryEditable": True, "editable": True,
@@ -133,7 +134,7 @@ def zotero() -> Iterator[tuple[FakeZotero, str]]:
             collections = [f"COLL{fake.selected['id']:04d}"] if fake.selected.get("id") else []
             saved = []
             for entry in entries:
-                key = f"IMP{len(fake.items):05d}"
+                key = f"IMP{len(fake.items):05d}".translate(_KEY_DIGITS)  # a valid Zotero key
                 fake.add(key, collections=collections, **entry)
                 saved.append(fake.items[key])
             return self._reply(201, saved)
@@ -236,16 +237,16 @@ class TestCreate:
 
     def test_existing_and_in_run_duplicates_are_skipped(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
         fake, origin = zotero
-        fake.add("OLDITEM2", itemType="journalArticle", title="Old", DOI="10.1000/OLD")
+        fake.add("PREVITM2", itemType="journalArticle", title="Old", DOI="10.1000/OLD")
         fake.add("TRASHED2", itemType="journalArticle", title="Binned", deleted=True)
-        fake.add("NOTEITM2", itemType="note", title="Twin")
+        fake.add("NTEITM23", itemType="note", title="Twin")
         result, _ = _apply(tmp_path, origin, [
             _record("create_item", title="Different title", doi=" 10.1000/old "),
             _record("create_item", title="Twin", doi="10.1000/twin"),
             _record("create_item", title="twin ", doi=""),
             _record("create_item", title="Binned"),
         ])
-        assert result.results[0] == "create_item: SKIP existing item OLDITEM2"
+        assert result.results[0] == "create_item: SKIP existing item PREVITM2"
         twin_key = result.results[1].removeprefix("create_item: CREATED item ")
         assert result.results[2] == f"create_item: SKIP existing item {twin_key}"
         assert result.results[3].startswith("create_item: CREATED item ")  # trashed items do not count
@@ -283,6 +284,84 @@ class TestCreate:
         assert result.results[0].startswith("UNKNOWN create_item:")
         assert result.results[1:] == ["NOT RUN create_item (row 2)", "NOT RUN trash_item (row 3)"]
         assert len(fake.posts) == 1
+
+    def test_an_unexpected_error_keeps_earlier_rows_and_stops_like_an_unknown_outcome(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        """Row 2 raises something no handler expects: row 1's result survives, row 3 is not run."""
+        fake, origin = zotero
+
+        def broken(doi: str, **_: Any) -> doi_import.DoiRecord:
+            raise RuntimeError("something nobody planned for")
+
+        result, script = _apply(tmp_path, origin, [
+            _record("create_item", title="Row one"),
+            _record("create_item", title="Row two", doi="10.1000/two", metadata_strategy="zotero_identifier"),
+            _record("create_item", title="Row three"),
+        ], fetch=broken)
+        script.assert_not_called()
+        assert result.via == "local_api" and result.auto_run_timed_out
+        assert result.results[0].startswith("create_item: CREATED item ")
+        assert result.results[1].startswith("UNKNOWN create_item: unexpected error (RuntimeError: something nobody")
+        assert result.results[2] == "NOT RUN create_item (row 3)"
+        assert sum(len(batch) for batch in fake.posts) == 1
+
+    def test_an_unexpected_error_in_row_one_does_not_claim_anything_was_applied(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+
+        def broken(doi: str, **_: Any) -> doi_import.DoiRecord:
+            raise RuntimeError("something nobody planned for")
+
+        result, _ = _apply(tmp_path, origin, [
+            _record("create_item", title="Row one", doi="10.1000/one", metadata_strategy="zotero_identifier"),
+            _record("create_item", title="Row two"),
+        ], fetch=broken)
+        assert not fake.posts and result.auto_run_timed_out
+        assert "Applied" not in result.instructions and "did not confirm" not in result.instructions
+        assert "unexpected error in row 1 (RuntimeError: something nobody planned for)" in result.instructions
+        assert result.instructions.count("unexpected error") == 1
+        assert "check Zotero" in result.instructions and "do not rerun this apply" in result.instructions
+
+    def test_an_unexpected_error_after_earlier_rows_says_which_row_stopped(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        _, origin = zotero
+
+        def broken(doi: str, **_: Any) -> doi_import.DoiRecord:
+            raise RuntimeError("something nobody planned for")
+
+        result, _ = _apply(tmp_path, origin, [
+            _record("create_item", title="Row one"),
+            _record("create_item", title="Row two", doi="10.1000/two", metadata_strategy="zotero_identifier"),
+        ], fetch=broken)
+        assert "did not confirm" not in result.instructions
+        assert "unexpected error in row 2" in result.instructions and "do not rerun this apply" in result.instructions
+
+    def test_an_unexpected_error_names_the_item_its_row_created(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        _, origin = zotero
+        pdf = tmp_path / "paper.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        with patch("zotero_pdf_text.zotero_write_local_api._link", side_effect=RuntimeError("link broke")):
+            result, _ = _apply(tmp_path, origin, [_record(
+                "create_item_with_linked_pdf", pdf_strategy="link_local_pdf", title="New paper", pdf_path=str(pdf),
+            )])
+        created = result.results[0].removeprefix("create_item_with_linked_pdf: CREATED item ")
+        assert result.results[1].startswith("UNKNOWN create_item_with_linked_pdf: unexpected error")
+        assert result.results[1].endswith(f"Keys involved: {created}")
+
+    def test_a_plan_key_that_is_not_an_item_key_is_refused_before_any_request(
+        self, tmp_path: Path, zotero: tuple[FakeZotero, str]
+    ) -> None:
+        fake, origin = zotero
+        with patch("zotero_pdf_text.zotero_local_api._request", side_effect=AssertionError("no request")):
+            with pytest.raises(ValueError, match="not a Zotero item key"):
+                _apply(tmp_path, origin, [_record("trash_item", target={"zotero_parent_key": ".."},
+                                                  risk="destructive")])
+        assert not fake.posts and not fake.patches
 
     def test_a_refused_create_is_an_error_row_and_the_run_goes_on(
         self, tmp_path: Path, zotero: tuple[FakeZotero, str]
@@ -329,15 +408,15 @@ class TestUpdateAndTrash:
         self, tmp_path: Path, zotero: tuple[FakeZotero, str]
     ) -> None:
         fake, origin = zotero
-        fake.add("CONFPAP2", itemType="conferencePaper", title="Old", date="2019-05-06", creators=[
+        fake.add("CNFPAP23", itemType="conferencePaper", title="Old", date="2019-05-06", creators=[
             {"creatorType": "author", "firstName": "Old", "lastName": "Author"},
             {"creatorType": "editor", "firstName": "Ed", "lastName": "Itor"}])
         result, _ = _apply(tmp_path, origin, [_record(
-            "update_metadata", target={"zotero_parent_key": "CONFPAP2"}, risk="medium",
+            "update_metadata", target={"zotero_parent_key": "CNFPAP23"}, risk="medium",
             title="Updated title", authors="Smith, John", venue="Fixture Venue",
         )])
-        assert result.results == ["UPDATED CONFPAP2"]
-        item = fake.items["CONFPAP2"]
+        assert result.results == ["UPDATED CNFPAP23"]
+        item = fake.items["CNFPAP23"]
         assert (item["title"], item["date"], item["proceedingsTitle"]) == ("Updated title", "2019-05-06", "Fixture Venue")
         assert [(c["creatorType"], c["lastName"]) for c in item["creators"]] == [("author", "Smith"), ("editor", "Itor")]
         key, body, _ = fake.patches[-1]
@@ -345,24 +424,24 @@ class TestUpdateAndTrash:
 
     def test_update_uses_the_primary_creator_type(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
         fake, origin = zotero
-        fake.add("PROGRAM2", itemType="computerProgram", title="P", creators=[
+        fake.add("PRGRAMS2", itemType="computerProgram", title="P", creators=[
             {"creatorType": "programmer", "lastName": "Old"}, {"creatorType": "contributor", "lastName": "Tributor"}])
-        _apply(tmp_path, origin, [_record("update_metadata", target={"zotero_parent_key": "PROGRAM2"},
+        _apply(tmp_path, origin, [_record("update_metadata", target={"zotero_parent_key": "PRGRAMS2"},
                                           risk="medium", title="P", authors="Smith, John")])
-        assert [(c["creatorType"], c["lastName"]) for c in fake.items["PROGRAM2"]["creators"]] == [
+        assert [(c["creatorType"], c["lastName"]) for c in fake.items["PRGRAMS2"]["creators"]] == [
             ("programmer", "Smith"), ("contributor", "Tributor")]
 
     def test_missing_and_trash(self, tmp_path: Path, zotero: tuple[FakeZotero, str]) -> None:
         fake, origin = zotero
         fake.add("BINME234", itemType="book", title="Bin me")
         result, _ = _apply(tmp_path, origin, [
-            _record("update_metadata", target={"zotero_parent_key": "GONE2345"}, risk="medium", title="x"),
+            _record("update_metadata", target={"zotero_parent_key": "VANISH23"}, risk="medium", title="x"),
             _record("trash_item", target={"zotero_parent_key": "BINME234"}, risk="destructive"),
-            _record("trash_item", target={"zotero_parent_key": "GONE2345"}, risk="destructive"),
+            _record("trash_item", target={"zotero_parent_key": "VANISH23"}, risk="destructive"),
         ])
         assert result.results == [
-            "MISSING item GONE2345 for update", "TRASHED BINME234",
-            'MISSING item for trash: {"zotero_parent_key":"GONE2345"}',
+            "MISSING item VANISH23 for update", "TRASHED BINME234",
+            'MISSING item for trash: {"zotero_parent_key":"VANISH23"}',
         ]
         assert fake.items["BINME234"]["deleted"] is True
 
@@ -439,7 +518,7 @@ class TestLinkPdf:
         fake.add("PARENT23", itemType="journalArticle", title="Paper")
         if existing.get("path") == "SAME":
             existing = {**existing, "path": str(pdf)}
-        fake.add("OLD23456", itemType="attachment", parentItem="PARENT23", **existing)
+        fake.add("PREV2345", itemType="attachment", parentItem="PARENT23", **existing)
         result, _ = _apply(tmp_path, origin, [
             _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
                     pdf_path=str(pdf)),
@@ -452,14 +531,14 @@ class TestLinkPdf:
     ) -> None:
         fake, origin = zotero
         fake.add("PARENT23", itemType="journalArticle", title="Paper")
-        fake.add("OLD23456", itemType="attachment", parentItem="PARENT23", title="Other",
+        fake.add("PREV2345", itemType="attachment", parentItem="PARENT23", title="Other",
                  linkMode="linked_file", path="attachments:papers/paper.pdf")
         with patch("zotero_pdf_text.link_pdf_local_api._local_path", return_value=None):
             result, _ = _apply(tmp_path, origin, [
                 _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
                         pdf_path=str(pdf)),
             ])
-        assert result.results[0].startswith("ERROR link_pdf: could not resolve the file of attachment OLD23456")
+        assert result.results[0].startswith("ERROR link_pdf: could not resolve the file of attachment PREV2345")
         assert len(self._attachments(fake, "PARENT23")) == 1 and fake.posts == []
 
     def test_a_trashed_attachment_does_not_count(
@@ -467,7 +546,7 @@ class TestLinkPdf:
     ) -> None:
         fake, origin = zotero
         fake.add("PARENT23", itemType="journalArticle", title="Paper")
-        fake.add("OLD23456", itemType="attachment", parentItem="PARENT23", title="paper.pdf",
+        fake.add("PREV2345", itemType="attachment", parentItem="PARENT23", title="paper.pdf",
                  linkMode="linked_file", path=str(pdf), deleted=True)
         result, _ = _apply(tmp_path, origin, [
             _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
@@ -481,14 +560,14 @@ class TestLinkPdf:
         fake, origin = zotero
         fake.add("PARENT23", itemType="journalArticle", title="Paper")
         rows = [
-            _record("link_pdf", target={"zotero_parent_key": "GONE2345"}, pdf_strategy="link_local_pdf",
+            _record("link_pdf", target={"zotero_parent_key": "VANISH23"}, pdf_strategy="link_local_pdf",
                     pdf_path=str(pdf)),
             _record("link_pdf", target={"zotero_parent_key": "PARENT23"}, pdf_strategy="link_local_pdf",
                     pdf_path=str(pdf)),
         ]
         with patch("zotero_pdf_text.zotero_write_local_api.os.path.isfile", return_value=False):
             result, _ = _apply(tmp_path, origin, rows)
-        assert result.results[0] == "MISSING parent GONE2345 for paper.pdf"
+        assert result.results[0] == "MISSING parent VANISH23 for paper.pdf"
         assert result.results[1].startswith("ERROR link_pdf: the PDF is not an existing file")
         assert self._attachments(fake, "PARENT23") == []
 
@@ -654,7 +733,7 @@ class TestIdentifier:
         self, tmp_path: Path, zotero: tuple[FakeZotero, str], pdf: Path, status: int, warning: str
     ) -> None:
         fake, origin = zotero
-        key = "IMP00000"  # the fake's first imported key
+        key = "IMPQQQQQ"  # the fake's first imported key
         fake.patch_status[key] = status
         result, _ = _apply(tmp_path, origin, [self._row(
             "10.1000/abc", "create_item_with_linked_pdf", pdf_strategy="link_local_pdf", pdf_path=str(pdf))])

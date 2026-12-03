@@ -6,19 +6,29 @@ It verifies the version, lockfile, citation, README pin and dated changelog, and
 commits outside `master`. Only stable three-part versions are supported.
 
 The workflow reruns the three-OS CI and isolated real-Zotero tests against the actual
-tagged commit. It builds the wheel and sdist, checks metadata with Twine, inspects their
-contents for local runtime/config files, and installs the wheel with `[mcp]` into a clean
+tagged commit. The jobs run in this order: `validate` → `ci`, `live-zotero` → `build` →
+`verify` → `pypi` (tag push) or `testpypi` (manual run) → `github-release` (after `pypi`).
+`build` only builds the wheel and sdist (with the hatchling version pinned in
+`pyproject.toml`), records each file's SHA-256 as a job output and uploads `dist/`.
+`verify` downloads that artifact, checks metadata with the pinned Twine, inspects the
+archives for local runtime/config files, and installs the wheel with `[mcp]` into a clean
 environment using ordinary pip resolution. Both console commands must run outside the
-checkout and `pip check` must pass. Publishing downloads those same checked artifacts;
-it does not rebuild them.
+checkout and `pip check` must pass. Because these checks run in a separate job on a
+downloaded copy, nothing they execute can change the files that are published. Publishing
+downloads the same artifact; it does not rebuild it. `verify`, `pypi`, `testpypi` and
+`github-release` each refuse to continue unless the downloaded files are exactly the files
+and SHA-256 hashes `build` recorded. The `release-notes` artifact is written and hashed in
+`validate`, and `github-release` checks that hash before using it. The `pypi` job also checks through the GitHub API that
+the tagged commit is on `master` before uploading. Every action is pinned to a commit SHA;
+Dependabot (`.github/dependabot.yml`) proposes updates weekly.
 
 ## One-time setup before the first upload
 
 1. Create GitHub environments named `pypi` and `testpypi` under repository Settings →
    Environments. Require a reviewer for `pypi` and restrict production deployments to
    `v*` **tags**, not branches named `v*`. Allow only the `master` **branch** for `testpypi`.
-   These environments are already configured in this repository; check their settings when
-   changing maintainers or copying this workflow elsewhere. The owner can approve their own
+   Check these settings against the list below when changing maintainers or copying this
+   workflow elsewhere. The owner can approve their own
    production run, so a solo maintainer can still publish after explicitly reviewing it.
 2. Sign in to [PyPI](https://pypi.org/manage/account/publishing/) and register a pending
    Trusted Publisher (or add a publisher to the existing project if you own it):
@@ -38,6 +48,26 @@ The publisher values must match exactly. The workflow filename is `release.yml`,
 full repository path; the account/environment registrations are separate for each index.
 No PyPI credentials are needed for build/test jobs.
 
+## Repository settings this release process relies on
+
+A tag push runs the `release.yml` of the tagged commit, so the checks in that file protect a
+release only as far as these settings, which live outside the repository, stop a tag that should
+not exist. Read them with `gh api --method GET` (`repos/OWNER/REPO/rulesets`,
+`repos/OWNER/REPO/environments/pypi`, `.../environments/pypi/deployment-branch-policies`):
+
+- **Tag ruleset for `v*`** (target `tag`, include `refs/tags/v*`): rules `creation`, `update`
+  and `deletion`, with only the maintainer as bypass actor. Without it anyone with write access
+  can push a release tag, or move or delete one.
+- **`pypi` environment**: the maintainer as required reviewer, and a deployment policy allowing
+  only `v*` **tags**. The reviewer is the last human check before an upload; the tag policy keeps
+  branches named `v*` out.
+- **`testpypi` environment**: a deployment policy allowing only the `master` **branch**.
+- **Trusted Publishers** on PyPI and TestPyPI bound to `release.yml` and the matching environment
+  (see above).
+- **`master` branch ruleset**: pull requests, linear history, no force pushes or deletion, and the
+  required checks `test (ubuntu-latest)`, `test (windows-latest)` and `test (macos-latest)`. The
+  `pypi` job's ancestor check relies on `master` only moving through reviewed pull requests.
+
 ## First-publication rehearsal
 
 Authenticate GitHub CLI for the repository, then dispatch the merged workflow:
@@ -48,7 +78,7 @@ gh run list --workflow release.yml --limit 5
 ```
 
 Use `gh run watch RUN_ID` or open that run in GitHub Actions. `validate`, `ci`, `live-zotero`,
-`build` and `testpypi` must succeed. `pypi` and `github-release` are skipped for a rehearsal.
+`build`, `verify` and `testpypi` must succeed. `pypi` and `github-release` are skipped for a rehearsal.
 Confirm the expected version's wheel and source archive appear on TestPyPI.
 
 To test the uploaded wheel, use a fresh virtual environment. Download the package itself
@@ -110,13 +140,16 @@ build under the same version or move a published tag. Existing GitHub releases a
 | --- | --- |
 | `validate` rejects the tag or metadata | Fix the release PR and prepare a correctly matching new tag; do not move a published tag. Manual rehearsals must use `master`. |
 | CI, live Zotero, metadata or wheel-install checks fail | Inspect that job's logs. Fix and review the cause before publishing; upload jobs remain blocked. |
+| A hash check fails (`verify`, `pypi`, `testpypi` or `github-release`) | A downloaded artifact (`release-distributions`, or `release-notes` in `github-release`) differs from what `build` or `validate` recorded. Do not rerun only the failed job and do not upload by hand. Investigate the run (which file, which hash) and treat it as possible tampering. Before PyPI accepted anything, rerun the whole workflow from the same tag once the cause is understood. If `pypi` already succeeded, do not rerun it: create the GitHub release manually from the files PyPI published and the dated changelog entry. |
+| `pypi` reports that the tagged commit is not on `master` | The tag points outside `master`, although `validate` passed. Do not approve or rerun; investigate how the tag and workflow were changed. |
 | Production waits for approval | Approve the `pypi` environment deployment after reviewing the checks. A queued approval is not a failed upload. |
 | Trusted Publishing authentication fails | Check the index account's publisher owner, repository, `release.yml` filename and environment. Verify that the project name is available or belongs to that account. Fix the registration, then rerun the failed upload job if no files were accepted. |
 | Index rejects an existing version/file | Check which files were accepted before retrying. Do not enable blanket skip-existing behavior to conceal differing artifacts; resolve partial uploads or use a new version. |
-| PyPI succeeds but GitHub release creation fails | Use `gh run rerun RUN_ID --failed` to retry failed jobs only. The successful PyPI job must not be rerun. Alternatively create the GitHub release manually with the same tag, notes and published artifacts. |
+| PyPI succeeds but GitHub release creation fails | If the failure was a hash check, follow the hash-check row instead. Otherwise use `gh run rerun RUN_ID --failed` to retry failed jobs only. The successful PyPI job must not be rerun. Alternatively create the GitHub release manually with the same tag, notes and published artifacts. |
 | A GitHub release draft already exists | The workflow fails rather than treating the draft as a completed release. Inspect the draft's tag, notes and assets; finish uploading the checked distributions and publish it manually. An interrupted asset upload may have left only some files attached. Do not repeat the successful PyPI upload. |
 
-Build artifacts are named `release-distributions` and `release-notes` on the workflow run.
+Build artifacts are named `release-distributions` (from `build`) and `release-notes` (from
+`validate`) on the workflow run.
 Real-Zotero diagnostics are in `live-zotero-results-<zotero version>`, one per tested release. Keep these available when investigating
 failures. Do not merge unrelated fixes or replace artifacts while an existing release run is
 waiting for approval; cancel that run and prepare another reviewed version if the release changes.

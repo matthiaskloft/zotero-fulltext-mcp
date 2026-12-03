@@ -356,3 +356,16 @@ class TestWritePathCheck:
 ])
 def test_local_api_follows_the_bridge_endpoint(bridge: str, expected: str) -> None:
     assert api.endpoint_beside(bridge) == expected
+
+
+@pytest.mark.parametrize("key", [".", "..", "", "ABCD/234", "%2e%2e", "ABCD2345\n", "LINKED01"])
+def test_a_key_that_is_not_an_item_key_is_refused_before_any_request(key: str) -> None:
+    with patch.object(api, "_request", side_effect=AssertionError("no request may be sent")):
+        with pytest.raises(api.LocalApiItemNotFound, match="not a Zotero item key"):
+            api.list_file_attachments(key, "http://127.0.0.1:9/api")
+    assert not api.is_item_key(key)
+
+
+def test_item_keys_use_zoteros_alphabet() -> None:
+    assert api.is_item_key("ABCD2345") and api.quoted_key("ABCD2345") == "ABCD2345"
+    assert not api.is_item_key("ABCD234O")  # Zotero leaves out 0, 1 and O

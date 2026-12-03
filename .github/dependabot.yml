@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # Actions are pinned to commit SHAs; Dependabot bumps the SHA and its version comment.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  # Python dependencies of the uv project. Pins inside workflow `run:` steps (twine, the uv
+  # version) are not watched by any entry here, and the hatchling pin in [build-system] may not
+  # be either; check those by hand.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly

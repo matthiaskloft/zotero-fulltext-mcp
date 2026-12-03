@@ -6,7 +6,8 @@ derived image crops (``crops/<key>/``) and the hand-reviewed ground-truth labels
 (``labels.json``) are tracked, so CI runs against them with no network and no cached PDF present.
 
 Pipeline per paper:
-  1. fetch(key)   -- download osf.io/<osf_id>/download to the cache, or reuse the cached copy.
+  1. fetch(key)   -- download osf.io/<osf_id>/download to the cache, or reuse the cached copy;
+                     either way only if it matches the paper's pinned ``sha256`` in sources.json.
   2. extract(key) -- run the real pymupdf4llm crop extraction, emit stable-named crops plus a
                      geometry manifest, and render montage sheets into the (gitignored) cache for
                      visual labelling.
@@ -23,7 +24,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 import sys
 import tempfile
 import urllib.request
@@ -87,26 +90,63 @@ def load_papers() -> dict:
     return json.loads(SOURCES.read_text(encoding="utf-8"))["papers"]
 
 
-def fetch(key: str, meta: dict) -> Path:
-    """Cache the paper's PDF on first use; reuse it thereafter. Returns the cached path."""
+# OSF ids are short lowercase alphanumerics; anything else would change the URL's path or query.
+OSF_ID = re.compile(r"[a-z0-9]{5,}")
+# Far above any preprint; a response past this is not the paper.
+MAX_PDF_BYTES = 100 * 1024 * 1024
+
+
+def fetch(key: str, meta: dict, cache_dir: Path = CACHE_DIR) -> Path:
+    """The paper's PDF from the cache or OSF, only ever if it matches the pinned SHA-256.
+
+    The pin is what decides which bytes MuPDF parses here and which crops get committed, so a
+    missing pin refuses rather than trusting whatever the OSF record or the cache folder holds. OSF
+    serves a preprint's latest version, so a new upstream version also stops here until it has been
+    reviewed and re-pinned.
+    """
     osf_id = meta.get("osf_id")
     if not osf_id:
         raise SystemExit(f"{key}: no osf_id in sources.json yet; cannot fetch. Fill it in first.")
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    pdf = CACHE_DIR / f"{key}.pdf"
-    if pdf.exists() and pdf.stat().st_size > 0:
-        print(f"{key}: cache hit ({pdf.stat().st_size} bytes)")
-        return pdf
+    if not isinstance(osf_id, str) or not OSF_ID.fullmatch(osf_id):
+        raise SystemExit(f"{key}: osf_id {osf_id!r} is not an OSF id.")
     url = OSF_DOWNLOAD.format(osf_id=osf_id)
+    pdf = cache_dir / f"{key}.pdf"
+    pinned = meta.get("sha256")
+    if not pinned:
+        found = f" The cached {pdf.name} has sha256 {_sha256(pdf.read_bytes())}." if pdf.is_file() else ""
+        raise SystemExit(
+            f"{key}: no sha256 pinned in sources.json, so nothing is fetched or parsed. Download {url} "
+            f"yourself, check it is the intended version, and pin its SHA-256.{found}"
+        )
+    if pdf.exists():
+        if _sha256(pdf.read_bytes()) != pinned:
+            raise SystemExit(
+                f"{key}: cached {pdf} does not match the pinned sha256. Delete it to refetch, or review "
+                "it and update the pin."
+            )
+        print(f"{key}: cache hit, sha256 verified")
+        return pdf
     print(f"{key}: fetching {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "zotero-fulltext-mcp benchmark builder"})
     with urllib.request.urlopen(req, timeout=120) as response:
-        data = response.read()
+        data = response.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        raise SystemExit(f"{key}: download is larger than {MAX_PDF_BYTES} bytes; not the preprint.")
     if not data.startswith(b"%PDF"):
         raise SystemExit(f"{key}: downloaded content is not a PDF (osf_id {osf_id} wrong?).")
+    if _sha256(data) != pinned:
+        raise SystemExit(
+            f"{key}: download does not match the pinned sha256 (got {_sha256(data)}); OSF may serve a "
+            "newer version. Review it before updating the pin."
+        )
+    cache_dir.mkdir(parents=True, exist_ok=True)
     pdf.write_bytes(data)
     print(f"{key}: cached {len(data)} bytes")
     return pdf
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def _cut(line: str, width: int) -> str:

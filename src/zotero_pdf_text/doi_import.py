@@ -39,9 +39,10 @@ import urllib.request
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from email.message import Message
 from typing import Any
 
-from . import zotero_local_api
+from . import pdf_fetch, zotero_local_api
 from .bibtex import DEFAULT_CONNECTOR_ENDPOINT
 from .identity import normalize_doi
 
@@ -160,7 +161,7 @@ def detected_translator(text: str) -> str:
             break
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deeply to parse
         return ""
     items = data if isinstance(data, list) else [data]
     if items and all(isinstance(i, dict) and isinstance(i.get("type"), str) and i["type"] in _CSL_TYPES for i in items):
@@ -173,28 +174,45 @@ def detected_translator(text: str) -> str:
     return ""
 
 
-def fetch_doi_record(doi: str, *, timeout: float = FETCH_TIMEOUT_SECONDS) -> DoiRecord:
-    """Ask doi.org for the record the way Zotero's DOI translator does. Raises _Refused."""
+def fetch_doi_record(
+    doi: str,
+    *,
+    timeout: float = FETCH_TIMEOUT_SECONDS,
+    resolver: pdf_fetch.Resolver | None = None,
+    connection_factory: pdf_fetch.ConnectionFactory | None = None,
+) -> DoiRecord:
+    """Ask doi.org for the record the way Zotero's DOI translator does. Raises _Refused.
+
+    The request and every redirect hop go through `pdf_fetch.open_checked`: https only, public
+    addresses only, so a registration agency's redirect cannot reach this machine or its network.
+    """
     url = "https://doi.org/" + urllib.parse.quote(doi, safe="/")
-    request = urllib.request.Request(url, headers={"Accept": DOI_ACCEPT, "User-Agent": USER_AGENT})
+    headers = {"Accept": DOI_ACCEPT, "User-Agent": USER_AGENT}
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read(MAX_RECORD_BYTES + 1)
-            content_type = response.headers.get_content_type()
-            charset = response.headers.get_content_charset() or "utf-8"
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise _Refused(f"doi.org does not know the DOI {doi}", no_record=True) from exc
-        raise _Refused(f"doi.org answered HTTP {exc.code} for {doi}") from exc
-    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
-        raise _Refused(f"could not reach doi.org ({getattr(exc, 'reason', exc)})") from exc
+        with pdf_fetch.open_checked(
+            url, headers, timeout=timeout, resolver=resolver, connection_factory=connection_factory
+        ) as (response, _final_url):
+            status = response.status
+            body = response.read(MAX_RECORD_BYTES + 1) if status == 200 else b""
+            content_header = Message()
+            content_header["Content-Type"] = response.getheader("Content-Type") or "text/plain"
+    except pdf_fetch.PdfFetchError as exc:
+        raise _Refused(f"could not reach doi.org ({exc})") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise _Refused(f"could not reach doi.org ({exc})") from exc
+    if status == 404:
+        raise _Refused(f"doi.org does not know the DOI {doi}", no_record=True)
+    if status != 200:
+        raise _Refused(f"doi.org answered HTTP {status} for {doi}")
+    content_type = content_header.get_content_type()
+    charset = content_header.get_content_charset() or "utf-8"
     if len(body) > MAX_RECORD_BYTES:
         raise _Refused(f"the record from doi.org is larger than {MAX_RECORD_BYTES // (1024 * 1024)} MB")
     if content_type == "text/html":
         raise _Refused(f"doi.org has no metadata record for {doi} (it answered with a web page)", no_record=True)
     try:
         text = body.decode(charset)
-    except (LookupError, UnicodeDecodeError) as exc:
+    except (LookupError, ValueError) as exc:  # ValueError: UnicodeError, also a NUL in the charset
         raise _Refused(f"the record from doi.org is not valid {charset} text") from exc
     return DoiRecord(text=text, content_type=content_type)
 
@@ -206,7 +224,7 @@ def _connector_post(endpoint: str, path: str, body: bytes, content_type: str,
         headers={"Content-Type": content_type, **CONNECTOR_HEADERS},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with zotero_local_api.open_local(request, timeout) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read() if exc.fp else b""
@@ -438,7 +456,7 @@ def _confirm_library(result: DoiImportResult, endpoint: str) -> None:
     """
     key = result.item_keys[0]
     try:
-        zotero_local_api._get_json(endpoint, f"users/0/items/{key}", None,
+        zotero_local_api._get_json(endpoint, f"users/0/items/{zotero_local_api.quoted_key(key)}", None,
                                    zotero_local_api.LOCAL_API_TIMEOUT_SECONDS)
     except zotero_local_api.LocalApiItemNotFound:
         result.ok, result.outcome = False, "error"

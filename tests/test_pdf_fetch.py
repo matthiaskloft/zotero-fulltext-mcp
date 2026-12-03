@@ -165,6 +165,13 @@ def test_unresolvable_host_is_an_error() -> None:
         resolve_public_addresses("nowhere.example", 443, fail)
 
 
+@pytest.mark.parametrize("host", ["a..b.example", "a" * 64 + ".example"], ids=["empty-label", "long-label"])
+def test_a_host_name_the_resolver_cannot_encode_is_refused(host: str) -> None:
+    """The system resolver raises UnicodeError (an empty or over-long label), not OSError."""
+    with pytest.raises(PdfFetchError, match="could not resolve"):
+        resolve_public_addresses(host, 443)
+
+
 # ---------------------------------------------------------------------------
 # Downloads
 # ---------------------------------------------------------------------------

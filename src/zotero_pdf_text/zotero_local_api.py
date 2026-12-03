@@ -15,7 +15,9 @@ Behaviour cited below is from Zotero's `chrome/content/zotero/xpcom/server/serve
 from __future__ import annotations
 
 import http.client
+import ipaddress
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -77,6 +79,74 @@ class LocalApiCapabilities:
         return asdict(self)
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: urllib would resend the request's headers (the write key, the
+    debug-bridge token) to the new location. The 3xx answer is raised as `HTTPError` instead."""
+
+    def redirect_request(
+        self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Message, newurl: str
+    ) -> urllib.request.Request | None:
+        return None
+
+
+# Requests to the local Zotero (local API, debug-bridge, Better BibTeX, connector) carry the write
+# key, the debug-bridge token, scripts and PDF bytes, so they never go through a proxy, not even
+# one named by HTTP_PROXY or the system settings, and never follow a redirect.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirects())
+
+
+def open_local(request: urllib.request.Request | str, timeout: float) -> Any:
+    """Open ``request`` directly, ignoring proxy settings and refusing redirects (a 3xx answer
+    raises `urllib.error.HTTPError`). Otherwise raises what `urllib.request.urlopen` does."""
+    return _LOCAL_OPENER.open(request, timeout=timeout)
+
+
+def is_loopback_endpoint(endpoint: str) -> bool:
+    """True when ``endpoint``'s host is ``localhost`` or a loopback IP literal (no DNS lookup).
+
+    An IPv4-mapped IPv6 literal counts when the IPv4 address is loopback (``::ffff:127.0.0.1``).
+    Not loopback: other names under ``.localhost``, which
+    resolvers should but need not answer with a loopback address (RFC 6761), so they may reach
+    another host; ``0.0.0.0``, the unspecified address, not a loopback one; and spellings
+    ``ipaddress`` does not parse as an IP literal (``localhost.``, ``127.1``, ``127.0.0.1.``), which a
+    resolver may look up as names. The answer also decides where the local API write key may be sent.
+    """
+    try:
+        host = urllib.parse.urlsplit(endpoint).hostname or ""
+    except ValueError:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped.is_loopback
+    return address.is_loopback
+
+
+# Zotero.Utilities.allowedKeyChars (zotero/utilities); isValidObjectKey takes exactly eight of them.
+ITEM_KEY_CHARS = "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ"
+_ITEM_KEY = re.compile(f"[{ITEM_KEY_CHARS}]{{8}}")
+
+
+def is_item_key(key: object) -> bool:
+    """Whether ``key`` has the shape of a Zotero item key."""
+    return isinstance(key, str) and _ITEM_KEY.fullmatch(key) is not None
+
+
+def quoted_key(key: str) -> str:
+    """An item key as one URL path segment.
+
+    Anything that is not a Zotero item key (``..``, an empty string, a path) raises
+    `LocalApiItemNotFound` before a request is built: no item can have it.
+    """
+    if not is_item_key(key):
+        raise LocalApiItemNotFound(f"{key!r} is not a Zotero item key (eight characters from {ITEM_KEY_CHARS})")
+    return urllib.parse.quote(key, safe="")
+
+
 def _url(endpoint: str, path: str, params: Mapping[str, str] | None = None) -> str:
     url = endpoint.rstrip("/") + "/" + path.lstrip("/")
     if params:
@@ -89,7 +159,7 @@ def _request(url: str, timeout: float) -> tuple[int, Message, bytes]:
         url, headers={"Accept": "application/json", "Zotero-API-Version": _API_VERSION}, method="GET"
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_local(request, timeout) as response:
             return response.status, response.headers, response.read()
     except urllib.error.HTTPError as exc:
         body = exc.read() if exc.fp else b""
@@ -188,7 +258,7 @@ def _child_attachments(parent_key: str, endpoint: str, library: str, timeout: fl
     the children of a trashed parent, which are not trashed themselves. Each child carries
     `deleted: true` only when it is in the trash itself.
     """
-    quoted = urllib.parse.quote(parent_key, safe="")
+    quoted = quoted_key(parent_key)
     _item_data(_get_json(endpoint, f"{library}/items/{quoted}", None, timeout))
     entries = _get_json(endpoint, f"{library}/items/{quoted}/children", {"includeTrashed": "1"}, timeout)
     if not isinstance(entries, list):

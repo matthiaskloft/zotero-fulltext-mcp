@@ -158,7 +158,7 @@ def execute_javascript(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with zotero_local_api.open_local(request, timeout) as response:
             body = response.read().decode("utf-8")
         try:
             result = json.loads(body)
@@ -885,6 +885,7 @@ def attach_pdf_from_url(
         res.size, res.sha256 = fetched.size, fetched.sha256
         uploaded: LinkPdfResult | None = None
         result: JavaScriptResult | None = None
+        bridge_never_ran = ""  # debug-bridge's error when it was tried and did not run the import
         if local_api:
             from . import link_pdf_local_api
 
@@ -896,6 +897,7 @@ def attach_pdf_from_url(
                 )
                 if not result.ok and not result.timed_out and _bridge_never_ran(result.error):
                     res.local_api_error = f"debug-bridge did not run ({result.error}); uploaded instead"
+                    bridge_never_ran = result.error
                     result = None
                 else:
                     res.local_api_error = "file larger than ZotMoov's auto-move window allows; used debug-bridge"
@@ -908,6 +910,14 @@ def attach_pdf_from_url(
                     res.local_api_error = attempt
                 else:
                     uploaded = attempt
+        if uploaded is None and result is None and bridge_never_ran:
+            # debug-bridge already failed before running anything; asking it again cannot help.
+            return finish(
+                "error",
+                f"neither debug-bridge ({bridge_never_ran}) nor Zotero's local API ({res.local_api_error}) "
+                "could take the file",
+                "Nothing was attached.",
+            )
         if uploaded is None and result is None:
             result = execute_javascript(
                 _import_file_js(parent_key, str(fetched.path), allow_additional),
@@ -1070,7 +1080,7 @@ def _json_rpc(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with zotero_local_api.open_local(request, 30) as response:
             raw = _read_bounded(response, max_response_bytes)
             data = json.loads(raw.decode("utf-8"))
     except urllib.error.URLError as exc:

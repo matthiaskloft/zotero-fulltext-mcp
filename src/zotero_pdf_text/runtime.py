@@ -5,10 +5,11 @@ import subprocess
 import sys
 import time
 import urllib.error
-import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
+
+from . import zotero_local_api
 
 
 def _default_zotero_exe() -> Path:
@@ -101,7 +102,7 @@ def probe_zotero_connector(
     timeout_seconds: float = 1.0,
 ) -> tuple[bool, str]:
     try:
-        with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
+        with zotero_local_api.open_local(url, timeout_seconds) as response:
             body = response.read(200).decode("utf-8", errors="replace").strip()
         return True, body or f"HTTP {response.status}"
     except urllib.error.URLError as exc:

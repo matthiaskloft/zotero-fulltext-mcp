@@ -14,9 +14,17 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import install_secret
 from .config import ProjectConfig
-from .identity import classify_identity, normalize_doi, normalize_text, resolve_attachment_paths, safe_folder_id
+from .identity import (
+    classify_identity,
+    is_network_path,
+    is_within,
+    normalize_doi,
+    normalize_text,
+    resolve_attachment_paths,
+    safe_folder_id,
+)
 from .layout import RUN_INFO_FILENAME, new_run_dir
-from .pdf_probe import extract_early_text
+from .pdf_probe import PdfProbeUnavailableError, extract_early_text
 from .zotero_db import AttachmentRecord, load_attachment_records, snapshot_database
 
 try:
@@ -144,7 +152,9 @@ def run_dry_run(config: ProjectConfig) -> Path:
         records = load_attachment_records(db_snapshot)
         unreadable: dict[Path, str] = {}
         pdf_sources = _list_sources(config.linked_attachments, ".pdf", unreadable)
-        pdf_sources = _add_absolute_record_sources(pdf_sources, records, ".pdf", unreadable)
+        pdf_sources = _add_absolute_record_sources(
+            pdf_sources, records, ".pdf", unreadable, linked_root=config.linked_attachments
+        )
         epub_sources = _list_sources(config.linked_attachments, ".epub", unreadable)
         logger.info("Found %s PDFs and %s EPUBs", len(pdf_sources), len(epub_sources))
 
@@ -313,15 +323,22 @@ def _link_problem(zotero_path: str, kind: str, linked_root: Path) -> str | None:
         # current drive, and on POSIX a drive-letter path is a relative filename.
         return "foreign_path"
     if kind == "attachments_relative":
-        path = resolve_attachment_paths(zotero_path, linked_root)[0]
+        resolved = resolve_attachment_paths(zotero_path, linked_root)
+        if not resolved:
+            # Joined onto the root it names a network path outside it, which is never looked up.
+            return "foreign_path"
+        path = resolved[0]
     else:
         path = Path(zotero_path)
+        if is_network_path(zotero_path) and not is_within(path, linked_root):
+            # Looking it up would connect to the host it names (see identity.is_network_path).
+            return "foreign_path"
     try:
         if path.is_file():
             return None
     except OSError:
         return None
-    if kind == "attachments_relative" or _is_inside(path, linked_root):
+    if kind == "attachments_relative" or is_within(path, linked_root):
         return "missing_link"
     return "foreign_path"
 
@@ -333,11 +350,6 @@ def _link_basename(zotero_path: str, kind: str) -> str:
     if kind == "windows_absolute":
         return PureWindowsPath(zotero_path).name
     return PurePosixPath(zotero_path).name
-
-
-def _is_inside(path: Path, root: Path) -> bool:
-    candidate, base = _norm_path(path), _norm_path(root).rstrip("\\/")
-    return candidate == base or candidate.startswith(base + os.sep)
 
 
 def _list_sources(root: Path, suffix: str, unreadable: dict[Path, str] | None = None) -> list[SourceFile]:
@@ -356,6 +368,8 @@ def _add_absolute_record_sources(
     records: list[AttachmentRecord],
     suffix: str,
     unreadable: dict[Path, str] | None = None,
+    *,
+    linked_root: Path,
 ) -> list[SourceFile]:
     # The walk's unreadable files too, so one inside the root is not reported a second time.
     seen = {_norm_path(source.path) for source in sources} | {_norm_path(path) for path in unreadable or {}}
@@ -363,7 +377,8 @@ def _add_absolute_record_sources(
     for record in records:
         if not _is_pdf_record(record):
             continue
-        for path, method in _candidate_paths(record, Path()):
+        # The real root, so a network path outside it resolves to nothing and is never read.
+        for path, method in _candidate_paths(record, linked_root):
             if method != "absolute_path" or path.suffix.casefold() != suffix:
                 continue
             norm = _norm_path(path)
@@ -447,6 +462,8 @@ def _mapped_row(
             year_evidence=evidence.year_evidence,
             observed_dois=";".join(evidence.observed_dois),
         )
+    except PdfProbeUnavailableError:
+        raise
     except Exception as exc:
         return _row(
             classification="error",
@@ -508,6 +525,8 @@ def _metadata_candidate_row(
             year_evidence=evidence.year_evidence,
             observed_dois=";".join(evidence.observed_dois),
         )
+    except PdfProbeUnavailableError:
+        raise
     except Exception as exc:
         return _row(
             classification="error",

@@ -88,6 +88,7 @@ from .lock import PipelineLockedError, pipeline_write_lock
 from .output_status import output_status
 from . import index_repair, provenance_reconvert
 from .mapper import run_dry_run
+from .pdf_probe import PdfProbeUnavailableError
 from .mcp_contract import (
     ANNOTATION_MCP_TOOL_NAMES,
     BIBTEX_MCP_TOOL_NAME,
@@ -1244,7 +1245,7 @@ def main(argv: list[str] | None = None) -> int:
         validate_config(config)
         try:
             run_dir = run_dry_run(config)
-        except (SnapshotUnsafeError, SnapshotUnstableError) as exc:
+        except (SnapshotUnsafeError, SnapshotUnstableError, PdfProbeUnavailableError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(f"Dry-run complete: {run_dir}")
@@ -3016,7 +3017,10 @@ def _run_zotero_local_api(args: argparse.Namespace) -> int:
             "Choose 'Always Allow' to keep access for later writes, or 'Deny'. Waiting for your answer...",
             file=sys.stderr,
         )
-        result = writes.authorize(args.endpoint)
+        try:
+            result = writes.authorize(args.endpoint)
+        except writes.LocalApiWriteError as exc:
+            return emit({"ok": False, "outcome": "unavailable", "error": str(exc)}, str(exc), 1)
         return emit(result.to_dict(), result.message, 0 if result.ok else 1)
     if not caps.server_id:
         detail = caps.error or f"Zotero {caps.zotero_version} has no local API writes (Zotero 10+)"
@@ -3026,10 +3030,13 @@ def _run_zotero_local_api(args: argparse.Namespace) -> int:
         return emit(payload, f"No write access possible: {detail}", 0)
     try:
         if args.local_api_command == "forget":
-            forgotten = writes.forget_key(caps.server_id)
+            warnings: list[str] = []
+            forgotten = writes.forget_key(caps.server_id, warnings=warnings)
             message = (f"Stored write key for server {caps.server_id} deleted from {key_file}" if forgotten
                        else f"No write key was stored for server {caps.server_id}")
-            return emit({"ok": True, "forgotten": forgotten, "key_file": str(key_file)}, message, 0)
+            message += "".join(f"\nWarning: {warning}" for warning in warnings)
+            return emit({"ok": True, "forgotten": forgotten, "key_file": str(key_file), "warnings": warnings},
+                        message, 0)
         stored = writes.stored_key(caps.server_id) is not None
     except writes.LocalApiWriteError as exc:
         return emit({"ok": False, "error": str(exc)}, str(exc), 1)

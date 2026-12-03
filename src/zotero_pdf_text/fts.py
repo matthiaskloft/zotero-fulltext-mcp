@@ -2175,58 +2175,115 @@ def _extended_metadata(row: sqlite3.Row) -> dict[str, object]:
 # the paper title must not read as body-text evidence, and an absolute image path must not surface
 # in a snippet. The alt text stays searchable, and the `chunks` table keeps the original Markdown,
 # so passage retrieval and chunk_sha256 are unchanged.
-def _image_destination_end(text: str, open_paren: int, max_chars: int | None = None) -> int | None:
-    """Return the index just past the ``)`` closing an image destination opened at ``open_paren``.
+# Where a destination scan stands: the index it reads next, its open title quote (if any), whether
+# its title started on the next line, and how many parentheses it has open.
+_ScanFrame = tuple[int, str | None, bool, int]
+# Result of a scan: the index past its closing ``)`` (None when unterminated), and whether the
+# title started on the next line.
+_ScanResult = tuple[int | None, bool]
+# A scan started at an image ``(`` in a given state: (index, open title quote, title on next line).
+_ScanKey = tuple[int, str | None, bool]
+_ANGLE_DESTINATION_STOP_RE = re.compile(r"[>\n]")
+# The characters _scan_destination acts on, outside a title and inside each kind of title.
+_DESTINATION_STOPS: dict[str | None, re.Pattern[str]] = {
+    None: re.compile(r"[\n\\\"'()]"),
+    "'": re.compile(r"[\n'(]"),
+    '"': re.compile(r'[\n"(]'),
+}
 
-    Destinations may hold balanced parentheses (``OneDrive (Work)/fig.png``), be wrapped in
-    ``<...>``, and carry an optional quoted title, so the first ``)`` is not necessarily the end.
-    As in CommonMark, the title may start on the next line and a quoted title may continue across
-    lines, but a blank line always ends the reference. Returns None when the destination is
-    unterminated, or longer than ``max_chars`` when that bound is given.
+
+def _scan_destination(
+    text: str, start: int, image_parens: set[int], known: dict[_ScanKey, _ScanResult], limit: int
+) -> _ScanResult:
+    """Read an image destination from ``start`` until the ``)`` that closes it.
+
+    Destinations may hold balanced parentheses (``OneDrive (Work)/fig.png``) and carry an optional
+    quoted title, so the first ``)`` is not necessarily the end. As in CommonMark, the title may
+    start on the next line and a quoted title may continue across lines, but a blank line always
+    ends the reference.
+
+    A scan's future depends only on its position, its state (open quote, title on the next line)
+    and how many parentheses it has open. So on reaching an image ``(`` (one of ``image_parens``)
+    it takes the result of a scan started there in its state, with no parenthesis open, from
+    ``known``, computing and keeping it first when missing: a failure there is its failure, and a
+    ``)`` there closes one of its own parentheses or the destination. Every such result is
+    computed once, so all the scans of a text take linear time between them, where reading each
+    on its own made a line of unterminated references cost quadratic time. Pending scans wait on
+    a stack, not in recursion, since one can wait on the next across a whole line.
+
+    The scan reads no character at or past ``limit`` and fails when it would have to. A result
+    cut short by the limit is kept in ``known`` too: it is reused only by scans with a lower limit
+    (see _image_destination_ends), which would be cut short as well.
     """
-    n = len(text) if max_chars is None else min(len(text), open_paren + 1 + max_chars)
-    i = open_paren + 1
-    while i < n and text[i] in " \t":
-        i += 1
-    if i < n and text[i] == "<":
-        close = text.find(">", i + 1, n)
-        if close == -1 or "\n" in text[i:close]:
-            return None
-        i = close + 1
-    depth = 0
-    quote: str | None = None
-    title_line_break = False
-    while i < n:
-        char = text[i]
-        if char == "\n":
-            following = i + 1
-            while following < n and text[following] in " \t":
-                following += 1
-            if following >= n or text[following] == "\n":
-                return None
-            if quote is None:
-                # Only the whitespace before a title may break the line, and only once.
-                if title_line_break or text[following] not in "\"'":
-                    return None
-                title_line_break = True
-                quote = text[following]
-                i = following + 1
+    keys: list[_ScanKey | None] = [None]
+    frames: list[_ScanFrame] = [(start, None, False, 0)]
+    while True:
+        key = keys[-1]
+        origin = -1 if key is None else key[0]
+        i, quote, title_line_break, depth = frames[-1]
+        result: _ScanResult | None = None
+        waiting = False
+        while result is None:
+            found = _DESTINATION_STOPS[quote].search(text, i, limit)
+            if found is None:
+                result = (None, False)
+                break
+            i = found.start()
+            char = text[i]
+            if char == "(" and i != origin and i in image_parens:
+                inner = known.get((i, quote, title_line_break))
+                if inner is None:
+                    frames[-1] = (i, quote, title_line_break, depth)
+                    keys.append((i, quote, title_line_break))
+                    frames.append((i, quote, title_line_break, 0))
+                    waiting = True
+                    break
+                end, line_break = inner
+                if end is None or depth == 0:
+                    result = inner
+                    break
+                depth -= 1
+                i, quote, title_line_break = end, None, line_break
                 continue
-        elif quote is not None:
-            if char == quote:
-                quote = None
-        elif char == "\\" and i + 1 < n:
+            if char == "\n":
+                following = i + 1
+                while following < limit and text[following] in " \t":
+                    following += 1
+                if following >= limit or text[following] == "\n":
+                    result = (None, False)
+                    break
+                if quote is None:
+                    # Only the whitespace before a title may break the line, and only once.
+                    if title_line_break or text[following] not in "\"'":
+                        result = (None, False)
+                        break
+                    title_line_break = True
+                    quote = text[following]
+                    i = following + 1
+                    continue
+            elif quote is not None:
+                if char == quote:
+                    quote = None
+            elif char == "\\" and i + 1 < limit:
+                i += 1
+            elif char in "\"'" and text[i - 1] in " \t":
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                if depth == 0:
+                    result = (i + 1, title_line_break)
+                    break
+                depth -= 1
             i += 1
-        elif char in "\"'" and text[i - 1] in " \t":
-            quote = char
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            if depth == 0:
-                return i + 1
-            depth -= 1
-        i += 1
-    return None
+        if waiting:
+            continue
+        assert result is not None
+        frames.pop()
+        keys.pop()
+        if key is None:
+            return result
+        known[key] = result
 
 
 def image_markup_spans(text: str) -> list[tuple[int, int]]:
@@ -2260,6 +2317,7 @@ def _image_references(text: str, *, max_destination_chars: int | None = None) ->
     A failed reference resumes the search at its ``]``: every ``![`` before it would find the same
     ``]`` and destination, and fail the same way.
     """
+    ends = _image_destination_ends(text, max_destination_chars)
     pos = 0
     while (start := text.find("![", pos)) != -1:
         alt_end = text.find("]", start + 2)
@@ -2268,12 +2326,69 @@ def _image_references(text: str, *, max_destination_chars: int | None = None) ->
         if not text.startswith("(", alt_end + 1):
             pos = alt_end
             continue
-        end = _image_destination_end(text, alt_end + 1, max_destination_chars)
+        end = ends[alt_end + 1]
         if end is None:
             pos = alt_end
             continue
         yield start, alt_end, end
         pos = end
+
+
+def _image_destination_ends(text: str, max_chars: int | None) -> dict[int, int | None]:
+    """The index past the ``)`` closing each image destination, keyed by its ``(``.
+
+    Each ``(`` an ``![...]`` leads to opens a destination, optionally wrapped in ``<...>`` (which
+    may not span lines). The value is None when the destination is unterminated, or longer than
+    ``max_chars`` when that bound is given. The scans share their results (see _scan_destination),
+    destinations that start at the same index (every ``<`` before one ``>``) share one scan, and
+    the first ``>`` or line break after each ``(`` is carried backwards rather than searched for
+    again, so a long line of unterminated references takes linear time.
+
+    With a bound, no scan reads past it: the bound is each scan's ``limit``. The destinations are
+    read last to first, so each limit is lower than those of the scans before it, and a shared
+    result that one limit cut short is cut short by every later one too.
+    """
+    open_parens: list[int] = []
+    pos = 0
+    while (start := text.find("![", pos)) != -1:
+        alt_end = text.find("]", start + 2)
+        if alt_end == -1:
+            break
+        if text.startswith("(", alt_end + 1):
+            open_parens.append(alt_end + 1)
+        pos = alt_end
+    image_parens = set(open_parens)
+    known: dict[_ScanKey, _ScanResult] = {}
+    scanned: dict[int, int | None] = {}
+    ends: dict[int, int | None] = {}
+    angle_stop = len(text)
+    searched_from = len(text)
+    for open_paren in reversed(open_parens):
+        match = _ANGLE_DESTINATION_STOP_RE.search(text, open_paren + 1, searched_from)
+        if match:
+            angle_stop = match.start()
+        searched_from = open_paren + 1
+        limit = len(text) if max_chars is None else min(len(text), open_paren + 1 + max_chars)
+        i = open_paren + 1
+        while i < len(text) and text[i] in " \t":
+            i += 1
+        scan_start: int | None = None
+        if not text.startswith("<", i):
+            scan_start = i
+        elif angle_stop < limit and text[angle_stop] == ">":
+            scan_start = angle_stop + 1
+        end: int | None = None
+        if scan_start is not None:
+            if scan_start not in scanned:
+                scanned[scan_start] = _scan_destination(text, scan_start, image_parens, known, limit)[0]
+            end = scanned[scan_start]
+        # A scan bounded at max_chars reads what the unbounded one reads until it closes or passes
+        # the bound, so it succeeds exactly when the unbounded one closes within the bound. A
+        # shared result may come from a scan with a higher limit.
+        if end is not None and end > limit:
+            end = None
+        ends[open_paren] = end
+    return ends
 
 
 def fts_body_text(text: str, start: int, spans: list[tuple[int, int]]) -> str:
@@ -2494,7 +2609,8 @@ def _chunk_page_columns(con: sqlite3.Connection, alias: str = "") -> str:
     return "NULL AS page_start, NULL AS page_end, '' AS heading_path"
 
 
-_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
+# Where an ATX heading line can start; _heading_lines reads the rest of the line.
+_HEADING_START_RE = re.compile(r"^(#{1,6})[ \t]", re.MULTILINE)
 _FENCE_RE = re.compile(r"^[ \t]{0,3}(```|~~~)", re.MULTILINE)
 # The plain-text fallback's page markers look like headings but are not document structure.
 _FALLBACK_PAGE_MARKER_RE = FALLBACK_PAGE_MARKER_RE
@@ -2543,6 +2659,30 @@ def chunk_document(text: str, chunk_chars: int, overlap_chars: int) -> Iterable[
                 chunk_index += 1
 
 
+def _heading_lines(text: str) -> Iterable[tuple[int, str, int, str]]:
+    """Yield ``(start, line, level, title)`` for each ATX heading line, in linear time.
+
+    Matches exactly what ``^(#{1,6})[ \\t]+(.+?)[ \\t#]*$`` (MULTILINE) matched, ``line`` being the
+    whole match and ``title`` its second group, without that pattern's quadratic backtracking on a
+    long line of ``# # # ...``. The title is the rest of the line after the spaces that follow the
+    hashes, less any trailing spaces, tabs and ``#``, but always at least one character.
+    """
+    for match in _HEADING_START_RE.finditer(text):
+        line_end = text.find("\n", match.end())
+        if line_end == -1:
+            line_end = len(text)
+        rest = text[match.end(1) : line_end]
+        leading = len(rest) - len(rest.lstrip(" \t"))
+        if leading == len(rest):
+            # Only spaces and tabs: the title is the last of them, if one is left for it.
+            if leading < 2:
+                continue
+            title = rest[-1]
+        else:
+            title = rest[leading : max(leading + 1, len(rest.rstrip(" \t#")))]
+        yield match.start(), text[match.start() : line_end], len(match.group(1)), title
+
+
 def _sections(
     text: str, min_chars: int
 ) -> tuple[list[tuple[int, int]], list[tuple[int, str, bool]], list[Region]]:
@@ -2557,18 +2697,17 @@ def _sections(
     starts: list[tuple[int, str]] = [(0, "")]
     found: list[Heading] = []
     stack: list[tuple[int, str]] = []
-    for match in _HEADING_RE.finditer(text):
+    for heading_start, line, level, raw_title in _heading_lines(text):
         # A "#" line inside a code fence (an odd number of fence lines before it) is code.
-        if bisect.bisect_left(fences, match.start()) % 2 or _FALLBACK_PAGE_MARKER_RE.fullmatch(match.group(0)):
+        if bisect.bisect_left(fences, heading_start) % 2 or _FALLBACK_PAGE_MARKER_RE.fullmatch(line):
             continue
-        level = len(match.group(1))
-        title = match.group(2).replace("**", "").replace("__", "").strip()
+        title = raw_title.replace("**", "").replace("__", "").strip()
         while stack and stack[-1][0] >= level:
             stack.pop()
         stack.append((level, title))
         path = " > ".join(name for _level, name in stack if name)
-        starts.append((match.start(), path[:MAX_HEADING_PATH_CHARS]))
-        found.append(Heading(match.start(), level, title))
+        starts.append((heading_start, path[:MAX_HEADING_PATH_CHARS]))
+        found.append(Heading(heading_start, level, title))
     regions = classify_regions(text, found)
     role_starts = {region.start for region in regions}
     heading_starts = {start for start, _path in starts}
