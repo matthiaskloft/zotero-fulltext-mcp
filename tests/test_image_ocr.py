@@ -412,6 +412,18 @@ class TableAndCrossReferenceTests(unittest.TestCase):
         captioned = self._ref(340, 300, 30000, after="Fig. 3  Estimated response surface")
         self.assertEqual(classify_crop(captioned, has_math=True), CLASS_FIGURE)
 
+    def test_a_caption_alone_makes_a_crop_outside_the_figure_band_a_figure(self):
+        from zotero_pdf_text.image_ocr import classify_crop
+
+        # A pure vector figure with no text of its own gets no picture-text marker, so its caption
+        # is the only signal. Aspect 1.71 lies outside the figure aspect band, so without the
+        # caption the crop reads as a formula. The corpus covered this with FIG-001 until pymupdf
+        # 2.x merged that figure with the next one, whose axis labels bring a marker.
+        uncaptioned = self._ref(357, 209, 20000)
+        self.assertEqual(classify_crop(uncaptioned, has_math=True), CLASS_FORMULA)
+        captioned = self._ref(357, 209, 20000, after="Fig. 1  Points joined by line segments")
+        self.assertEqual(classify_crop(captioned, has_math=True), CLASS_FIGURE)
+
 
 class CaptionBlockTests(unittest.TestCase):
     """The caption-block rule: an italicised title line before AND a note line after.

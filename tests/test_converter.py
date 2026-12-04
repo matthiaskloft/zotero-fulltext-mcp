@@ -734,6 +734,8 @@ class ConverterTests(unittest.TestCase):
             markdown_file = next((run_dir / "markdown").glob("*.md"))
             markdown = markdown_file.read_text(encoding="utf-8")
             self.assertIn("has_math: true", markdown)
+            # A fresh extraction records the PDF library it ran on.
+            self.assertRegex(markdown, r'\nextractor_version: "pymupdf \d+\.\d+[^"]*"\n')
             with (run_dir / "manifest.csv").open("r", encoding="utf-8-sig", newline="") as handle:
                 rows = list(csv.DictReader(handle))
             self.assertEqual(rows[0]["has_math"], "true")
@@ -750,7 +752,8 @@ class ConverterTests(unittest.TestCase):
             markdown_dir.mkdir(parents=True)
             markdown = markdown_dir / "0001_zotero_PARENT.md"
             markdown.write_text(
-                '---\ntitle: "Old Title"\ncitation_key: "oldKey"\nextraction_tool: "pymupdf.get_text"\n---\n\n# Old Body\n',
+                '---\ntitle: "Old Title"\ncitation_key: "oldKey"\nextraction_tool: "pymupdf.get_text"\n'
+                'extractor_version: "pymupdf 1.28.0"\n---\n\n# Old Body\n',
                 encoding="utf-8",
             )
             config = ProjectConfig(root, root, root, root / "output")
@@ -762,6 +765,8 @@ class ConverterTests(unittest.TestCase):
             self.assertIn('title: "New Title"', refreshed)
             self.assertIn('citation_key: "newKey2024"', refreshed)
             self.assertIn('extraction_tool: "pymupdf.get_text"', refreshed)
+            # The body was not re-extracted, so the version it was extracted with stays.
+            self.assertIn('extractor_version: "pymupdf 1.28.0"', refreshed)
             self.assertIn("# Old Body", refreshed)
             with (run_dir / "manifest.csv").open("r", encoding="utf-8-sig", newline="") as handle:
                 rows = list(csv.DictReader(handle))

@@ -7,11 +7,22 @@ here; no paper text, keys or paths.
 ## Page offsets
 
 `pymupdf4llm.to_markdown(..., page_chunks=True)` returns one string per page. Without
-`page_chunks`, the output is exactly those strings concatenated with no separator, so the stored
-Markdown is unchanged and the page boundaries cost nothing. `tests/test_extract_markdown.py`
-checks this on the committed OCR corpus PDF, and checks that the per-page lengths add up to the
-whole output. pymupdf4llm 1.28.0 is the version this was verified on; a pymupdf4llm upgrade
-that breaks it fails that test.
+`page_chunks`, the output is exactly those strings concatenated with no separator, so splitting
+by page changes nothing. The converter then makes one change per page: it drops the picture text
+pymupdf 2.x writes after each formula image (see below), and the stored Markdown is the filtered
+pages concatenated in order. `tests/test_extract_markdown.py` checks both steps on the committed
+OCR corpus PDF, and checks that the per-page lengths add up to the whole output. pymupdf 2.2 is
+the version this was verified on; an upgrade that breaks it fails that test.
+
+### Formula picture text
+
+From 2.x, pymupdf's Markdown writer follows each formula image with the text it read inside the
+formula's box, between `<!-- Start of picture text -->` and `<!-- End of picture text -->`, as
+it does for pictures. In 1.x only pictures got this block. Formula text read this way is
+garbled notation, and the marker is what the image classifier takes as proof of a figure, so
+every equation would be sent to the figure prompt. `drop_formula_picture_text` in
+`_extract_markdown.py` removes the block from each box the extractor labels `formula`, using the
+page's `page_boxes` offsets, and keeps the image link. Pictures keep their picture text.
 
 Pages are physical, 1-based indices into the PDF file. Printed journal page numbers are a
 separate concern (the `pages` metadata field).

@@ -99,16 +99,86 @@ class ExtractMarkdownTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertFalse(self.output.with_suffix(".math.json").exists())
 
-    def test_real_pdf_page_output_matches_the_unsplit_conversion(self):
+    def test_real_pdf_page_chunks_only_split_the_conversion(self):
         # The page map rests on this: page_chunks must not change the Markdown, only split it.
+        import pymupdf4llm
+
+        chunks = pymupdf4llm.to_markdown(CORPUS_PDF, page_chunks=True)
+        self.assertEqual("".join(chunk["text"] for chunk in chunks), pymupdf4llm.to_markdown(CORPUS_PDF))
+
+    def test_real_pdf_output_is_the_filtered_pages_in_order(self):
         import pymupdf4llm
 
         _extract_markdown.main([str(CORPUS_PDF), str(self.output)])
         markdown = self.output.read_text(encoding="utf-8")
-        self.assertEqual(markdown, pymupdf4llm.to_markdown(CORPUS_PDF))
+        chunks = pymupdf4llm.to_markdown(CORPUS_PDF, page_chunks=True)
+        self.assertEqual(markdown, "".join(_extract_markdown.drop_formula_picture_text(chunk) for chunk in chunks))
         lengths = self._page_lengths()
         self.assertEqual([page for page, _length in lengths], list(range(1, len(lengths) + 1)))
         self.assertEqual(sum(length for _page, length in lengths), len(markdown))
+
+    def test_real_pdf_formulas_carry_no_picture_text_and_pictures_keep_it(self):
+        import pymupdf4llm
+
+        chunks = pymupdf4llm.to_markdown(CORPUS_PDF, page_chunks=True)
+        kept = {"formula": 0, "picture": 0}
+        for chunk in chunks:
+            filtered = _extract_markdown.drop_formula_picture_text(chunk)
+            for box in chunk["page_boxes"]:
+                if box["class"] in kept and _extract_markdown.PICTURE_TEXT_START in chunk["text"][slice(*box["pos"])]:
+                    kept[box["class"]] += 1
+            self.assertEqual(filtered.count(_extract_markdown.PICTURE_TEXT_START),
+                             chunk["text"].count(_extract_markdown.PICTURE_TEXT_START)
+                             - sum(1 for box in chunk["page_boxes"] if box["class"] == "formula"
+                                   and _extract_markdown.PICTURE_TEXT_START in chunk["text"][slice(*box["pos"])]))
+        # The corpus exercises both sides: pymupdf4llm gave formulas picture text, and some pictures keep it.
+        self.assertGreater(kept["formula"], 0)
+        self.assertGreater(kept["picture"], 0)
+
+
+def _chunk(*boxes):
+    """A page chunk built from (class, text) boxes, with spans laid out the way pymupdf4llm does."""
+    text, page_boxes = "", []
+    for index, (box_class, box_text) in enumerate(boxes):
+        page_boxes.append({"index": index, "class": box_class, "pos": (len(text), len(text) + len(box_text))})
+        text += box_text
+    return {"metadata": {"page_number": 1}, "text": text, "page_boxes": page_boxes}
+
+
+class DropFormulaPictureTextTests(unittest.TestCase):
+    START, END = _extract_markdown.PICTURE_TEXT_START, _extract_markdown.PICTURE_TEXT_END
+
+    def test_formula_box_loses_its_picture_text_and_keeps_its_image(self):
+        chunk = _chunk(
+            ("text", "Before. \n\n"),
+            ("formula", f"![](eq.png)\n\n{self.START}\nx ¯ w = (1)<br>{self.END}\n\n"),
+            ("text", "After. \n\n"),
+        )
+        self.assertEqual(_extract_markdown.drop_formula_picture_text(chunk), "Before. \n\n![](eq.png)\n\nAfter. \n\n")
+
+    def test_picture_box_keeps_its_picture_text(self):
+        chunk = _chunk(("picture", f"![](fig.png)\n\n{self.START}\n0 1 2<br>{self.END}\n\n"))
+        self.assertEqual(_extract_markdown.drop_formula_picture_text(chunk), chunk["text"])
+
+    def test_several_formulas_on_one_page_are_all_cleaned(self):
+        chunk = _chunk(
+            ("formula", f"![](a.png)\n\n{self.START}\na<br>{self.END}\n\n"),
+            ("picture", f"![](b.png)\n\n{self.START}\nb<br>{self.END}\n\n"),
+            ("formula", f"![](c.png)\n\n{self.START}\nc<br>{self.END}\n\n"),
+        )
+        self.assertEqual(
+            _extract_markdown.drop_formula_picture_text(chunk),
+            f"![](a.png)\n\n![](b.png)\n\n{self.START}\nb<br>{self.END}\n\n![](c.png)\n\n",
+        )
+
+    def test_formula_without_picture_text_and_chunk_without_boxes_are_unchanged(self):
+        chunk = _chunk(("formula", "![](eq.png)\n\n"), ("text", "Prose. \n\n"))
+        self.assertEqual(_extract_markdown.drop_formula_picture_text(chunk), chunk["text"])
+        self.assertEqual(_extract_markdown.drop_formula_picture_text({"text": "Plain. \n\n"}), "Plain. \n\n")
+
+    def test_a_marker_in_a_text_box_is_left_alone(self):
+        chunk = _chunk(("text", f"{self.START} quoted in prose {self.END}\n\n"))
+        self.assertEqual(_extract_markdown.drop_formula_picture_text(chunk), chunk["text"])
 
 
 if __name__ == "__main__":

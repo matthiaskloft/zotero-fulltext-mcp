@@ -109,21 +109,13 @@ def build_pdf() -> None:
 def report() -> None:
     """Convert the corpus PDF and print each observed crop against its CORPUSMARK token."""
     sys.path.insert(0, str(REPO_ROOT / "src"))
-    import pymupdf4llm
-
+    from zotero_pdf_text._extract_markdown import markdown_pages
     from zotero_pdf_text.image_ocr import find_crop_refs
 
     with tempfile.TemporaryDirectory() as tmp:
         images_dir = Path(tmp) / "images"
         images_dir.mkdir()
-        body = pymupdf4llm.to_markdown(
-            str(CORPUS_PDF),
-            write_images=True,
-            image_path=str(images_dir),
-            image_format="png",
-            image_size_limit=0.05,
-            dpi=150,
-        )
+        body = "".join(text for _page, text in markdown_pages(CORPUS_PDF, image_dir=images_dir))
         refs = find_crop_refs(body, images_dir)
 
         print(f"\n{len(refs)} crop(s) produced from {CORPUS_PDF.name}\n")
