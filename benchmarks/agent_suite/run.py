@@ -61,7 +61,7 @@ def surface_hashes(library: fixture.FixtureLibrary) -> dict[str, str]:
 
     server = create_server(library.db_path, config=load_config(library.config_path))
     tools = asyncio.run(server.list_tools())
-    descriptions = json.dumps(sorted((t.name, t.description or "", json.dumps(t.inputSchema, sort_keys=True)) for t in tools))
+    descriptions = json.dumps(sorted((t.name, t.description or "", json.dumps(t.input_schema, sort_keys=True)) for t in tools))
     return {"instructions_sha256": sha256_text(build_mcp_instructions()), "tools_sha256": sha256_text(descriptions)}
 
 

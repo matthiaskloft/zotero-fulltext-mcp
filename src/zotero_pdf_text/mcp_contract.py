@@ -1068,7 +1068,7 @@ def create_server(
         mcp_factory = MCPServer
 
     # mcp 2 reports an empty serverInfo.version unless given one (mcp 1 sent its own SDK version).
-    server_version = {"version": __version__} if real_server else {}
+    server_version: dict[str, Any] = {"version": __version__} if real_server else {}
     mcp: Any = mcp_factory(
         "zotero-fulltext",
         instructions=build_mcp_instructions(

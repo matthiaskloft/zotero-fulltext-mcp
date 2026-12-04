@@ -187,14 +187,14 @@ async def mcp_call(name, arguments, config):
     if name == "list":
         from zotero_pdf_text.mcp_contract import create_server
         server = create_server(config.output_root / "index" / "zotero_text_index.sqlite", config=config)
-        return {"tools": [tool.model_dump(mode="json") for tool in await server.list_tools()]}, True
+        return {"tools": [tool.model_dump(mode="json", by_alias=True) for tool in await server.list_tools()]}, True
     params = StdioServerParameters(command=sys.executable, args=["-m", "zotero_pdf_text.mcp_server", "--db",
         str(config.output_root / "index" / "zotero_text_index.sqlite"), "--config", str(CONFIG)], env=dict(os.environ))
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
             response = await session.call_tool(name, arguments)
-            return response.structuredContent or {}, not response.isError
+            return response.structured_content or {}, not response.is_error
 
 
 def main(argv=None):
