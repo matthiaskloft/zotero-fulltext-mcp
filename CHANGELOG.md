@@ -5,6 +5,11 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- The agent workflow suite takes `--effort` and records the effort level in its results and
+  baselines. Development-side only.
+
 ## [0.18.1] - 2026-12-04
 
 ### Added

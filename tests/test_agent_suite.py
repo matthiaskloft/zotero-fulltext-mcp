@@ -311,6 +311,14 @@ def test_command_isolates_the_client():
         assert flag in command
     assert command[command.index("--tools") + 1] == ""
     assert "--safe-mode" not in command and "--bare" not in command
+    assert "--effort" not in command  # unset: Claude Code's default for the model
+
+
+def test_command_passes_an_explicit_effort_and_drops_an_inherited_one(monkeypatch):
+    command = run.claude_command("claude", Path("mcp.json"), "claude-haiku-5-5", 1.0, "high")
+    assert command[command.index("--effort") + 1] == "high"
+    monkeypatch.setenv("CLAUDE_EFFORT", "max")
+    assert "CLAUDE_EFFORT" not in run.clean_env()
 
 
 # --- committed data --------------------------------------------------------------------------
