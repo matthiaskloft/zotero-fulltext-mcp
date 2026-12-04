@@ -9,6 +9,7 @@ deprecation (see "Support policy" in docs/zotero-compatibility.md).
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import sqlite3
 from datetime import date
@@ -167,9 +168,8 @@ def test_a_shipped_deprecation_past_its_date_must_be_dropped(
     """Only the release after the announcing one must drop it; the announcing release passes."""
     import test_zotero_support_policy as module
 
-    entry = next(e for e in ZOTERO_MAJORS if e.major == 7)
-    if entry.writes == DROPPED:
-        pytest.skip("already dropped")
+    # Writes on Zotero 7 are dropped in the table now; the rule is checked on the state before that.
+    entry = dataclasses.replace(next(e for e in ZOTERO_MAJORS if e.major == 7), writes=DEPRECATED)
     announcing = "## [0.18.0] - 2026-12-10\n\n### Deprecated\n\n- **Writes on Zotero 7** end ...\n"
     changelog = "# Changelog\n\n## [Unreleased]\n\n" + announcing + "\n## [0.17.0] - 2026-11-24\n"
     monkeypatch.setattr(module, "ROOT", tmp_path)

@@ -53,7 +53,7 @@ class MajorSupport:
 
 
 ZOTERO_MAJORS: tuple[MajorSupport, ...] = (
-    MajorSupport(7, date(2024, 8, 9), reads=DEPRECATED, writes=DEPRECATED),
+    MajorSupport(7, date(2024, 8, 9), reads=DEPRECATED, writes=DROPPED),
     MajorSupport(8, date(2026, 1, 21), reads=SUPPORTED, writes=DEPRECATED),
     MajorSupport(9, date(2026, 4, 10), reads=SUPPORTED, writes=SUPPORTED),
     MajorSupport(10, date(2026, 8, 17), reads=SUPPORTED, writes=SUPPORTED),
