@@ -52,12 +52,13 @@ that table, with the maintainer's approval.
 
 | Zotero | first release | reads | writes | may be removed from |
 |---|---|---|---|---|
-| 7 | 2024-08-09 | deprecated | deprecated | writes: 2026-10-10 (passed); reads: 2027-02-16 |
+| 7 | 2024-08-09 | deprecated | dropped | reads: 2027-02-16 |
 | 8 | 2026-01-21 | supported | deprecated | writes: 2027-02-16 |
 | 9 | 2026-04-10 | supported | supported | when Zotero 11 and 12 are out |
 | 10 | 2026-08-17 | supported | supported | when Zotero 12 and 13 are out |
 
-Writes on Zotero 7 were never live-tested. Writes on Zotero 8 run through debug-bridge in the
+Writes on Zotero 7 were never live-tested and are dropped as of 0.18.1, on the maintainer's
+decision of 2026-12-04. Writes on Zotero 8 run through debug-bridge in the
 8.0.4 CI leg since 2026-12-02, but Zotero 8 is outside the write window, so they stay deprecated.
 Reads on Zotero 7 were announced early, on the maintainer's decision of 2026-12-02.
 

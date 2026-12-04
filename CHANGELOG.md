@@ -34,6 +34,14 @@ All notable changes to this project are documented here. Format loosely follows
   `tools/build_preprint_benchmark.py` fetches and rebuilds them again; rebuilding from the pinned
   PDFs reproduces the committed crops and geometry unchanged. Benchmark-side only.
 
+### Removed
+
+- **Breaking:** writes on Zotero 7 (`zotero-write apply`, `link-pdf`, `import-doi`, `find-pdf`)
+  are no longer supported, as announced in 0.18.0. They were never live-tested. `check-setup` and
+  `library_status` now say so for a Zotero 7 database or running Zotero 7; nothing blocks the
+  commands. Reading Zotero 7 stays supported until the first release on or after 2027-02-16.
+  Update Zotero to keep writing; writes on Zotero 8 are deprecated as well.
+
 ### Fixed
 
 - v0.18.0 and earlier do not cap pymupdf, so a pip install made since pymupdf 2.2 was released
