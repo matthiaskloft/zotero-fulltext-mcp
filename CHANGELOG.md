@@ -5,6 +5,8 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-04
+
 ### Added
 
 - Each conversion records the PDF library it ran on in its front matter
@@ -1825,7 +1827,8 @@ author's own machine.
 
 Initial import of the Zotero full-text conversion pipeline, CLI, and MCP server. Not tagged.
 
-[Unreleased]: https://github.com/matthiaskloft/zotero-fulltext-mcp/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/matthiaskloft/zotero-fulltext-mcp/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.18.1
 [0.18.0]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.18.0
 [0.17.0]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.17.0
 [0.16.1]: https://github.com/matthiaskloft/zotero-fulltext-mcp/releases/tag/v0.16.1
