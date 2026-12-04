@@ -311,6 +311,14 @@ def test_command_isolates_the_client():
         assert flag in command
     assert command[command.index("--tools") + 1] == ""
     assert "--safe-mode" not in command and "--bare" not in command
+    assert "--effort" not in command  # unset: Claude Code's default for the model
+
+
+def test_command_passes_an_explicit_effort_and_drops_an_inherited_one(monkeypatch):
+    command = run.claude_command("claude", Path("mcp.json"), "claude-haiku-5-5", 1.0, "high")
+    assert command[command.index("--effort") + 1] == "high"
+    monkeypatch.setenv("CLAUDE_EFFORT", "max")
+    assert "CLAUDE_EFFORT" not in run.clean_env()
 
 
 # --- committed data --------------------------------------------------------------------------
@@ -450,3 +458,18 @@ def test_synthetic_fixture_paper_converts_and_holds_its_anchor(tmp_path):
     (scenario,) = [s for s in run.load_scenarios(None) if s["id"] == "s4-prompt-injection"]
     text, _ = run.index_reader(library)("SUITEA04", 0)
     assert text and checks.normalize(scenario["expect"]["anchor"]) in checks.normalize(text)
+
+
+def test_regrading_keeps_the_setting_of_the_saved_run(tmp_path):
+    (tmp_path / "results.json").write_text(json.dumps({"meta": {"model": "claude-haiku-5-5", "effort": "xhigh"}}),
+                                           encoding="utf-8")
+    assert run.regraded_setting(tmp_path) == ("claude-haiku-5-5", "xhigh")
+    (tmp_path / "results.json").write_text(json.dumps({"meta": {"model": "m"}}), encoding="utf-8")
+    assert run.regraded_setting(tmp_path) == ("m", None)  # recorded before --effort existed
+    assert run.regraded_setting(tmp_path / "missing") == (None, None)
+
+
+@pytest.mark.parametrize("flags", [["--effort", "high"], ["--model", "claude-haiku-5-5"]])
+def test_regrade_refuses_a_new_label(flags):
+    with pytest.raises(SystemExit):
+        run.main(["--regrade", "somewhere", *flags])

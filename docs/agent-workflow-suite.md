@@ -25,9 +25,12 @@ python tools/dev_tests.py agent-suite
 python benchmarks/agent_suite/run.py --help
 ```
 
-Useful options: `--model` (a full model ID; the default is in `run.py`), `--repeat` (default 3),
+Useful options: `--model` (a full model ID; the default is in `run.py`), `--effort` (`low`,
+`medium`, `high`, `xhigh` or `max`; unset leaves Claude Code's default for the model, which can
+change between Claude Code releases, and an inherited `CLAUDE_EFFORT` is removed), `--repeat` (default 3),
 `--scenario s3-doi-to-passage` (repeatable), `--baseline PATH`, `--write-baseline NAME`, and
 `--regrade test-results/agent-suite/<run>` to grade saved transcripts again after a grader change
+(it keeps the model and effort the run was made with, so neither option can be given with it)
 (no model calls; it rebuilds the fixture to read the index).
 Output goes to `test-results/agent-suite/<timestamp>/` (gitignored): one stream-json transcript
 per run, `results.json` and `summary.md`. The summary contains no paths and can be pasted into
