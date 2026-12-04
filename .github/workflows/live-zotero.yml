@@ -47,7 +47,7 @@ jobs:
             sha256: a704cfd49f5de65507910e0cada4acf72097572201b3576583f0a92a32c1032b
     name: live-zotero (${{ matrix.zotero }})
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
