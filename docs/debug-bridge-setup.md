@@ -5,7 +5,8 @@
 plugin; see [local API write access](operations.md#local-api-write-access-zotero-10). You need
 debug-bridge only for `find-pdf`, for `import-doi --with-pdf` (which runs it first, also with
 `--pdf-url`), for `zotero-write` plans with a find-PDF row (such a plan goes through the plugin as
-a whole), for writes on Zotero 7 to 9, and for `link-pdf` with files over 15 MB, where it is preferred.
+a whole), for writes on Zotero 8 and 9, and for `link-pdf` with files over 15 MB, where it is preferred.
+Writes on Zotero 7 are no longer supported.
 `check-setup` reports on its `write_path` line which of the two your machine can use.
 
 `find-pdf`, and the writes above when the local API cannot take them, drive Zotero through the

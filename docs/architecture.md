@@ -108,7 +108,7 @@ as primary library records.
   - The connector's `/connector/import` (Zotero 7 to 10, no plugin): `import-doi`, and
     `zotero_identifier` rows of `zotero-write apply` on Zotero 10.
   - Local Zotero JavaScript run by the optional debug-bridge plugin: everything else (`find-pdf`,
-    find-PDF plan rows, `zotero-write apply` and `link-pdf` on Zotero 7 to 9, `link-pdf` files
+    find-PDF plan rows, `zotero-write apply` and `link-pdf` on Zotero 8 and 9, `link-pdf` files
     over 15 MB). `apply` also
     writes this script as an audit copy when the local API applies the plan.
 - ZotMoov: optional Zotero-side file-management layer. It can move/rename PDFs
