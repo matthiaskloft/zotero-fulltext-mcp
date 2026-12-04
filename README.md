@@ -77,7 +77,8 @@ separate from the regular Better BibTeX installation. You need it only for:
 - `find-pdf` (Zotero's "Find Available PDF"), `import-doi --with-pdf` (which runs it first, also
   with `--pdf-url`), and any `zotero-write` plan with a find-PDF row: such a plan goes through the
   plugin as a whole;
-- writes on Zotero 7 to 9, which have no local API writes;
+- writes on Zotero 8 and 9, which have no local API writes (writes on Zotero 7 are no longer
+  supported);
 - `link-pdf` with files over 15 MB, which it prefers over the local API.
 
 To use it, install the [debug-bridge XPI](https://github.com/retorquere/zotero-better-bibtex/releases/tag/debug-bridge),
