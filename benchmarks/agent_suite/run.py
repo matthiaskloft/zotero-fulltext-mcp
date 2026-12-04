@@ -110,6 +110,16 @@ def write_mcp_config(path: Path, library: fixture.FixtureLibrary) -> None:
     }}}, indent=1), encoding="utf-8")
 
 
+def regraded_setting(run_dir: Path) -> tuple[str | None, str | None]:
+    """The model and effort level a saved run was made with; None where its results.json does not say."""
+    try:
+        meta = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))["meta"]
+    except (OSError, ValueError, KeyError):
+        return None, None
+    effort = meta.get("effort")
+    return meta.get("model"), None if effort in (None, "default") else effort
+
+
 def claude_command(claude: str, mcp_config: Path, model: str, budget: float, effort: str | None = None) -> list[str]:
     return [claude, "-p", "--setting-sources=", "--strict-mcp-config", "--mcp-config", str(mcp_config),
             "--tools", "", "--allowedTools", f"mcp__{SERVER_NAME}", "--permission-prompts", "none",
@@ -259,7 +269,7 @@ def render_summary(meta: dict, rows: list[dict]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="full model id (aliases move)")
+    parser.add_argument("--model", help=f"full model id (aliases move); default {DEFAULT_MODEL}")
     parser.add_argument("--effort", choices=EFFORT_LEVELS,
                         help="Claude Code's effort level; unset uses its default for the model")
     parser.add_argument("--repeat", type=int, default=3)
@@ -279,6 +289,9 @@ def main(argv: list[str] | None = None) -> int:
         # Checked before any model call. The newest baseline is the default comparison, so a partial
         # or regraded one would silently drop or loosen the bar for the other scenarios.
         parser.error("--write-baseline needs a fresh run of the full suite (no --scenario, no --regrade)")
+    if args.regrade and (args.effort or args.model):
+        parser.error("--model and --effort cannot be set with --regrade: the transcripts keep the setting they "
+                     "were made with")
 
     claude = shutil.which("claude")
     if claude is None and not args.regrade:
@@ -293,6 +306,9 @@ def main(argv: list[str] | None = None) -> int:
         transcripts = {s["id"]: sorted(args.regrade.glob(f"{s['id']}-*.jsonl")) for s in scenarios}
         scenarios = [s for s in scenarios if transcripts[s["id"]]]
         args.repeat = max((len(t) for t in transcripts.values()), default=0)
+        model, args.effort = regraded_setting(args.regrade)
+        args.model = model
+    args.model = args.model or DEFAULT_MODEL
     started = time.monotonic()
 
     with tempfile.TemporaryDirectory(prefix="agent-suite-", ignore_cleanup_errors=True) as temp:
