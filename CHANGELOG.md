@@ -10,6 +10,9 @@ All notable changes to this project are documented here. Format loosely follows
 - Each conversion records the PDF library it ran on in its front matter
   (`extractor_version: "pymupdf 2.2"`). Rewrites that keep the body (skipped existing files,
   checkpoint refreshes, image OCR enrichment) keep the recorded value.
+- A weekly workflow opens an issue for each Zotero release newer than the newest verified one,
+  listing the steps in "When Zotero ships a new release" (`docs/zotero-compatibility.md`).
+  Development-side only.
 
 ### Changed
 
