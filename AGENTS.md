@@ -135,6 +135,17 @@ the day a grace period runs out; fix that by announcing the deprecation, never b
 test, the dates or the window and grace constants (`READ_WINDOW`, `WRITE_WINDOW`,
 `GRACE_DAYS`).
 
+## Issues, Roadmap and Milestones
+
+- When you open a GitHub issue, add it to `ROADMAP.md` as a row in the fitting track table,
+  or start a new track section if none fits, and give it the matching `track:` label. Assign
+  it to a fitting milestone; if none fits and a new one makes sense, create one, otherwise
+  leave it without one. A small issue that stands on its own may skip the roadmap and the
+  milestone. Say which track and milestone you chose, or why it stands alone.
+- When work advances or solves a tracked issue, comment on the issue (what landed, with PR
+  links, and what remains) and update its `ROADMAP.md` row in the same PR if it is stale.
+  Close an issue only when its whole scope is done.
+
 ## Implementation Guidelines
 
 - Keep paths `pathlib.Path`-based and cross-platform where practical. Zotero executable
