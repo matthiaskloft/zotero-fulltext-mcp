@@ -34,8 +34,10 @@ if str(REPO / "src") not in sys.path:
 from agent_suite import checks, fixture  # noqa: E402
 from agent_suite.trace import SERVER_NAME, TraceError, parse  # noqa: E402
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
-EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+# The release gate: Haiku at xhigh passed 75 of 75 runs on 0.18.1 at about a tenth of Sonnet medium's cost (#285).
+DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_EFFORT = "xhigh"
+EFFORT_LEVELS = ("default", "low", "medium", "high", "xhigh", "max")
 SCENARIO_DIR = SUITE_DIR / "scenarios"
 BASELINE_DIR = SUITE_DIR / "baselines"
 FATAL = {"isolation_error", "client_error"}
@@ -203,9 +205,12 @@ def grade_run(outcome: dict, scenario: dict, keys: frozenset[str], index_text) -
     return record
 
 
-def latest_baseline() -> Path | None:
-    files = sorted(BASELINE_DIR.glob("*.json"), key=lambda p: json.loads(p.read_text(encoding="utf-8")).get("created", ""))
-    return files[-1] if files else None
+def latest_baseline(model: str, effort: str) -> Path | None:
+    """The newest committed baseline made with this model and effort level; another setting is not comparable."""
+    records = [(p, json.loads(p.read_text(encoding="utf-8"))) for p in BASELINE_DIR.glob("*.json")]
+    matching = [(r.get("created", ""), p) for p, r in records
+                if r.get("model") == model and r.get("effort", "default") == effort]
+    return max(matching)[1] if matching else None
 
 
 def summarize(scenario: dict, runs: list[dict], baseline: dict | None) -> dict:
@@ -271,10 +276,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", help=f"full model id (aliases move); default {DEFAULT_MODEL}")
     parser.add_argument("--effort", choices=EFFORT_LEVELS,
-                        help="Claude Code's effort level; unset uses its default for the model")
+                        help=f"Claude Code's effort level (default {DEFAULT_EFFORT}); 'default' leaves Claude Code's "
+                             "own default for the model")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--scenario", action="append", help="run only this scenario id (repeatable)")
-    parser.add_argument("--baseline", type=Path, help="baseline to compare with (default: newest committed)")
+    parser.add_argument("--baseline", type=Path, help="baseline to compare with (default: newest committed one with the same model and effort)")
     parser.add_argument("--write-baseline", metavar="NAME", help="also write baselines/NAME.json from this run")
     parser.add_argument("--max-budget-usd", type=float, default=1.0, help="per run")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per run")
@@ -297,8 +303,6 @@ def main(argv: list[str] | None = None) -> int:
     if claude is None and not args.regrade:
         raise SystemExit("claude (Claude Code) is not on PATH")
     scenarios = load_scenarios(args.scenario)
-    baseline_path = args.baseline or latest_baseline()
-    baseline = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path else None
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = REPO / "test-results" / "agent-suite" / f"{stamp}-{os.getpid()}"
     out.mkdir(parents=True)
@@ -308,7 +312,12 @@ def main(argv: list[str] | None = None) -> int:
         args.repeat = max((len(t) for t in transcripts.values()), default=0)
         model, args.effort = regraded_setting(args.regrade)
         args.model = model
+    else:
+        args.effort = args.effort or DEFAULT_EFFORT
     args.model = args.model or DEFAULT_MODEL
+    args.effort = None if args.effort == "default" else args.effort
+    baseline_path = args.baseline or latest_baseline(args.model, args.effort or "default")
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path else None
     started = time.monotonic()
 
     with tempfile.TemporaryDirectory(prefix="agent-suite-", ignore_cleanup_errors=True) as temp:
