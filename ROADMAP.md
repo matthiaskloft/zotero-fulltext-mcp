@@ -1,7 +1,7 @@
 # Development Roadmap
 
-What to work on next, and why. Reviewed against local code on **2026-12-03**;
-latest release: **0.18.0** (released 2026-12-03). Status describes implementation, not live GitHub issue/alert state.
+What to work on next, and why. Reviewed against local code on **2026-12-04**;
+latest release: **0.18.1** (released 2026-12-04). Status describes implementation, not live GitHub issue/alert state.
 
 ## Current capability
 
@@ -24,6 +24,8 @@ read-only annotations, writes through Zotero 10's local API), section roles with
 and the `reference_lists` option, abstract and tag filters, the first E2 baseline, the agent
 workflow suite (W1) and upgrade check (W7), `dry-run` link and broken-file reports (M3 WP1
 parts 1–3a), and security hardening of requests, the release workflow and text scans.
+Released in 0.18.1: PDF conversion on pymupdf 2.2 (the separate pymupdf4llm dependency is gone),
+the MCP Python SDK 2.x, and writes on Zotero 7 dropped as announced in 0.18.0.
 
 Updating the package does not rebuild existing indexes or backfill page maps. Re-chunking can
 invalidate locators; older extractions need reconversion for measured pages. See
@@ -33,7 +35,8 @@ invalidate locators; older extractions need reconversion for measured pages. See
 ## Next milestones
 
 1. **E2 — extraction baseline:** the first pymupdf4llm baseline over the agent-reviewed pilot is
-   in [extraction-baseline-2026-11.md](docs/extraction-baseline-2026-11.md). The crop-OCR run and
+   in [extraction-baseline-2026-11.md](docs/extraction-baseline-2026-11.md). It predates the
+   move to pymupdf 2.2 in 0.18.1, which segments some pages and body text differently. The crop-OCR run and
    the third whole paper (labels in #186) are included. Equations are scored as canonical LaTeX
    (scorer version 6). Remaining are a human spot-check of the labels and quality/language
    calibration. The baseline's ranked defects (font-encoding glyphs,
@@ -145,7 +148,7 @@ run) stays with its feature's track.
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
-| **W1** | Pre-release agent workflow suite: fixed user requests, Claude Code against the real MCP server, graded from the tool trace and index | Implemented (0.18.0): harness, five scenarios, grader tests, [docs](docs/agent-workflow-suite.md), first baseline (15/15 on Sonnet) and three mutation checks, each caught in every run. Follow-ups in W2–W6 | Signed-in Claude Code for runs | [#209](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/209) |
+| **W1** | Pre-release agent workflow suite: fixed user requests, Claude Code against the real MCP server, graded from the tool trace and index | Implemented (0.18.0): harness, five scenarios, grader tests, [docs](docs/agent-workflow-suite.md), first baseline (15/15 on Sonnet) and three mutation checks, each caught in every run. v0.18.1 baseline 15/15 on Sonnet. An `--effort` option and a model and effort comparison are in [#285](https://github.com/matthiaskloft/zotero-fulltext-mcp/pull/285) (open). Follow-ups in W2–W6 | Signed-in Claude Code for runs | [#209](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/209) |
 | **W2** | Stronger absent-paper check (the current one is a narrow text rule) | Planned | — | [#222](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/222) |
 | **W3** | GitHub Copilot CLI driver, so the suite can run with a GitHub account only | Planned: spike first (event shape, isolation, request use) | Copilot plan | [#223](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/223) |
 | **W4** | Codex CLI driver | Planned | — | [#224](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/224) |
