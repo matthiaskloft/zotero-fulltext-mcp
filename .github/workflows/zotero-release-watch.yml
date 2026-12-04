@@ -1,0 +1,48 @@
+name: Zotero release check
+
+# Opens one issue per Zotero release newer than NEWEST_VERIFIED_RELEASE, so a new release is
+# checked against "When Zotero ships a new release" in docs/zotero-compatibility.md. It never
+# fails CI for a release: a failed run here means the check itself broke (GitHub notifies on it).
+on:
+  schedule:
+    - cron: '17 6 * * 1' # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash # adds -o pipefail, so a failure inside a pipe fails the run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: List Zotero's tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate repos/zotero/zotero/tags --jq '.[].name' > "$RUNNER_TEMP/tags.txt"
+      - name: Find releases newer than the verified one
+        run: python3 tools/check_zotero_release.py "$RUNNER_TEMP/tags.txt" > "$RUNNER_TEMP/issues.json"
+      - name: Open an issue for each release that has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -c '.[]' "$RUNNER_TEMP/issues.json" | while read -r item; do
+            title=$(jq -r '.title' <<<"$item")
+            # Closed issues count too: a release already handled is not reopened.
+            if gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 \
+                --search "\"$title\" in:title" --json title --jq '.[].title' | grep -Fxq -- "$title"; then
+              echo "exists: $title"
+              continue
+            fi
+            jq -r '.body' <<<"$item" > "$RUNNER_TEMP/body.md"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --body-file "$RUNNER_TEMP/body.md" --label "$(jq -r '.labels | join(",")' <<<"$item")"
+            echo "opened: $title"
+          done
