@@ -90,6 +90,17 @@ def _build_image_index(root: Path) -> tuple[Path, Path]:
     return images, sqlite_path
 
 
+
+def _call_tool(server, name: str, arguments: dict[str, object]):
+    """Call a tool through an in-process MCP client, so errors take the real wire path."""
+    from mcp import Client
+
+    async def call():
+        async with Client(server, mode="legacy") as client:
+            return await client.call_tool(name, arguments)
+
+    return asyncio.run(call())
+
 class ImageLinkParsingTests(unittest.TestCase):
     def test_lists_local_links_once_in_order_and_skips_remote_ones(self):
         self.assertEqual(image_link_targets(TEXT), [EQUATION_LINK, "images/figure-2.png"])
@@ -332,10 +343,10 @@ class PassageImageToolTests(unittest.TestCase):
 
             image = result.content[0]
             self.assertEqual(image.type, "image")
-            self.assertEqual(image.mimeType, "image/png")
+            self.assertEqual(image.mime_type, "image/png")
             self.assertEqual(base64.b64decode(image.data), PNG)
             self.assertEqual(
-                result.structuredContent,
+                result.structured_content,
                 {
                     "attachment_key": "ATTACH1",
                     "image_link": EQUATION_LINK,
@@ -428,47 +439,35 @@ class PassageImageToolTests(unittest.TestCase):
             self.assertEqual(passage["image_links"], [])
 
     def test_real_server_reports_refusals_as_tool_errors(self):
-        from mcp.types import CallToolRequest, CallToolRequestParams
-
         with tempfile.TemporaryDirectory() as tmp:
             _, sqlite_path = _build_image_index(Path(tmp))
             server = create_server(sqlite_path)
-            handler = server._mcp_server.request_handlers[CallToolRequest]
             for link, code in (("images/missing.png", "image_not_found"), ("images/..%2Fx.png", "invalid_image_link")):
                 with self.subTest(link=link):
-                    request = CallToolRequest(
-                        params=CallToolRequestParams(
-                            name="get_passage_image", arguments={"attachment_key": "ATTACH1", "image_link": link}
-                        )
+                    result = _call_tool(
+                        server, "get_passage_image", {"attachment_key": "ATTACH1", "image_link": link}
                     )
-                    result = asyncio.run(handler(request)).root
-                    self.assertTrue(result.isError)
+                    self.assertTrue(result.is_error)
                     self.assertIn(code, result.content[0].text)
                     assert_no_local_path(self, result.content[0].text, Path(tmp))
 
     def test_real_server_sends_image_content_and_valid_structured_content(self):
         import jsonschema
-        from mcp.types import CallToolRequest, CallToolRequestParams
 
         with tempfile.TemporaryDirectory() as tmp:
             _, sqlite_path = _build_image_index(Path(tmp))
             server = create_server(sqlite_path)
             tool = {t.name: t for t in asyncio.run(server.list_tools())}["get_passage_image"]
-            self.assertTrue(tool.annotations.readOnlyHint)
+            self.assertTrue(tool.annotations.read_only_hint)
 
-            handler = server._mcp_server.request_handlers[CallToolRequest]
-            request = CallToolRequest(
-                params=CallToolRequestParams(
-                    name="get_passage_image",
-                    arguments={"attachment_key": "ATTACH1", "image_link": EQUATION_LINK},
-                )
+            result = _call_tool(
+                server, "get_passage_image", {"attachment_key": "ATTACH1", "image_link": EQUATION_LINK}
             )
-            result = asyncio.run(handler(request)).root
 
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             self.assertEqual([block.type for block in result.content], ["image", "text"])
             self.assertEqual(base64.b64decode(result.content[0].data), PNG)
-            jsonschema.validate(instance=result.structuredContent, schema=tool.outputSchema)
+            jsonschema.validate(instance=result.structured_content, schema=tool.output_schema)
 
 
 if __name__ == "__main__":

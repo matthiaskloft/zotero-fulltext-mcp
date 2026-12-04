@@ -7,6 +7,11 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Changed
 
+- The MCP server now runs on the MCP Python SDK 2.x (`mcp>=2.3,<3`, was `>=1.28,<2`). Tool names,
+  descriptions, input schemas, annotations and error texts are unchanged. The output schemas of
+  `get_passage_image`, `guide` and `library_status` gain a top-level `description`, which the SDK
+  takes from the return type's docstring. `serverInfo.version` now reports this package's version;
+  under SDK 1.x it reported the SDK's own version.
 - `benchmarks/preprints/sources.json` pins the SHA-256 of all four preprints, so
   `tools/build_preprint_benchmark.py` fetches and rebuilds them again; rebuilding from the pinned
   PDFs reproduces the committed crops and geometry unchanged. Benchmark-side only.

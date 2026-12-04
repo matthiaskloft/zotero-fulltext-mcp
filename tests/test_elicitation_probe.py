@@ -12,7 +12,7 @@ pytest.importorskip("mcp")
 
 import anyio  # noqa: E402  (installed with the mcp extra)
 from mcp import types  # noqa: E402
-from mcp.shared.memory import create_connected_server_and_client_session  # noqa: E402
+from mcp import Client  # noqa: E402
 
 PROBE_PATH = Path(__file__).parent.parent / "tools" / "elicitation_probe.py"
 
@@ -33,8 +33,8 @@ def run_form(
     seen: dict = {}
 
     async def scenario() -> None:
-        async with create_connected_server_and_client_session(
-            server, elicitation_callback=callback
+        async with Client(
+            server, mode="legacy", elicitation_callback=callback
         ) as client:
             result = await client.call_tool("probe_approval_form", {"rows": rows})
             seen["result"] = result
@@ -67,7 +67,7 @@ def test_accept_records_returned_fields_and_capability(tmp_path: Path) -> None:
         "apply_approved_now": False,
     }
     assert entry["elicitation"] == {"form": {}, "url": {}}
-    schema = requests[0].requestedSchema
+    schema = requests[0].requested_schema
     # Every field is a plain boolean: no anyOf/null, which Claude Code rejects.
     assert {name: spec["type"] for name, spec in schema["properties"].items()} == {
         "row_1": "boolean",
@@ -92,13 +92,13 @@ def test_minimal_schema_has_only_the_keys_codex_parses(tmp_path: Path) -> None:
     log = tmp_path / "probe.jsonl"
 
     async def scenario() -> None:
-        async with create_connected_server_and_client_session(
-            probe.create_probe(log, 5.0), elicitation_callback=accept
+        async with Client(
+            probe.create_probe(log, 5.0), mode="legacy", elicitation_callback=accept
         ) as client:
             await client.call_tool("probe_approval_form", {"rows": 1, "minimal": True})
 
     anyio.run(scenario)
-    schema = requests[0].requestedSchema
+    schema = requests[0].requested_schema
     assert set(schema) == {"type", "properties", "required"}
     assert all(
         set(spec) <= {"type", "description", "default"}
@@ -161,8 +161,8 @@ def test_client_cancelled_call_is_recorded(tmp_path: Path) -> None:
         await anyio.sleep(2)
 
     async def scenario() -> None:
-        async with create_connected_server_and_client_session(
-            probe.create_probe(log, 30.0), elicitation_callback=never
+        async with Client(
+            probe.create_probe(log, 30.0), mode="legacy", elicitation_callback=never
         ) as client:
             with anyio.move_on_after(0.3):
                 await client.call_tool("probe_approval_form", {"rows": 1})
@@ -188,8 +188,8 @@ def test_optional_field_with_minimal_schema_is_refused_without_a_form(
         return types.ElicitResult(action="accept", content={})
 
     async def scenario() -> None:
-        async with create_connected_server_and_client_session(
-            probe.create_probe(log, 5.0), elicitation_callback=accept
+        async with Client(
+            probe.create_probe(log, 5.0), mode="legacy", elicitation_callback=accept
         ) as client:
             seen["result"] = await client.call_tool(
                 "probe_approval_form",
@@ -197,6 +197,6 @@ def test_optional_field_with_minimal_schema_is_refused_without_a_form(
             )
 
     anyio.run(scenario)
-    assert seen["result"].isError
+    assert seen["result"].is_error
     assert opened == []
     assert not log.exists()

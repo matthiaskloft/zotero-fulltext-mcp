@@ -71,7 +71,7 @@ class McpStdioTests(unittest.TestCase):
 
         self.assertEqual(set(results), set(calls))
         for name, result in results.items():
-            self.assertTrue(result.isError, name)
+            self.assertTrue(result.is_error, name)
             self.assertNotIn(str(root), str(result.content), name)
         self.assertIn("noise from a lazily imported dependency", stderr)
         self.assertIn("raw fd noise", stderr)

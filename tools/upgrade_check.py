@@ -85,8 +85,8 @@ def build_with_previous(python: Path, tag: str, work: Path) -> Path:
 
 
 def _show(result) -> str:
-    if result.structuredContent is not None:
-        return json.dumps(result.structuredContent, indent=2)
+    if result.structured_content is not None:
+        return json.dumps(result.structured_content, indent=2)
     return "\n".join(getattr(item, "text", str(item)) for item in result.content)
 
 
@@ -109,10 +109,10 @@ async def _read(library: Path, errlog_path: Path) -> list[str]:
                 await session.initialize()
 
                 search = await session.call_tool("search_fulltext", {"query": SEARCH_QUERY})
-                hits = [] if search.isError else (search.structuredContent or {}).get("results", [])
+                hits = [] if search.is_error else (search.structured_content or {}).get("results", [])
                 hit = next((h for h in hits if h.get("attachment_key") == EXPECTED_KEY), None)
                 print(f"\n== search_fulltext {SEARCH_QUERY!r}: {len(hits)} hit(s)")
-                if search.isError or hit is None:
+                if search.is_error or hit is None:
                     print(_show(search))
                     failures.append(f"search_fulltext did not return {EXPECTED_KEY}")
                     return failures
@@ -123,19 +123,19 @@ async def _read(library: Path, errlog_path: Path) -> list[str]:
                     "chunk_index": locator["chunk_index"],
                     "chunk_sha256": locator["chunk_sha256"],
                 })
-                text = "" if chunk.isError else (chunk.structuredContent or {}).get("text", "")
+                text = "" if chunk.is_error else (chunk.structured_content or {}).get("text", "")
                 print(f"\n== get_fulltext_chunk {EXPECTED_KEY} chunk {locator['chunk_index']}: {len(text)} chars")
-                if chunk.isError or "rooftop" not in text.lower():
+                if chunk.is_error or "rooftop" not in text.lower():
                     print(_show(chunk))
                     failures.append("get_fulltext_chunk did not return the hit's passage")
 
                 status = await session.call_tool("library_status", {})
                 print("\n== library_status")
-                if status.isError:
+                if status.is_error:
                     print(_show(status))
                     failures.append("library_status returned an error")
                 else:
-                    content = status.structuredContent or {}
+                    content = status.structured_content or {}
                     print(json.dumps({key: content.get(key) for key in ("index", "library_unavailable_reason")}, indent=2))
                     if (content.get("index") or {}).get("schema_current") is False:
                         print("NOTE: the index reads, but its schema is older than HEAD's. Check whether "

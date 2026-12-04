@@ -281,10 +281,10 @@ class McpServerTests(unittest.TestCase):
         self.assertIn("Omitting", descriptions["get_fulltext_chunk"])
         self.assertIn("exactly one key", descriptions["get_item_context"])
         for tool in tools:
-            self.assertTrue(tool.annotations.readOnlyHint)
-            self.assertFalse(tool.annotations.destructiveHint)
-            self.assertFalse(tool.annotations.openWorldHint)
-            self.assertIsNone(tool.annotations.idempotentHint)
+            self.assertTrue(tool.annotations.read_only_hint)
+            self.assertFalse(tool.annotations.destructive_hint)
+            self.assertFalse(tool.annotations.open_world_hint)
+            self.assertIsNone(tool.annotations.idempotent_hint)
 
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "requires the optional MCP extra")
     def test_real_fastmcp_exposes_optional_tool_annotations_and_descriptions(self):

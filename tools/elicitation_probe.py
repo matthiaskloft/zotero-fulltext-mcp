@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
 from pydantic import BaseModel, Field, create_model
 
 MAX_ROWS = 20
@@ -83,21 +83,21 @@ def form_message(rows: int) -> str:
 
 
 def elicitation_capability(ctx: Context) -> dict[str, Any] | None:
-    params = ctx.session.client_params
-    if params is None or params.capabilities.elicitation is None:
+    capabilities = ctx.session.client_capabilities
+    if capabilities is None or capabilities.elicitation is None:
         return None
-    return params.capabilities.elicitation.model_dump(exclude_none=True)
+    return capabilities.elicitation.model_dump(exclude_none=True)
 
 
 def client_info(ctx: Context) -> dict[str, Any]:
     params = ctx.session.client_params
     if params is None:
         return {}
-    return {"name": params.clientInfo.name, "version": params.clientInfo.version}
+    return {"name": params.client_info.name, "version": params.client_info.version}
 
 
-def create_probe(log_path: Path, form_timeout: float) -> FastMCP:
-    server = FastMCP("elicitation-probe")
+def create_probe(log_path: Path, form_timeout: float) -> MCPServer:
+    server = MCPServer("elicitation-probe")
 
     def record(event: str, **payload: Any) -> dict[str, Any]:
         entry = {
