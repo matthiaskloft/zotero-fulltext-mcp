@@ -3082,7 +3082,7 @@ def _check_write_path(caps: LocalApiCapabilities) -> SetupCheckResult:
     """Report which way writes reach Zotero on this machine; warn, never fail.
 
     Zotero 10's local API with a stored write key comes first; debug-bridge is the optional
-    plugin, still needed for find-pdf and for writes on Zotero 7 to 9. Without either,
+    plugin, still needed for find-pdf and for writes on Zotero 8 and 9. Without either,
     `zotero-write apply` writes a script to run by hand in Zotero.
     """
     from . import zotero_local_api_write as writes
