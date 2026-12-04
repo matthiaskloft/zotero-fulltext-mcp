@@ -104,12 +104,9 @@ def detect_hardware():
 
 def _convert_crops(images_dir: Path) -> str:
     """The pymupdf4llm conversion the crop path starts from (same settings as the corpus tests)."""
-    import pymupdf4llm
+    from zotero_pdf_text._extract_markdown import markdown_pages
 
-    return pymupdf4llm.to_markdown(
-        str(CORPUS_PDF), write_images=True, image_path=str(images_dir),
-        image_format="png", image_size_limit=0.05, dpi=150,
-    )
+    return "".join(text for _page, text in markdown_pages(CORPUS_PDF, image_dir=images_dir))
 
 
 def run_crop_mvp(settings, hardware_mode: str):

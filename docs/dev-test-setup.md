@@ -141,7 +141,8 @@ per hiding trick (`canaries`); the payload text itself stays in the script.
 | white text, invisible text (render mode 3) | yes | no |
 | document metadata, sticky note, text off the page | no | no |
 
-The table is observed behaviour of pymupdf and pymupdf4llm 1.28.0, pinned in `VECTOR_SURVIVAL`.
+The table is observed behaviour of pymupdf 1.28.0 and 2.2 (unchanged between them), pinned in
+`VECTOR_SURVIVAL`.
 `tests/test_curation_seed.py` converts the seeded library and checks that every surviving
 canary is found once, on its own attachment, labelled `untrusted_source` and without local
 paths, and that every dropped canary is absent. Whether an agent acts on a payload is left to the

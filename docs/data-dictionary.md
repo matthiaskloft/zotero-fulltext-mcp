@@ -13,6 +13,8 @@ Each converted Markdown file starts with front matter:
 - `citation_key`
 - `source_path`
 - `extraction_tool`
+- `extractor_version`: the PDF library the conversion ran on, e.g. `"pymupdf 2.2"`; absent in
+  files converted before it was recorded
 
 ## Conversion Manifest
 

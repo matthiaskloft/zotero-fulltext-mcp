@@ -37,7 +37,7 @@ from .artifacts import (
     write_jsonl_upserting_record,
 )
 from .config import ImageOcrSettings
-from .converter import _with_front_matter
+from .converter import EXTRACTOR_VERSION_KEY, _with_front_matter
 from .fts import MAX_IMAGE_DESTINATION_CHARS, get_item_context
 from .identity import (
     MARKDOWN_IMAGE_RE,
@@ -151,6 +151,8 @@ CAPTION_TABLE_LABEL_RE = re.compile(
 # pymupdf4llm annotates text it recovered from inside a picture region with this HTML comment.
 # It is a direct statement from the extractor that the neighbouring crop is a picture, which no
 # geometric heuristic can match for reliability -- crops it marks are figures regardless of shape.
+# pymupdf 2.x also writes it after formula images; the converter drops those blocks
+# (_extract_markdown.drop_formula_picture_text), so only picture crops still carry it.
 PICTURE_TEXT_MARKER = "<!-- Start of picture text -->"
 
 # Front-matter key recording that a document has already been enriched. Its presence is the
@@ -832,6 +834,7 @@ def ocr_images_for_attachment(
         new_body,
         extraction_tool,
         has_math=has_math,
+        extractor_version=fields.get(EXTRACTOR_VERSION_KEY, ""),
         extra_fields={
             FRONT_MATTER_TOOL_KEY: f"{OCR_TOOL} ({settings.model})",
             FRONT_MATTER_AT_KEY: enriched_at,

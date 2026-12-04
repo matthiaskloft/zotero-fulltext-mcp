@@ -71,8 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="emit machine-readable results instead of a report")
     args = parser.parse_args(argv)
 
-    import pymupdf4llm
-
+    from zotero_pdf_text._extract_markdown import markdown_pages
     from zotero_pdf_text._ollama_client import generate, probe
     from zotero_pdf_text.image_ocr import TASK_PROMPTS, find_crop_refs
 
@@ -89,10 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         images = Path(tmp) / "images"
         images.mkdir()
-        body = pymupdf4llm.to_markdown(
-            str(CORPUS_DIR / "corpus.pdf"), write_images=True, image_path=str(images),
-            image_format="png", image_size_limit=0.05, dpi=150,
-        )
+        body = "".join(text for _page, text in markdown_pages(CORPUS_DIR / "corpus.pdf", image_dir=images))
         by_marker = _crops_by_marker(body, find_crop_refs(body, images))
 
         outputs = {}
@@ -100,11 +96,16 @@ def main(argv: list[str] | None = None) -> int:
             crops = by_marker.get(marker)
             if not crops:
                 continue  # no crop produced; score() weighs it as a zero-recall miss, not a gap
-            outputs[marker] = generate(
-                settings.base_url, settings.model,
-                TASK_PROMPTS[classes[marker]["expected_class"]],
-                crops[0].png_path, timeout=settings.per_image_timeout_seconds,
-                num_ctx=settings.num_ctx, num_predict=settings.num_predict,
+            # An element cut into several crops (EQ-004's lines) spreads its notation across them,
+            # so score what all of its crops return together.
+            outputs[marker] = "\n".join(
+                generate(
+                    settings.base_url, settings.model,
+                    TASK_PROMPTS[classes[marker]["expected_class"]],
+                    crop.png_path, timeout=settings.per_image_timeout_seconds,
+                    num_ctx=settings.num_ctx, num_predict=settings.num_predict,
+                )
+                for crop in crops
             )
 
     report = score(outputs, expected)

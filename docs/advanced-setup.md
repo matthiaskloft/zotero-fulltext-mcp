@@ -144,6 +144,11 @@ use the locked environment in [Developer test setup](dev-test-setup.md).
   (`ensure_zotero_running`, also behind `start_zotero`) are Windows-verified. macOS (`/Applications/Zotero.app/...`) and
   Linux (`/usr/lib/zotero/zotero`) defaults are best-effort, untested guesses — pass
   `--zotero-exe` explicitly if the default doesn't match your install.
-- Most dependencies (`pyproject.toml`) are minimum-pinned (`>=`). The MCP SDK is deliberately
-  constrained to the tested v1 API (`>=1.28,<2`) until a separate v2 migration. `uv.lock` pins
-  exact resolved versions for reproducible installs — see [Developer setup](dev-test-setup.md).
+- Most dependencies (`pyproject.toml`) are minimum-pinned (`>=`). Two are held to one major
+  version, because a new major version changes behaviour the code relies on: the MCP SDK
+  (`>=2.3,<3`) and pymupdf (`>=2.2,<3`), whose major versions produce different text and image
+  crops from the same PDF. `uv.lock` pins exact resolved versions for reproducible installs —
+  see [Developer setup](dev-test-setup.md).
+- pymupdf 2.2 publishes wheels for Windows x64, Linux x86_64 and aarch64 (glibc) and macOS on
+  Apple silicon only. Intel Macs, 32-bit Windows and musl-based Linux (Alpine) have no wheel and
+  are not supported; pip would try to build pymupdf from source there.

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import hashlib
+import importlib.metadata
 import json
 import os
 import re
@@ -51,6 +52,8 @@ except Exception:  # pragma: no cover - exercised only if dependency is missing
 PRIMARY_EXTRACTION_TOOL = "pymupdf4llm.to_markdown"
 FALLBACK_EXTRACTION_TOOL = "pymupdf.get_text"
 EXTRACTION_TOOL = PRIMARY_EXTRACTION_TOOL
+# Front-matter key naming the PDF library a conversion ran on; see current_extractor_version().
+EXTRACTOR_VERSION_KEY = "extractor_version"
 SECONDS_PER_PAGE_TIMEOUT = 4
 
 # pymupdf4llm's layout parser walks every vector path to reconstruct structure, so
@@ -626,7 +629,13 @@ def _convert_row(
             extraction_tool = _existing_extraction_tool(output_path)
             has_math = _existing_has_math(output_path)
             body = _existing_markdown_body(output_path)
-            atomic_write_text(output_path, _with_front_matter(row, body, extraction_tool, has_math=has_math))
+            atomic_write_text(
+                output_path,
+                _with_front_matter(
+                    row, body, extraction_tool, has_math=has_math,
+                    extractor_version=_existing_front_matter_value(output_path, EXTRACTOR_VERSION_KEY),
+                ),
+            )
             return (
                 _result(
                     row,
@@ -693,7 +702,11 @@ def _convert_row(
         if staged_images_root is not None:
             staged_markdown = staged_images_root / output_path.name
             staged_markdown.write_text(
-                _with_front_matter(row, markdown, extraction_tool, has_math=has_math), encoding="utf-8", newline="\n"
+                _with_front_matter(
+                    row, markdown, extraction_tool, has_math=has_math, extractor_version=current_extractor_version()
+                ),
+                encoding="utf-8",
+                newline="\n",
             )
             backup_images = staged_images_root / SWAP_BACKUP_DIRNAME
             if not images_dir.exists():
@@ -719,7 +732,12 @@ def _convert_row(
                     ) from exc
                 raise
         else:
-            atomic_write_text(output_path, _with_front_matter(row, markdown, extraction_tool, has_math=has_math))
+            atomic_write_text(
+                output_path,
+                _with_front_matter(
+                    row, markdown, extraction_tool, has_math=has_math, extractor_version=current_extractor_version()
+                ),
+            )
         _publish_page_map(output_path, page_texts)
         keep_images = extraction_tool == PRIMARY_EXTRACTION_TOOL
         result = _result(
@@ -821,7 +839,10 @@ def _resume_from_checkpoint(
         return None, False
     extraction_tool = entry.result.get("extraction_tool") or EXTRACTION_TOOL
     has_math = entry.result.get("has_math", "false") == "true"
-    refreshed = _with_front_matter(row, body, extraction_tool, has_math=has_math)
+    refreshed = _with_front_matter(
+        row, body, extraction_tool, has_math=has_math,
+        extractor_version=_existing_front_matter_value(output_path, EXTRACTOR_VERSION_KEY),
+    )
     if output_path.read_bytes() != refreshed.encode("utf-8"):
         # Metadata-only refresh (e.g. an updated citation key); the body, and therefore the
         # extraction-time provenance, is unchanged.
@@ -1250,6 +1271,7 @@ def _with_front_matter(
     extraction_tool: str = EXTRACTION_TOOL,
     *,
     has_math: bool = False,
+    extractor_version: str = "",
     extra_fields: dict[str, str] | None = None,
 ) -> str:
     lines = [
@@ -1265,6 +1287,8 @@ def _with_front_matter(
         f'extraction_tool: "{_yaml_escape(extraction_tool)}"',
         f'has_math: {"true" if has_math else "false"}',
     ]
+    if extractor_version:
+        lines.append(f'{EXTRACTOR_VERSION_KEY}: "{_yaml_escape(extractor_version)}"')
     for key, value in (extra_fields or {}).items():
         lines.append(f'{key}: "{_yaml_escape(value)}"')
     lines += ["---", ""]
@@ -1279,6 +1303,30 @@ def _existing_extraction_tool(output_path: Path) -> str:
     except OSError:
         pass
     return EXTRACTION_TOOL
+
+
+def current_extractor_version() -> str:
+    """The PDF library the extractor subprocess runs on, e.g. "pymupdf 2.2", or "" if unknown.
+
+    The subprocess runs on this interpreter (sys.executable), so this process sees the same
+    installation. Recorded per conversion because the library's major versions produce different
+    text and crops from the same PDF; without it a library converted across an upgrade cannot be
+    told apart afterwards.
+    """
+    try:
+        return f"pymupdf {importlib.metadata.version('pymupdf')}"
+    except importlib.metadata.PackageNotFoundError:
+        return ""
+
+
+def _existing_front_matter_value(output_path: Path, key: str) -> str:
+    try:
+        for line in output_path.read_text(encoding="utf-8", errors="replace").splitlines()[:20]:
+            if line.startswith(f"{key}:"):
+                return line.split(":", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return ""
 
 
 def _existing_has_math(output_path: Path) -> bool:

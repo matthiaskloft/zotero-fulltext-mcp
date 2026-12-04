@@ -48,19 +48,12 @@ def _convert_corpus():
     them to one would silently drop the extras from every assertion. ``unmarked`` holds any crop
     that resolved to no preceding marker, so a produced-but-untraceable crop cannot hide.
     """
-    import pymupdf4llm
+    from zotero_pdf_text._extract_markdown import markdown_pages
 
     tmp = tempfile.TemporaryDirectory()
     images_dir = Path(tmp.name) / "images"
     images_dir.mkdir()
-    body = pymupdf4llm.to_markdown(
-        str(CORPUS_PDF),
-        write_images=True,
-        image_path=str(images_dir),
-        image_format="png",
-        image_size_limit=0.05,
-        dpi=150,
-    )
+    body = "".join(text for _page, text in markdown_pages(CORPUS_PDF, image_dir=images_dir))
     refs = find_crop_refs(body, images_dir)
     by_marker: dict[str, list] = {}
     unmarked: list = []
@@ -150,14 +143,14 @@ class CorpusExtractionTests(unittest.TestCase):
         )
 
     def test_the_figure_carries_both_of_its_textual_signals(self):
-        # FIG-002 is a pgfplots chart: its axis labels are text, so conversion attaches a
-        # picture-text marker, and it carries a "Fig. 2" caption -- both signals classify_crop
-        # leans on. (FIG-001 is pure vector with no text, so it has no marker and is recognised
-        # as a figure by its caption alone; that path is covered by the classification test.)
-        figure = self.by_marker["CORPUSMARK-FIG-002"][0]
+        # Under pymupdf 2.x FIG-001's crop also covers the FIG-002 bar chart, whose axis labels are
+        # text, so conversion attaches a picture-text marker; and FIG-001 carries a "Fig. 1"
+        # caption -- both signals classify_crop leans on. (A figure recognised by its caption
+        # alone is covered by a unit test in test_image_ocr.py.)
+        figure = self.by_marker["CORPUSMARK-FIG-001"][0]
         neighbours = f"{figure.text_before}\n{figure.text_after}"
         self.assertIn(PICTURE_TEXT_MARKER, neighbours)
-        self.assertIn("Fig. 2", self.body)
+        self.assertIn("Fig. 1", self.body)
 
     def test_equations_carry_no_caption_or_picture_marker(self):
         """What separates the gap-band equation from the gap-band figure is its surroundings."""
@@ -257,16 +250,19 @@ class CorpusRecognitionTests(unittest.TestCase):
             crops = self.by_marker.get(marker)
             if not crops:
                 continue  # no crop produced; score() weighs it as a zero-recall failure below
-            # Score the primary crop; a fragmented element (e.g. FIG-003) carries its notation in the
-            # first crop, and the detached strip has no tokens of its own.
-            outputs[marker] = generate(
-                settings.base_url,
-                settings.model,
-                TASK_PROMPTS[EXPECTED[marker]["expected_class"]],
-                crops[0].png_path,
-                timeout=settings.per_image_timeout_seconds,
-                num_ctx=settings.num_ctx,
-                num_predict=settings.num_predict,
+            # An element cut into several crops (EQ-004's lines) spreads its notation across them,
+            # so score what all of its crops return together.
+            outputs[marker] = "\n".join(
+                generate(
+                    settings.base_url,
+                    settings.model,
+                    TASK_PROMPTS[EXPECTED[marker]["expected_class"]],
+                    crop.png_path,
+                    timeout=settings.per_image_timeout_seconds,
+                    num_ctx=settings.num_ctx,
+                    num_predict=settings.num_predict,
+                )
+                for crop in crops
             )
 
         # score() covers every token-bearing element, so a dropped crop lowers the score rather than

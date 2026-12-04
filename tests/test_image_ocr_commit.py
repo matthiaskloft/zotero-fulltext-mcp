@@ -52,6 +52,7 @@ def _build_fixture(root: Path) -> tuple[Path, Path, Path]:
         f'source_path: "{source_path}"\n'
         'extraction_tool: "pymupdf4llm.to_markdown"\n'
         "has_math: true\n"
+        'extractor_version: "pymupdf 2.2"\n'
         "---\n\n" + body,
         encoding="utf-8",
     )
@@ -149,6 +150,8 @@ class ImageOcrCommitTests(unittest.TestCase):
             self.assertIn('extraction_tool: "pymupdf4llm.to_markdown+glm-ocr"', enriched)
             self.assertIn("image_ocr_tool:", enriched)
             self.assertIn("has_math: true", enriched)
+            # Enrichment does not re-extract, so the original extraction's library version stays.
+            self.assertIn('extractor_version: "pymupdf 2.2"', enriched)
 
             self.assertNotEqual(
                 read_current_pointer(index_root)["current_generation"], generation_before

@@ -5,8 +5,23 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- Each conversion records the PDF library it ran on in its front matter
+  (`extractor_version: "pymupdf 2.2"`). Rewrites that keep the body (skipped existing files,
+  checkpoint refreshes, image OCR enrichment) keep the recorded value.
+
 ### Changed
 
+- PDF conversion now runs on pymupdf 2.2 (`pymupdf>=2.2,<3`), which includes the former
+  pymupdf4llm; the separate `pymupdf4llm` dependency is gone. pymupdf 2.x follows every formula
+  image with the text it read inside it, as a picture-text block. The converter drops those
+  blocks, so equation crops are classified as formulas again and the garbled notation stays out
+  of the text and the search index; pictures keep their picture text. pymupdf 2.x also segments
+  some pages differently from 1.x (a multi-line equation can become one crop per line, adjacent
+  figures can share one crop) and changes some body text (paragraph breaks, headings).
+- Intel Macs, 32-bit Windows and musl-based Linux are no longer supported: pymupdf 2.2 publishes
+  no wheels for them, and pip falls back to building it from source.
 - The MCP server now runs on the MCP Python SDK 2.x (`mcp>=2.3,<3`, was `>=1.28,<2`). Tool names,
   descriptions, input schemas, annotations and error texts are unchanged. The output schemas of
   `get_passage_image`, `guide` and `library_status` gain a top-level `description`, which the SDK
@@ -15,6 +30,14 @@ All notable changes to this project are documented here. Format loosely follows
 - `benchmarks/preprints/sources.json` pins the SHA-256 of all four preprints, so
   `tools/build_preprint_benchmark.py` fetches and rebuilds them again; rebuilding from the pinned
   PDFs reproduces the committed crops and geometry unchanged. Benchmark-side only.
+
+### Fixed
+
+- v0.18.0 and earlier do not cap pymupdf, so a pip install made since pymupdf 2.2 was released
+  (2026-11-26) converts on 2.2 without the formula filter: equations carry garbled picture text
+  and image OCR describes them as figures. Reconvert those documents with `--force` after
+  upgrading. Conversions made before this release carry no `extractor_version`, so the
+  conversion date is the only way to tell them apart.
 
 ## [0.18.0] - 2026-12-03
 
