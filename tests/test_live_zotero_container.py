@@ -130,21 +130,21 @@ def test_conversion_filters_citations_and_repeat_run(live: dict, seeded: list[di
         ("lookup_citation_key", {"citation_key": "fixture2020"}),
     ])
     for result in (body, author, year, citation):
-        assert not result.isError, result
+        assert not result.is_error, result
     assert _keys(body) == [seeded[0]["attachment_key"]]
     assert _keys(author) == [seeded[0]["attachment_key"]]
     assert _keys(year) == [seeded[1]["attachment_key"]]
-    assert seeded[0]["attachment_key"] in json.dumps(citation.structuredContent)
-    hit = body.structuredContent["results"][0]
+    assert seeded[0]["attachment_key"] in json.dumps(citation.structured_content)
+    hit = body.structured_content["results"][0]
     _, (passage,) = _call_server(command, [_fetch(hit)])
-    assert not passage.isError, passage
-    assert seeded[0]["body"] in " ".join(passage.structuredContent["text"].split())
-    assert chunk_sha256(passage.structuredContent["text"]) == hit["source_locator"]["chunk_sha256"]
+    assert not passage.is_error, passage
+    assert seeded[0]["body"] in " ".join(passage.structured_content["text"].split())
+    assert chunk_sha256(passage.structured_content["text"]) == hit["source_locator"]["chunk_sha256"]
     rc, _, output = _cli(config_path, None, "convert-new", "--workers", "1", timeout=900)
     assert rc == 0 and "Index is up to date" in output, output
     _, (unchanged,) = _call_server(command, [_fetch(hit)])
-    assert not unchanged.isError, unchanged
-    assert unchanged.structuredContent["text"] == passage.structuredContent["text"]
+    assert not unchanged.is_error, unchanged
+    assert unchanged.structured_content["text"] == passage.structured_content["text"]
 
 
 def _pinned_better_bibtex() -> str:
@@ -193,13 +193,13 @@ def test_better_bibtex_export_and_citation_key_round_trip(live: dict, seeded: li
                str(live["config_path"]), "--enable-bibtex"]
     tools, (lookup,) = _call_server(command, [("lookup_citation_key", {"citation_key": paper["citation_key"]})])
     assert "export_bibtex_entries_by_key" in tools
-    assert not lookup.isError, lookup
-    records = lookup.structuredContent["records"]
+    assert not lookup.is_error, lookup
+    records = lookup.structured_content["records"]
     assert [record["attachment_key"] for record in records] == [paper["attachment_key"]], records
     _, (exported,) = _call_server(command, [("export_bibtex_entries_by_key", {"citation_keys": [records[0]["citation_key"]]})])
-    assert not exported.isError, exported
-    assert exported.structuredContent["citation_keys"] == [paper["citation_key"]]
-    assert exported.structuredContent["entry"] == export["entry"]
+    assert not exported.is_error, exported
+    assert exported.structured_content["citation_keys"] == [paper["citation_key"]]
+    assert exported.structured_content["entry"] == export["entry"]
 
 
 def test_manual_agent_harness_reads_live_state_and_refuses_nonempty_baseline(live: dict, seeded: list[dict], tmp_path, monkeypatch) -> None:

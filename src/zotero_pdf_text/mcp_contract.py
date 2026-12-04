@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import importlib.util
 import ipaddress
 import json
@@ -24,6 +25,7 @@ try:
 except ImportError:
     from typing import TypedDict
 
+from . import __version__
 from .annotation_links import ChunkLink, LinkKey, link_annotations, link_key
 from .annotations import (
     ANNOTATION_TYPE_NAMES,
@@ -801,7 +803,7 @@ class LibraryStatusCache:
 class RetryRateLimiter:
     """Keep one MCP process from starting repeated heavy reconversions.
 
-    FastMCP's stdio transport dispatches tool calls one at a time today, but the check-then-set
+    The stdio transport dispatches tool calls one at a time today, but the check-then-set
     below is guarded by a lock anyway so this stays correct if that ever changes to a threaded or
     concurrent-async transport -- two racing calls must not both observe an expired cooldown and
     both start a timeout retry before either write lands.
@@ -830,6 +832,34 @@ class RetryRateLimiter:
             self._last_started_at = now
 
 
+def _public_error_tool_decorator(register_tool: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap the MCP server's tool decorator so a `PublicMcpError` reaches the client as text.
+
+    mcp 2 passes a tool error's message to the client only for its own `ToolError`; any other
+    exception becomes a bare "Error executing tool <name>", which would drop the public error
+    code. Converting at registration keeps the import of mcp out of this module's load, which
+    the CLI pays for on every run.
+    """
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    def tool(**metadata: Any) -> Callable[[Callable[..., Any]], Any]:
+        register = register_tool(**metadata)
+
+        def decorate(function: Callable[..., Any]) -> Any:
+            @functools.wraps(function)
+            def call(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    return function(*args, **kwargs)
+                except PublicMcpError as exc:
+                    raise ToolError(str(exc)) from exc
+
+            return register(call)
+
+        return decorate
+
+    return tool
+
+
 def create_server(
     db_path: Path,
     *,
@@ -848,7 +878,7 @@ def create_server(
     if enable_retry_timeout:
         _validate_retry_timeout_setup(config, db_path)
 
-    # Keep FastMCP from coercing invalid values before the public-error boundary while still
+    # Keep the MCP server from coercing invalid values before the public-error boundary while still
     # advertising the concrete input shapes clients need for tool discovery. `from __future__
     # import annotations` makes the tool signatures below lazy string forward refs, so these
     # names must live in this module's globals before anything resolves them. Populate them
@@ -1031,11 +1061,14 @@ def create_server(
 
         globals()["PassageImageResult"] = Annotated[CallToolResult, PassageImageResponse]
 
+    real_server = mcp_factory is None
     if mcp_factory is None:
-        from mcp.server.fastmcp import FastMCP
+        from mcp.server.mcpserver import MCPServer
 
-        mcp_factory = FastMCP
+        mcp_factory = MCPServer
 
+    # mcp 2 reports an empty serverInfo.version unless given one (mcp 1 sent its own SDK version).
+    server_version = {"version": __version__} if real_server else {}
     mcp: Any = mcp_factory(
         "zotero-fulltext",
         instructions=build_mcp_instructions(
@@ -1044,9 +1077,12 @@ def create_server(
             enable_zotero_launch=enable_zotero_launch,
             enable_annotations=enable_annotations,
         ),
+        **server_version,
     )
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    tool = _public_error_tool_decorator(mcp.tool) if real_server else mcp.tool
+
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def search_fulltext(
         query: QueryInput = "",
         limit: LimitInput = 10,
@@ -1143,7 +1179,7 @@ def create_server(
 
         return _public_call(operation)
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def search_within_fulltext(
         attachment_key: AttachmentKeyInput,
         query: QueryInput,
@@ -1190,7 +1226,7 @@ def create_server(
 
         return _public_call(operation)
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def get_fulltext_chunk(
         attachment_key: AttachmentKeyInput,
         max_chars: MaxCharsInput = MAX_RETRIEVED_CHARS,
@@ -1236,7 +1272,7 @@ def create_server(
 
         return _public_call(operation)
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def get_page(
         attachment_key: AttachmentKeyInput,
         page: PageInput,
@@ -1264,7 +1300,7 @@ def create_server(
 
         return _public_call(operation)
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def get_passage_image(attachment_key: AttachmentKeyInput, image_link: ImageLinkInput) -> PassageImageResult:
         """Return one image extracted beside an attachment's converted text, as image content.
 
@@ -1311,13 +1347,13 @@ def create_server(
         metadata = payload["metadata"]
         return CallToolResult(
             content=[
-                ImageContent(type="image", data=payload["data"], mimeType=metadata["mime_type"]),
+                ImageContent(type="image", data=payload["data"], mime_type=metadata["mime_type"]),
                 TextContent(type="text", text=json.dumps(metadata)),
             ],
-            structuredContent=metadata,
+            structured_content=metadata,
         )
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def get_item_context(
         parent_key: ContextKeyInput = None,
         attachment_key: ContextKeyInput = None,
@@ -1340,7 +1376,7 @@ def create_server(
 
         return _public_call(operation)
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def lookup_citation_key(citation_key: CitationKeyInput) -> CitationKeyLookupResponse:
         """Return indexed attachments whose citation key equals citation_key exactly.
 
@@ -1362,7 +1398,7 @@ def create_server(
 
         return _public_call(operation)
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def lookup_identifier(identifier: IdentifierInput) -> IdentifierLookupResponse:
         """Return indexed attachments whose stored DOI or ISBN matches identifier.
 
@@ -1397,7 +1433,7 @@ def create_server(
 
         return _public_call(operation)
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def list_timeout_candidates(
         status: TimeoutCandidateStatusInput = STATUS_PENDING,
         limit: LimitInput = 10,
@@ -1418,7 +1454,7 @@ def create_server(
             lambda: _list_timeout_candidates(db_path, status=status, limit=limit)
         )
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def list_orphan_candidates(
         status: TimeoutCandidateStatusInput = STATUS_PENDING,
         limit: LimitInput = 10,
@@ -1439,7 +1475,7 @@ def create_server(
 
     library_status_cache = LibraryStatusCache()
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def library_status() -> LibraryStatusResponse:
         """Report what the published index holds and whether the library still matches it.
 
@@ -1477,7 +1513,7 @@ def create_server(
             )
         )
 
-    @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
     def guide(topic: GuideTopicInput = "overview") -> GuideResponse:
         """Explain how to use this server for one topic. Instant and read-only; no I/O.
 
@@ -1500,7 +1536,7 @@ def create_server(
 
     if enable_zotero_launch:
 
-        @mcp.tool(annotations=ZOTERO_LAUNCH_TOOL_ANNOTATIONS)
+        @tool(annotations=ZOTERO_LAUNCH_TOOL_ANNOTATIONS)
         def start_zotero(wait_seconds: WaitSecondsInput = 15) -> ZoteroLaunchResponse:
             """Start the Zotero desktop app on this machine if it is not already running.
 
@@ -1521,7 +1557,7 @@ def create_server(
             error_message="A timeout retry was started recently. Wait before requesting another one.",
         )
 
-        @mcp.tool(annotations=SKIP_TIMEOUT_TOOL_ANNOTATIONS)
+        @tool(annotations=SKIP_TIMEOUT_TOOL_ANNOTATIONS)
         def skip_timeout_extraction(
             attachment_key: AttachmentKeyInput,
             reason: ReasonInput,
@@ -1541,7 +1577,7 @@ def create_server(
                 lambda: _skip_timeout_extraction(attachment_key, reason=reason, confirm=confirm, config=config)
             )
 
-        @mcp.tool(annotations=RETRY_TIMEOUT_TOOL_ANNOTATIONS)
+        @tool(annotations=RETRY_TIMEOUT_TOOL_ANNOTATIONS)
         def retry_timeout_extraction(
             attachment_key: AttachmentKeyInput,
             confirm: ConfirmationInput = "",
@@ -1573,7 +1609,7 @@ def create_server(
 
     if enable_bibtex:
 
-        @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+        @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
         def export_bibtex_entries_by_key(
             citation_keys: CitationKeysInput,
         ) -> BibtexResponse:
@@ -1596,7 +1632,7 @@ def create_server(
 
     if enable_annotations:
 
-        @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+        @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
         def search_annotations(
             query: QueryInput = "",
             search_mode: SearchModeInput = "all_terms",
@@ -1661,7 +1697,7 @@ def create_server(
 
             return _public_call(operation)
 
-        @mcp.tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+        @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
         def get_annotations(
             parent_key: ContextKeyInput = None,
             attachment_key: ContextKeyInput = None,

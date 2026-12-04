@@ -2,6 +2,6 @@ pymupdf>=1.24.3
 pymupdf4llm>=0.0.17
 pyyaml>=6.0
 rapidfuzz>=3.6
-mcp>=1.28,<2
+mcp>=2.3,<3
 PyJWT>=2.14.0
 pyzotero>=1.6

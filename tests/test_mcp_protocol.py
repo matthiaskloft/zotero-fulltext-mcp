@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import jsonschema
-from mcp.types import CallToolRequest, CallToolRequestParams
+from mcp import Client
 
 from zotero_pdf_text.bibtex import BibtexExport
 from test_mcp_server import _build_index
@@ -28,29 +28,29 @@ class McpProtocolTests(unittest.TestCase):
                 {"search_fulltext", "search_within_fulltext", "get_fulltext_chunk", "get_page", "get_passage_image", "get_item_context", "lookup_citation_key", "lookup_identifier", "list_timeout_candidates", "list_orphan_candidates", "library_status", "guide"},
             )
             for tool in tools.values():
-                self.assertIsNotNone(tool.outputSchema)
-                self.assertEqual(tool.outputSchema["type"], "object")
+                self.assertIsNotNone(tool.output_schema)
+                self.assertEqual(tool.output_schema["type"], "object")
             self.assertEqual(
-                set(tools["search_fulltext"].outputSchema["required"]), {"search_mode", "reference_lists", "no_results", "results"}
+                set(tools["search_fulltext"].output_schema["required"]), {"search_mode", "reference_lists", "no_results", "results"}
             )
             for name, default in (("search_fulltext", "include"), ("search_within_fulltext", "include")):
-                prop = tools[name].inputSchema["properties"]["reference_lists"]
+                prop = tools[name].input_schema["properties"]["reference_lists"]
                 self.assertEqual((prop["enum"], prop["default"]), (["exclude", "include", "only"], default))
                 self.assertIn("bibliographies", prop["description"])
-            self.assertIn("source_locator", tools["search_fulltext"].outputSchema["$defs"]["SearchRecord"]["properties"])
-            self.assertIn("provenance", tools["search_fulltext"].outputSchema["$defs"]["SearchRecord"]["properties"])
-            self.assertIn("text", tools["get_fulltext_chunk"].outputSchema["properties"])
-            self.assertIn("records", tools["get_item_context"].outputSchema["properties"])
-            self.assertEqual(tools["search_fulltext"].inputSchema["properties"]["query"]["type"], "string")
-            self.assertEqual(tools["search_fulltext"].inputSchema["properties"]["limit"]["type"], "integer")
-            self.assertEqual(tools["search_fulltext"].inputSchema["properties"]["search_mode"]["enum"], ["all_terms", "any_terms", "near", "phrase"])
-            near_schema = tools["search_fulltext"].inputSchema["properties"]["near_distance"]
+            self.assertIn("source_locator", tools["search_fulltext"].output_schema["$defs"]["SearchRecord"]["properties"])
+            self.assertIn("provenance", tools["search_fulltext"].output_schema["$defs"]["SearchRecord"]["properties"])
+            self.assertIn("text", tools["get_fulltext_chunk"].output_schema["properties"])
+            self.assertIn("records", tools["get_item_context"].output_schema["properties"])
+            self.assertEqual(tools["search_fulltext"].input_schema["properties"]["query"]["type"], "string")
+            self.assertEqual(tools["search_fulltext"].input_schema["properties"]["limit"]["type"], "integer")
+            self.assertEqual(tools["search_fulltext"].input_schema["properties"]["search_mode"]["enum"], ["all_terms", "any_terms", "near", "phrase"])
+            near_schema = tools["search_fulltext"].input_schema["properties"]["near_distance"]
             self.assertEqual(near_schema["anyOf"][0], {"type": "integer", "minimum": 0, "maximum": 100})
-            self.assertIn("near_distance", tools["search_within_fulltext"].inputSchema["properties"])
+            self.assertIn("near_distance", tools["search_within_fulltext"].input_schema["properties"])
             for name in ("search_fulltext", "search_within_fulltext"):
-                self.assertEqual(tools[name].inputSchema["properties"]["stemming"]["type"], "boolean")
+                self.assertEqual(tools[name].input_schema["properties"]["stemming"]["type"], "boolean")
 
-            search_schema = tools["search_fulltext"].inputSchema
+            search_schema = tools["search_fulltext"].input_schema
             self.assertNotIn("query", search_schema.get("required", []))
             for name in ("author", "title", "citation_key"):
                 self.assertEqual(search_schema["properties"][name]["type"], "string")
@@ -60,59 +60,59 @@ class McpProtocolTests(unittest.TestCase):
                     [{"type": "integer", "minimum": 1, "maximum": 9999}, {"type": "null"}],
                 )
             filter_only = self._call(server, "search_fulltext", {"author": "disclose"})
-            self.assertFalse(filter_only.isError)
-            self.assertTrue(filter_only.structuredContent["results"])
-            self._assert_schema(tools["search_fulltext"], filter_only.structuredContent)
+            self.assertFalse(filter_only.is_error)
+            self.assertTrue(filter_only.structured_content["results"])
+            self._assert_schema(tools["search_fulltext"], filter_only.structured_content)
             string_year = self._call(server, "search_fulltext", {"query": "searchable", "year_from": "2020"})
-            self.assertTrue(string_year.isError)
+            self.assertTrue(string_year.is_error)
             self.assertIn("invalid_year_from: ", string_year.content[0].text)
             self.assertNotIn("pydantic", string_year.content[0].text.lower())
 
             search = self._call(server, "search_fulltext", {"query": "searchable"})
-            self.assertFalse(search.isError)
-            self.assertIsNotNone(search.structuredContent)
-            self.assertEqual(search.structuredContent["search_mode"], "all_terms")
-            self.assertTrue(search.structuredContent["results"])
-            self._assert_schema(tools["search_fulltext"], search.structuredContent)
+            self.assertFalse(search.is_error)
+            self.assertIsNotNone(search.structured_content)
+            self.assertEqual(search.structured_content["search_mode"], "all_terms")
+            self.assertTrue(search.structured_content["results"])
+            self._assert_schema(tools["search_fulltext"], search.structured_content)
 
             no_results = self._call(server, "search_fulltext", {"query": "unfindable"})
-            self.assertFalse(no_results.isError)
-            self.assertTrue(no_results.structuredContent["no_results"])
-            self.assertEqual(no_results.structuredContent["results"], [])
+            self.assertFalse(no_results.is_error)
+            self.assertTrue(no_results.structured_content["no_results"])
+            self.assertEqual(no_results.structured_content["results"], [])
 
             passage = self._call(server, "get_fulltext_chunk", {"attachment_key": "ATTACH1", "chunk_index": 0})
-            self.assertFalse(passage.isError)
-            self.assertIn("text", passage.structuredContent)
-            self.assertIn("source_locator", passage.structuredContent)
-            self._assert_schema(tools["get_fulltext_chunk"], passage.structuredContent)
+            self.assertFalse(passage.is_error)
+            self.assertIn("text", passage.structured_content)
+            self.assertIn("source_locator", passage.structured_content)
+            self._assert_schema(tools["get_fulltext_chunk"], passage.structured_content)
 
             context = self._call(server, "get_item_context", {"attachment_key": "ATTACH1"})
-            self.assertFalse(context.isError)
-            self.assertEqual(context.structuredContent["records"][0]["attachment_key"], "ATTACH1")
-            self._assert_schema(tools["get_item_context"], context.structuredContent)
+            self.assertFalse(context.is_error)
+            self.assertEqual(context.structured_content["records"][0]["attachment_key"], "ATTACH1")
+            self._assert_schema(tools["get_item_context"], context.structured_content)
 
             invalid = self._call(server, "search_fulltext", {"query": " "})
-            self.assertTrue(invalid.isError)
-            self.assertIsNone(invalid.structuredContent)
+            self.assertTrue(invalid.is_error)
+            self.assertIsNone(invalid.structured_content)
             self.assertEqual(len(invalid.content), 1)
             self.assertIn("invalid_query: ", invalid.content[0].text)
 
             wrong_query_type = self._call(server, "search_fulltext", {"query": 123})
-            self.assertTrue(wrong_query_type.isError)
+            self.assertTrue(wrong_query_type.is_error)
             self.assertIn("invalid_query: ", wrong_query_type.content[0].text)
             self.assertNotIn("input_value", wrong_query_type.content[0].text)
 
             invalid_limit = self._call(server, "search_fulltext", {"query": "topic", "limit": "bad"})
-            self.assertTrue(invalid_limit.isError)
+            self.assertTrue(invalid_limit.is_error)
             self.assertIn("invalid_limit: ", invalid_limit.content[0].text)
             self.assertNotIn("pydantic", invalid_limit.content[0].text.lower())
 
             invalid_mode = self._call(server, "search_fulltext", {"query": "topic", "search_mode": "bad"})
-            self.assertTrue(invalid_mode.isError)
+            self.assertTrue(invalid_mode.is_error)
             self.assertIn("invalid_search_mode: ", invalid_mode.content[0].text)
 
             invalid_chunk = self._call(server, "get_fulltext_chunk", {"attachment_key": "ATTACH1", "chunk_index": "bad"})
-            self.assertTrue(invalid_chunk.isError)
+            self.assertTrue(invalid_chunk.is_error)
             self.assertIn("invalid_chunk_index: ", invalid_chunk.content[0].text)
 
             invalid_context = self._call(
@@ -120,17 +120,17 @@ class McpProtocolTests(unittest.TestCase):
                 "get_item_context",
                 {"parent_key": "PARENT1", "attachment_key": "ATTACH1"},
             )
-            self.assertTrue(invalid_context.isError)
+            self.assertTrue(invalid_context.is_error)
             self.assertIn("invalid_context_key: ", invalid_context.content[0].text)
 
             missing_attachment = self._call(server, "get_fulltext_chunk", {"attachment_key": "MISSING"})
-            self.assertTrue(missing_attachment.isError)
+            self.assertTrue(missing_attachment.is_error)
             self.assertIn("attachment_not_found: ", missing_attachment.content[0].text)
 
             with patch("zotero_pdf_text.mcp_contract.search_reference_scope", side_effect=Exception("C:/private/secret.sqlite")):
                 unexpected = self._call(server, "search_fulltext", {"query": "topic"})
-            self.assertTrue(unexpected.isError)
-            self.assertIsNone(unexpected.structuredContent)
+            self.assertTrue(unexpected.is_error)
+            self.assertIsNone(unexpected.structured_content)
             self.assertIn("internal_error: ", unexpected.content[0].text)
             self.assertNotIn("secret.sqlite", unexpected.content[0].text)
 
@@ -140,8 +140,8 @@ class McpProtocolTests(unittest.TestCase):
 
         result = self._call(server, "search_fulltext", {"query": "topic"})
 
-        self.assertTrue(result.isError)
-        self.assertIsNone(result.structuredContent)
+        self.assertTrue(result.is_error)
+        self.assertIsNone(result.structured_content)
         self.assertIn("database_unavailable: ", result.content[0].text)
         self.assertNotIn(str(missing), result.content[0].text)
 
@@ -169,9 +169,9 @@ class McpProtocolTests(unittest.TestCase):
                     "export_bibtex_entries_by_key",
                 },
             )
-            self.assertEqual(tools["export_bibtex_entries_by_key"].outputSchema["type"], "object")
+            self.assertEqual(tools["export_bibtex_entries_by_key"].output_schema["type"], "object")
             self.assertEqual(
-                set(tools["export_bibtex_entries_by_key"].outputSchema["required"]),
+                set(tools["export_bibtex_entries_by_key"].output_schema["required"]),
                 {"citation_keys", "translator", "entry", "provenance"},
             )
 
@@ -182,9 +182,9 @@ class McpProtocolTests(unittest.TestCase):
                     "export_bibtex_entries_by_key",
                     {"citation_keys": ["smith2024"]},
                 )
-            self.assertFalse(bibtex_success.isError)
-            self.assertEqual(bibtex_success.structuredContent["citation_keys"], ["smith2024"])
-            self._assert_schema(tools["export_bibtex_entries_by_key"], bibtex_success.structuredContent)
+            self.assertFalse(bibtex_success.is_error)
+            self.assertEqual(bibtex_success.structured_content["citation_keys"], ["smith2024"])
+            self._assert_schema(tools["export_bibtex_entries_by_key"], bibtex_success.structured_content)
 
             with patch("zotero_pdf_text.mcp_contract.export_bibtex_entries", side_effect=RuntimeError("private endpoint")):
                 unavailable_integration = self._call(
@@ -192,16 +192,18 @@ class McpProtocolTests(unittest.TestCase):
                     "export_bibtex_entries_by_key",
                     {"citation_keys": ["smith2024"]},
                 )
-            self.assertTrue(unavailable_integration.isError)
+            self.assertTrue(unavailable_integration.is_error)
             self.assertIn("integration_unavailable: ", unavailable_integration.content[0].text)
             self.assertNotIn("private endpoint", unavailable_integration.content[0].text)
 
     @staticmethod
     def _call(server, name: str, arguments: dict[str, object]):
-        handler = server._mcp_server.request_handlers[CallToolRequest]
-        request = CallToolRequest(params=CallToolRequestParams(name=name, arguments=arguments))
-        return asyncio.run(handler(request)).root
+        async def call():
+            async with Client(server, mode="legacy") as client:
+                return await client.call_tool(name, arguments)
+
+        return asyncio.run(call())
 
     @staticmethod
     def _assert_schema(tool, content: dict[str, object]) -> None:
-        jsonschema.validate(instance=content, schema=tool.outputSchema)
+        jsonschema.validate(instance=content, schema=tool.output_schema)

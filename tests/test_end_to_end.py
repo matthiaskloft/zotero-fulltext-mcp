@@ -183,7 +183,7 @@ def _fetch(hit: dict) -> tuple[str, dict]:
 
 
 def _keys(result) -> list[str]:
-    return [hit["attachment_key"] for hit in result.structuredContent["results"]]
+    return [hit["attachment_key"] for hit in result.structured_content["results"]]
 
 
 @unittest.skipUnless(HAS_MCP, "requires the optional MCP extra")
@@ -201,23 +201,23 @@ class ConvertIndexServeTests(unittest.TestCase):
             )
             self.assertEqual(tools, enabled_tools)
             self.assertEqual(_keys(search), [FIRST.attachment_key])
-            self.assertEqual(search.structuredContent["results"][0]["title"], FIRST.title)
-            self.assertFalse(lookup.isError)
-            self.assertIn(FIRST.attachment_key, json.dumps(lookup.structuredContent))
+            self.assertEqual(search.structured_content["results"][0]["title"], FIRST.title)
+            self.assertFalse(lookup.is_error)
+            self.assertIn(FIRST.attachment_key, json.dumps(lookup.structured_content))
 
-            _, (passage,) = _call_server(server_command, [_fetch(search.structuredContent["results"][0])])
-            self.assertFalse(passage.isError)
-            self.assertIn("zebrafinch", passage.structuredContent["text"])
+            _, (passage,) = _call_server(server_command, [_fetch(search.structured_content["results"][0])])
+            self.assertFalse(passage.is_error)
+            self.assertIn("zebrafinch", passage.structured_content["text"])
             # Page boundaries measured at conversion reach the client as physical PDF pages.
-            pages = passage.structuredContent["pdf_pages"]
+            pages = passage.structured_content["pdf_pages"]
             self.assertEqual((pages["start"], pages["end"]), (1, 2))
-            self.assertEqual(search.structuredContent["results"][0]["pdf_pages"], pages)
+            self.assertEqual(search.structured_content["results"][0]["pdf_pages"], pages)
             _, (page,) = _call_server(
                 server_command, [("get_page", {"attachment_key": FIRST.attachment_key, "page": 2})]
             )
-            self.assertFalse(page.isError)
-            self.assertIn("Appendix on a second page.", page.structuredContent["text"])
-            self.assertNotIn("zebrafinch", page.structuredContent["text"])
+            self.assertFalse(page.is_error)
+            self.assertIn("Appendix on a second page.", page.structured_content["text"])
+            self.assertNotIn("zebrafinch", page.structured_content["text"])
 
     def test_prefix_near_stemming_and_identifier_lookup_through_the_registered_server(self):
         """The #77 search additions on an index `convert-new` published, over real stdio."""
@@ -254,22 +254,22 @@ class ConvertIndexServeTests(unittest.TestCase):
             # The stemmed table is built and published by convert-new, not only by test helpers.
             self.assertEqual(_keys(exact), [])
             self.assertEqual(_keys(stemmed), [FIRST.attachment_key])
-            self.assertIn("[estimator]", stemmed.structuredContent["results"][0]["snippet"])
+            self.assertIn("[estimator]", stemmed.structured_content["results"][0]["snippet"])
             self.assertEqual(_keys(within_stemmed), [FIRST.attachment_key])
             # The DOI travels from the Zotero database into the published index.
-            self.assertFalse(doi_hit.isError)
-            self.assertEqual(doi_hit.structuredContent["identifier_type"], "doi")
-            self.assertEqual(doi_hit.structuredContent["normalized"], FIRST.doi)
-            self.assertEqual([r["attachment_key"] for r in doi_hit.structuredContent["records"]], [FIRST.attachment_key])
-            self.assertFalse(doi_miss.structuredContent["found"])
-            self.assertTrue(prefix_with_stemming.isError)
+            self.assertFalse(doi_hit.is_error)
+            self.assertEqual(doi_hit.structured_content["identifier_type"], "doi")
+            self.assertEqual(doi_hit.structured_content["normalized"], FIRST.doi)
+            self.assertEqual([r["attachment_key"] for r in doi_hit.structured_content["records"]], [FIRST.attachment_key])
+            self.assertFalse(doi_miss.structured_content["found"])
+            self.assertTrue(prefix_with_stemming.is_error)
             self.assertIn("invalid_query", json.dumps([c.model_dump() for c in prefix_with_stemming.content]))
-            self.assertIs(status.structuredContent["index"]["stemmed_search"], True)
+            self.assertIs(status.structured_content["index"]["stemmed_search"], True)
 
             # A located stemmed hit reads back through the normal verified retrieval path.
-            _, (passage,) = _call_server(server_command, [_fetch(stemmed.structuredContent["results"][0])])
-            self.assertFalse(passage.isError)
-            self.assertIn("estimator", passage.structuredContent["text"])
+            _, (passage,) = _call_server(server_command, [_fetch(stemmed.structured_content["results"][0])])
+            self.assertFalse(passage.is_error)
+            self.assertIn("estimator", passage.structured_content["text"])
 
     def test_incremental_conversion_and_reindex_keep_old_locators_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -278,7 +278,7 @@ class ConvertIndexServeTests(unittest.TestCase):
             library.convert_new()
             server_command, _ = library.registration()
             _, (before,) = _call_server(server_command, [_search("zebrafinch")])
-            fetch_old_passage = _fetch(before.structuredContent["results"][0])
+            fetch_old_passage = _fetch(before.structured_content["results"][0])
             first_generation = library.current_generation()
 
             library.add(SECOND)
@@ -289,7 +289,7 @@ class ConvertIndexServeTests(unittest.TestCase):
             )
             self.assertEqual(_keys(old), [FIRST.attachment_key])
             self.assertEqual(_keys(new), [SECOND.attachment_key])
-            self.assertFalse(passage.isError)
+            self.assertFalse(passage.is_error)
 
             code, output = library.cli("convert-new", "--workers", "1")
             self.assertEqual(code, 0)
@@ -302,7 +302,7 @@ class ConvertIndexServeTests(unittest.TestCase):
             self.assertNotEqual(library.current_generation(), before_rebuild)
             _, (new, passage) = _call_server(server_command, [_search("quokka"), fetch_old_passage])
             self.assertEqual(_keys(new), [SECOND.attachment_key])
-            self.assertFalse(passage.isError)
+            self.assertFalse(passage.is_error)
 
     def test_db_only_and_bibtex_startup_serve_the_published_index(self):
         with tempfile.TemporaryDirectory() as tmp:

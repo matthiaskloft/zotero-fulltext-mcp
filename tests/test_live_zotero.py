@@ -293,20 +293,20 @@ def test_live_library_conversion_search_and_verified_passage(live: dict[str, Any
         ("search_fulltext", {"query": words[0], "title": title, "limit": 20}),
     ])
     assert "search_fulltext" in tools and "get_fulltext_chunk" in tools
-    assert not search.isError, search
-    hits = search.structuredContent["results"]
+    assert not search.is_error, search
+    hits = search.structured_content["results"]
     hit = next((hit for hit in hits if hit["attachment_key"] == key), None)
     assert hit is not None, "The indexed paper was not found through its title and body term."
     _, (passage,) = _call_server(command, [_fetch(hit)])
-    assert not passage.isError, passage
-    assert chunk_sha256(passage.structuredContent["text"]) == hit["source_locator"]["chunk_sha256"]
+    assert not passage.is_error, passage
+    assert chunk_sha256(passage.structured_content["text"]) == hit["source_locator"]["chunk_sha256"]
 
     rc, _, output = _cli(config_path, None, "convert-new", "--workers", "1", timeout=900)
     assert rc == 0, output
     assert "Index is up to date" in output, output
     _, (unchanged,) = _call_server(command, [_fetch(hit)])
-    assert not unchanged.isError, unchanged
-    assert unchanged.structuredContent["text"] == passage.structuredContent["text"]
+    assert not unchanged.is_error, unchanged
+    assert unchanged.structured_content["text"] == passage.structured_content["text"]
 
 
 # ---------------------------------------------------------------------------

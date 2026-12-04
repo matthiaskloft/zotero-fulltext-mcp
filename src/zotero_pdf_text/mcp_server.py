@@ -122,7 +122,7 @@ def _run_stdio(mcp, protocol) -> None:
     import anyio
     from mcp.server.stdio import stdio_server
 
-    server = mcp._mcp_server
+    server = mcp._lowlevel_server
 
     async def serve() -> None:
         stdout = anyio.wrap_file(TextIOWrapper(protocol, encoding="utf-8"))
