@@ -59,8 +59,9 @@ def issue(version: str, verified: str, known_majors: set[int]) -> dict[str, obje
         "- [ ] Diff `resource/schema/userdata.sql` against the newest verified release and check "
         "every changed table against the SQL in `zotero_db.py`, `zotero_metadata.py` and "
         "`ingestion.py`.",
-        "- [ ] Add the release to `RELEASES` in `tests/test_zotero_version.py` and raise the "
-        "constants in `zotero_version.py`.",
+        "- [ ] Add the release to `RELEASES` in `tests/test_zotero_version.py`, with any added "
+        "columns in `build_zotero_db`, and raise the constants in `zotero_version.py`; the "
+        "drift-guard test fails until both agree.",
         "- [ ] Pin the release tarball's SHA-256, run the live Zotero test against it and add it to "
         "the matrix in `.github/workflows/live-zotero.yml`; check that the pinned plugins' "
         "`strict_max_version` still covers it, and update the matrices in the docs.",
@@ -68,10 +69,11 @@ def issue(version: str, verified: str, known_majors: set[int]) -> dict[str, obje
     if major not in known_majors:
         lines += [
             "",
-            f"**Zotero {major} is a new major.** Add it to `ZOTERO_MAJORS` with its x.0.0 date. Its "
-            "release starts the grace period for the majors it pushes out of the read and write "
-            "windows: update the table under \"When support ends\", and announce those deprecations "
-            "in the next release.",
+            f"**Zotero {major} is a new major.** Add it to `ZOTERO_MAJORS` with its x.0.0 date and "
+            "its read and write status (writes only once a live CI leg exists). Its release starts "
+            "the grace period for the majors it pushes out of the read and write windows: update "
+            "the table under \"When support ends\", announce those deprecations in the next "
+            "release, and keep `tests/test_zotero_support_policy.py` passing.",
         ]
     lines += ["", "Opened by the weekly Zotero release check (`tools/check_zotero_release.py`)."]
     return {"title": issue_title(version), "body": "\n".join(lines), "labels": LABELS}

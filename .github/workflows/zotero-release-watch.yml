@@ -12,6 +12,11 @@ permissions:
   contents: read
   issues: write
 
+# Issue search lags behind issue creation, so two overlapping runs could both open one.
+concurrency:
+  group: zotero-release-watch
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -35,9 +40,12 @@ jobs:
         run: |
           jq -c '.[]' "$RUNNER_TEMP/issues.json" | while read -r item; do
             title=$(jq -r '.title' <<<"$item")
-            # Closed issues count too: a release already handled is not reopened.
-            if gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 \
-                --search "\"$title\" in:title" --json title --jq '.[].title' | grep -Fxq -- "$title"; then
+            # Closed issues count too: a release already handled is not reopened. The list is taken
+            # outside the `if`, where -e applies: a failed search must stop the run, not read as
+            # "no issue yet" and open a duplicate.
+            existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 \
+              --search "\"$title\" in:title" --json title --jq '.[].title')
+            if grep -Fxq -- "$title" <<<"$existing"; then
               echo "exists: $title"
               continue
             fi
