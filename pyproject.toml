@@ -50,7 +50,7 @@ zotero-write = [
 test = [
   "pytest>=7.0",
   "ruff>=0.15,<0.18",
-  "mypy>=1.19,<2",
+  "mypy>=1.19,<3",
   "jsonschema>=4.21,<5",
   "referencing>=0.30",
 ]
