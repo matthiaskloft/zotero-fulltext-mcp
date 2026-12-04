@@ -25,9 +25,11 @@ python tools/dev_tests.py agent-suite
 python benchmarks/agent_suite/run.py --help
 ```
 
-Useful options: `--model` (a full model ID; the default is in `run.py`), `--effort` (`low`,
-`medium`, `high`, `xhigh` or `max`; unset leaves Claude Code's default for the model, which can
-change between Claude Code releases, and an inherited `CLAUDE_EFFORT` is removed), `--repeat` (default 3),
+Useful options: `--model` (a full model ID, default `claude-haiku-5-5`), `--effort` (`low`,
+`medium`, `high`, `xhigh` or `max`, default `xhigh`; `default` leaves Claude Code's own default
+for the model, which can change between Claude Code releases; an inherited `CLAUDE_EFFORT` is
+removed; the defaults were chosen from a model and effort comparison in #285, where Haiku at
+xhigh matched or beat Sonnet at about a tenth of the cost), `--repeat` (default 3),
 `--scenario s3-doi-to-passage` (repeatable), `--baseline PATH`, `--write-baseline NAME`, and
 `--regrade test-results/agent-suite/<run>` to grade saved transcripts again after a grader change
 (it keeps the model and effort the run was made with, so neither option can be given with it)
@@ -117,7 +119,9 @@ Per scenario the summary shows passes out of runs and a verdict:
 tool descriptions, and the summary says when they changed since the baseline.
 
 Baselines are committed in `benchmarks/agent_suite/baselines/<name>.json` (pass counts, metrics,
-model, hashes; no transcripts). The newest one by `created` is the default comparison. Write a new
+model, effort, hashes; no transcripts). The default comparison is the newest one by `created`
+made with the same model and effort, since another setting is not comparable; without one, the
+run is judged against the 2-of-3 threshold. Write a new
 one from a release-candidate run with `--write-baseline vX.Y.Z`. It needs a fresh run of the full
 suite (`--scenario` and `--regrade` are refused before anything runs) and is written only when every
 verdict is `ok`, so a regression never lowers the bar by itself: explain it, fix it or rerun,

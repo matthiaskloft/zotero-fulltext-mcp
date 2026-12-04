@@ -10,6 +10,13 @@ All notable changes to this project are documented here. Format loosely follows
 - The agent workflow suite takes `--effort` and records the effort level in its results and
   baselines. Development-side only.
 
+### Changed
+
+- The agent workflow suite now runs Claude Haiku 5.5 at `xhigh` effort by default, instead of
+  Claude Sonnet 5.5 at Claude Code's default effort. In a comparison on 0.18.1 it passed every
+  run, at about a tenth of the cost. A run is compared only with a baseline made with the same
+  model and effort. The absent-paper check also accepts "doesn't have". Development-side only.
+
 ## [0.18.1] - 2026-12-04
 
 ### Added

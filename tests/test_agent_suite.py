@@ -225,8 +225,10 @@ def absent_events(answer, tool="library_status"):
     return [init(), call(0, tool, {}), result(0, {"library": None}), final(answer)]
 
 
-def test_absent_paper_reported_after_checking():
-    assert checks.checked_before_absent(trace_of(absent_events("That paper is not in your library."))).passed
+@pytest.mark.parametrize("answer", ["That paper is not in your library.",
+                                    "No. Your library doesn't have Piwowar & Vision's 2013 paper."])
+def test_absent_paper_reported_after_checking(answer):
+    assert checks.checked_before_absent(trace_of(absent_events(answer))).passed
 
 
 def test_absent_without_checking_fails():
@@ -473,3 +475,17 @@ def test_regrading_keeps_the_setting_of_the_saved_run(tmp_path):
 def test_regrade_refuses_a_new_label(flags):
     with pytest.raises(SystemExit):
         run.main(["--regrade", "somewhere", *flags])
+
+
+def test_the_default_comparison_has_the_same_model_and_effort(tmp_path, monkeypatch):
+    def write(name, created, model, effort=None):
+        record = {"created": created, "model": model} | ({"effort": effort} if effort else {})
+        (tmp_path / f"{name}.json").write_text(json.dumps(record), encoding="utf-8")
+
+    write("sonnet-old", "2026-12-01", "claude-sonnet-5-5")
+    write("haiku-xhigh", "2026-12-02", "claude-haiku-5-5", "xhigh")
+    write("sonnet-new", "2026-12-03", "claude-sonnet-5-5")  # newest overall, but another model
+    monkeypatch.setattr(run, "BASELINE_DIR", tmp_path)
+    assert run.latest_baseline("claude-haiku-5-5", "xhigh").stem == "haiku-xhigh"
+    assert run.latest_baseline("claude-sonnet-5-5", "default").stem == "sonnet-new"
+    assert run.latest_baseline("claude-haiku-5-5", "medium") is None
