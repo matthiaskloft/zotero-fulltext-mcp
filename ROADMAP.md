@@ -43,6 +43,9 @@ invalidate locators; older extractions need reconversion for measured pages. See
    inserted spaces, dropped real hyphens) are the first E3 candidates.
 2. **S1a — retrieval evidence:** owner-reviewed judgments, broader agent trials and budget/overlap
    sweeps on frozen, hashed Markdown. The harness and initial measurements already exist.
+3. **Z7 — stored PDFs in place:** index the PDFs in Zotero's own storage folder, read-only, with
+   per-attachment coverage reporting, so a fresh Zotero install works without moving files.
+   A better ranker cannot help with papers that never reach the index.
 
 Chunker prototypes can proceed now on frozen Markdown. Promote production extraction/chunking
 defaults only after reviewed extraction evidence and downstream held-out retrieval checks.
@@ -81,6 +84,8 @@ Ownership: PDF-to-Markdown/reference fidelity. Detailed decisions and acceptance
 | **E6** | Convert non-PDF attachments (EPUB, HTML snapshots, PPTX) into the same Markdown and index | Planned | E1/E2 to measure conversion quality | [#174](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/174) |
 | **E7** | Keep PyMuPDF off `convert`'s worker threads: the drawing-density sample opened PDFs in-process from several threads, which PyMuPDF does not support | Implemented (0.18.0): the sample runs under a lock, and a test pins which modules use PyMuPDF | — | [#242](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/242) |
 | **E8** | Apply the v0.18.0 network-path guard to `source_path` values read from mapping reports and indexes written by earlier versions (conversion, audit, repair, provenance reconversion) | Planned: today the CHANGELOG asks users to rerun `dry-run` | — | [#261](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/261) |
+| **E9** | Block-level provenance: page region (bounding box) and Markdown offsets per source block, kept through cleanup and invalidated when the text changes | Planned | E2 pages for the reviewed sample | [#290](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/290) |
+| **E10** | On-demand image of one physical PDF page for checking tables, equations and scans that extraction missed; first deliverable of the [figure design](docs/planned-figure-extraction.md) | Planned | — | [#291](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/291) |
 | **M5** | Large-library stress validation of opt-in image OCR and announcement decision | Validation pending: implementation packaged, unannounced | Reviewed stress run | [#168](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/168) |
 
 ### Chunking and retrieval
@@ -112,6 +117,7 @@ from transcription repair (E3), and coordinate index rebuilds with other index-s
 
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
+| **Z7** | Index PDFs stored in Zotero's own storage folder in place (read-only), with per-attachment coverage reporting; personal library first, group libraries as a follow-up | Planned | — | [#289](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/289) |
 | **Z6** | Read annotations embedded in the PDF file itself, not only those stored in Zotero's database | Planned (idea) | Z4 | [#228](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/228) |
 | **M8** | Remove the debug-bridge runtime fallbacks and decide find-pdf's route (stage 4 of the deprecation plan) | Planned; not before Zotero 9 leaves the write window (183 days after Zotero 11 ships), which `tests/test_zotero_support_policy.py` flags | Version support rule ([zotero-compatibility.md](docs/zotero-compatibility.md#when-support-ends)) | [#231](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/231) |
 

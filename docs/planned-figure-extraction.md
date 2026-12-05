@@ -97,6 +97,13 @@ and Zotero URIs.
 - Smoke-test extraction on a small sample of real Zotero PDFs.
 - Verify returned image paths exist and are readable.
 
+## First deliverable
+
+`get_page_image` comes first ([#291](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/291)):
+render one physical page on demand, size-capped, from the same page numbering as passage
+locators, without storing renders. It lets an agent check a table, equation or scan that
+extraction missed. The figure tools above follow once that path is in use.
+
 ## Open Design Questions
 
 - Whether to store full page renders for every page or only pages with detected figure captions.
