@@ -45,7 +45,8 @@ invalidate locators; older extractions need reconversion for measured pages. See
    sweeps on frozen, hashed Markdown. The harness and initial measurements already exist.
 3. **Z7 — stored PDFs in place:** index the PDFs in Zotero's own storage folder, read-only, with
    per-attachment coverage reporting, so a fresh Zotero install works without moving files.
-   A better ranker cannot help with papers that never reach the index.
+   A better ranker cannot help with papers that never reach the index. Z7 opens the
+   onboarding track (O1, O2): a plain Zotero install should reach a working server in a few commands.
 
 Chunker prototypes can proceed now on frozen Markdown. Promote production extraction/chunking
 defaults only after reviewed extraction evidence and downstream held-out retrieval checks.
@@ -108,6 +109,16 @@ repeated headers and assembled context retain source mappings and count toward c
 | **S6a** | Fixed-span leaf versus ancestor-context embeddings and lexical/semantic/hybrid passage ranking | Planned, conditional on passage-retrieval benefit | S1a, S4a, S6 | [#109](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/109) |
 | **S6b** | Late versus independent embeddings on fixed spans/model weights, keeping assembly fixed | Planned experiment | S1a, S6a | [#110](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/110) |
 | **S7** | Citation graph construction and queries; distinguish authorship, shared references and co-citation | Planned | E4; source structure for passage-linked graph evidence | [#83](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/83) graph scope |
+
+### Setup and onboarding
+
+Ownership: install and first-run experience for a plain Zotero install without ZotMoov, Better
+BibTeX or the debug bridge. Order: Z7 (stored PDFs, the blocker), then O1, then O2.
+
+| ID | Deliverable | Status | Dependencies | Issue |
+|---|---|---|---|---|
+| **O1** | Zero-plugin quick start: `init` auto-detects the Zotero data directory and writes the config (`linked_attachments` optional); one command checks, converts, indexes and registers the client with an indexed/skipped summary; README leads with a plain-Zotero quick start | Planned | Z7 | [#293](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/293) |
+| **O2** | Publish releases to PyPI so install is one `uvx`/`pipx` command | Planned | Hash-pinned build dependencies ([#259](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/259)) | [#294](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/294) |
 
 ### Zotero compatibility and evidence
 
