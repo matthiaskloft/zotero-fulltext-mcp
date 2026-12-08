@@ -153,7 +153,7 @@ never fails.
 ## When Zotero ships a new release
 
 A weekly workflow (`.github/workflows/zotero-release-watch.yml`, also runnable by hand) compares
-Zotero's tags with `NEWEST_VERIFIED_RELEASE` and opens one issue, labelled `track: zotero`, for
+Zotero's tags with `NEWEST_VERIFIED_RELEASE` and opens one issue, labelled `track:zotero`, for
 each newer release that has none yet; the issue lists these steps.
 
 1. Fetch `resource/schema/userdata.sql` for the new tag from github.com/zotero/zotero and diff it

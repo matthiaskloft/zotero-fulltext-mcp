@@ -91,7 +91,7 @@ retain applicable license notices; RAGFlow's inspected files carry Apache-2.0 no
 
 ### Extraction boundary (decision 2026-11-05)
 
-[Extraction workstream](../ROADMAP.md#extraction-and-reference-quality)
+[Extraction workstream](../ROADMAP.md#extraction-and-reference-quality-trackextraction)
 owns PDF-to-Markdown/reference fidelity (see the [extraction-quality plan](extraction-quality-plan.md)), the internal validation artifact (#166), reviewed corpus
 labels (#115) and cleanup candidates (#111). Evidence-ledger integration is deferred. The pilot
 uses one internal answer key, with compatible checks exported to an isolated external evaluator
