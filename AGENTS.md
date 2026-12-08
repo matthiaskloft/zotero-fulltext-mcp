@@ -12,7 +12,11 @@ and exposes it through an MCP server (`zotero-fulltext-mcp`) plus a CLI (`zotero
 - Tests: `tests`.
 - Docs: `docs` (architecture, data dictionary, ingestion, operations, troubleshooting,
   library cleanup, debug-bridge setup, live Zotero test, planned figure extraction).
-- What to work on next and why: `ROADMAP.md`.
+- What to work on next and why: `ROADMAP.md`. Each open issue with a `track:<name>` label is
+  listed in its track's section, in order, with a one-line reason; no status is copied there. The
+  `Roadmap` workflow checks it with the factory-tools roadmap action; running that check with
+  `--fix` from a factory-tools checkout moves closed issues to `docs/roadmap-archive.md` and adds
+  missing ones. Order and new tracks are the maintainer's call.
 - User-facing install/setup instructions: `README.md`.
 
 **This repository never contains anyone's actual Zotero data.** A researcher's converted
