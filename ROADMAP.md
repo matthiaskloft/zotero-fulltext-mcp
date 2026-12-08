@@ -78,8 +78,8 @@ PDF-to-Markdown and reference fidelity. Decisions and acceptance gates are in th
 - #168 M5: stress run on a large library decides whether image OCR is announced.
 - #291 E10: on-demand page image for checking tables, equations and scans extraction missed.
 - #290 E9: block-level provenance (page region and Markdown offsets per block); needs E2 pages.
-- #83 E4 and S7: optional GROBID reference parsing, then the in-library citation graph; needs
-  reviewed reference expectations from E2.
+- #83 E4: optional GROBID reference parsing and validation; needs reviewed reference expectations
+  from E2.
 - #147 E5: full-page OCR for scanned PDFs; needs E1/E2 to measure OCR quality.
 - #174 E6: EPUB, HTML snapshot and PPTX attachments into the same index.
 
@@ -98,6 +98,7 @@ token budgets.
 - #260 S8: index build and `ocr-images` still slower than linear on some long inputs.
 - #246 S5: reference-entry search and the rarer reference-list detection gaps; excluding
   bibliographies by default needs a question set built for it.
+- #299 S7: in-library citation graph; needs E4 (#83).
 - #108 S4-structure and S4a: source-block hierarchy and production token budgets, then bounded
   context assembly with per-span citations; needs S1a.
 - #1 S6: optional local semantic paper discovery.

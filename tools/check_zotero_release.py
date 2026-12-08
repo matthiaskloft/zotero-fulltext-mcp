@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Zotero's stable releases are tagged X.Y.Z; older four-part tags (5.0.96.3) are not releases
 # this package can meet.
 RELEASE_TAG = re.compile(r"\d+\.\d+\.\d+")
-LABELS = ["track: zotero"]
+LABELS = ["track:zotero"]
 
 
 def load_zotero_version():

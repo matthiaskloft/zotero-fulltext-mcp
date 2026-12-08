@@ -35,7 +35,7 @@ def test_a_new_major_says_so_and_a_new_minor_does_not() -> None:
     assert "new major" in str(new_major["body"]) and "ZOTERO_MAJORS" in str(new_major["body"])
     assert "new major" not in str(same_major["body"])
     assert same_major["title"] == "Zotero 10.0.10 released: check support"
-    assert same_major["labels"] == ["track: zotero"]
+    assert same_major["labels"] == ["track:zotero"]
 
 
 def test_it_reads_the_package_record(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
