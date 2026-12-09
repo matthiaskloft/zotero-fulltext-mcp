@@ -33,10 +33,21 @@ BATCH = 50
 USER_AGENT = "zotero-pdf-text-benchmark"
 
 
-def _get(url: str) -> dict:
+def _get(url: str, attempts: int = 3) -> dict:
+    """GET JSON, retrying rate limits, server errors and network errors with backoff."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.load(resp)
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 and exc.code < 500 or attempt == attempts - 1:
+                raise
+        except urllib.error.URLError:
+            if attempt == attempts - 1:
+                raise
+        time.sleep(2 ** (attempt + 1))
+    raise AssertionError("unreachable")
 
 
 def _openalex(dois: list[str], select: str, key: str | None, mailto: str | None) -> list[dict]:
@@ -94,7 +105,10 @@ def run(corpus: Path, n: int, seed: int, key: str | None, mailto: str | None) ->
             cr = _get(url)["message"].get("reference", [])
             cr_refs, cr_with_doi = len(cr), sum(1 for r in cr if r.get("DOI"))
         except urllib.error.HTTPError as exc:
-            cr_refs = cr_with_doi = f"HTTP {exc.code}"
+            # 404: Crossref has no record, a real "no data". Anything else is a failed lookup.
+            cr_refs = cr_with_doi = "not in Crossref" if exc.code == 404 else f"failed: HTTP {exc.code}"
+        except urllib.error.URLError as exc:
+            cr_refs = cr_with_doi = f"failed: {exc.reason}"
         rec = library[doi]
         rows.append({
             "year": rec.get("year"),
@@ -120,6 +134,9 @@ def run(corpus: Path, n: int, seed: int, key: str | None, mailto: str | None) ->
         "found_openalex": sum(r["openalex_refs"] is not None for r in rows),
         "nonempty_openalex": sum(nonempty(r["openalex_refs"]) for r in rows),
         "nonempty_crossref": sum(nonempty(r["crossref_refs"]) for r in rows),
+        # Failed lookups (after retries) are not counted as empty lists: when this is above 0 the
+        # Crossref and "either" counts are lower bounds, not measurements.
+        "crossref_failed": sum(str(r["crossref_refs"]).startswith("failed") for r in rows),
         "nonempty_either": sum(nonempty(r["openalex_refs"]) or nonempty(r["crossref_refs"]) for r in rows),
         "links_in_library": sum(r["openalex_refs_in_library"] or 0 for r in rows),
         "nonempty_by_item_type": {t: {"sample": s, "nonempty": k} for t, (s, k) in sorted(by_type.items())},
@@ -146,6 +163,11 @@ def main() -> None:
         f"OpenAlex {result['nonempty_openalex']}, Crossref {result['nonempty_crossref']}, "
         f"either {result['nonempty_either']}; links to library items {result['links_in_library']}"
     )
+    if result["crossref_failed"]:
+        print(
+            f"  warning: {result['crossref_failed']} Crossref lookups failed after retries; "
+            "the Crossref, 'either' and per-type counts are lower bounds"
+        )
     if set(result["nonempty_by_item_type"]) == {"(unknown)"}:
         print("  warning: no item types in this index; rebuild it with Zotero metadata to split by type")
     for item_type, counts in result["nonempty_by_item_type"].items():
