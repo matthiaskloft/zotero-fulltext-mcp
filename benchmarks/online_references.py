@@ -9,6 +9,9 @@ you choose to identify yourself to them.
     python benchmarks/online_references.py --corpus <output_root>/index/versions/<id>/index.jsonl \\
         [--n 20] [--seed 42] [--openalex-key KEY] [--mailto ADDRESS] [--json]
 
+Item types come from the Zotero metadata the index build adds (`zotero_metadata.py`); records
+without it are counted as ``(unknown)``, and a warning is printed when the whole sample is unknown.
+
 Output contains years, item types and counts only: never DOIs, titles, keys or paths.
 """
 
@@ -95,7 +98,7 @@ def run(corpus: Path, n: int, seed: int, key: str | None, mailto: str | None) ->
         rec = library[doi]
         rows.append({
             "year": rec.get("year"),
-            "item_type": rec.get("item_type") or "",
+            "item_type": rec.get("item_type") or "(unknown)",
             "openalex_refs": None if refs is None else len(refs),
             "openalex_refs_in_library": None if refs is None else sum(r in library_ids for r in refs),
             "crossref_refs": cr_refs,
@@ -143,8 +146,10 @@ def main() -> None:
         f"OpenAlex {result['nonempty_openalex']}, Crossref {result['nonempty_crossref']}, "
         f"either {result['nonempty_either']}; links to library items {result['links_in_library']}"
     )
+    if set(result["nonempty_by_item_type"]) == {"(unknown)"}:
+        print("  warning: no item types in this index; rebuild it with Zotero metadata to split by type")
     for item_type, counts in result["nonempty_by_item_type"].items():
-        print(f"  {item_type or '(none)'}: {counts['nonempty']}/{counts['sample']} not empty")
+        print(f"  {item_type}: {counts['nonempty']}/{counts['sample']} not empty")
     print("year | item type | OpenAlex refs | in library | Crossref refs | with DOI")
     for r in result["rows"]:
         print(" | ".join(str(r[k]) for k in r))
