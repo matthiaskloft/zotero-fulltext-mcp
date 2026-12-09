@@ -98,7 +98,9 @@ token budgets.
 - #260 S8: index build and `ocr-images` still slower than linear on some long inputs.
 - #246 S5: reference-entry search and the rarer reference-list detection gaps; excluding
   bibliographies by default needs a question set built for it.
-- #299 S7: in-library citation graph; needs E4 (#83).
+- #299 S7: in-library citation graph; needs E4 (#83) or S9 (#302).
+- #302 S9: opt-in reference lists from OpenAlex/Crossref as a graph source; a 20-DOI trial found
+  lists for 15 papers (journal articles well covered, books mostly not).
 - #108 S4-structure and S4a: source-block hierarchy and production token budgets, then bounded
   context assembly with per-span citations; needs S1a.
 - #1 S6: optional local semantic paper discovery.
