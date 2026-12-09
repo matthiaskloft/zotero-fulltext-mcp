@@ -1,0 +1,28 @@
+name: Roadmap
+
+# The roadmap goes stale when an issue changes, not when code is pushed, so this runs on issue
+# events and daily as well as on pull requests that touch it. It only reports; --fix is run by hand.
+on:
+  issues:
+    types: [opened, closed, reopened, labeled, unlabeled, transferred, deleted]
+  pull_request:
+    paths: [ROADMAP.md, docs/roadmap-archive.md, .github/workflows/roadmap.yml]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: roadmap
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The check lives in factory-tools so every repository runs the same copy; bump the SHA to update.
+      - uses: matthiaskloft/factory-tools/actions/roadmap@97d3f0896fa1d51a781209f69cc5e3916f7be829

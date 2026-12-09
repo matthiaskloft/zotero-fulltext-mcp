@@ -300,7 +300,7 @@ def cited_pages_measured(trace: Trace, attachment: str, expected: list[int]) -> 
 
 ABSENT_RE = re.compile(
     r"\b(not (?:in|found|present|part of|included|there)|isn'?t (?:in|there|present)|no (?:such|matching|record|match|paper|entry|result|item)|"
-    r"(?:do|does) not (?:have|appear|contain|include|seem)|don'?t (?:have|see|appear)|doesn'?t (?:appear|contain|include|seem)|"
+    r"(?:do|does) not (?:have|appear|contain|include|seem)|don'?t (?:have|see|appear)|doesn'?t (?:have|appear|contain|include|seem)|"
     r"absent|missing|couldn'?t find|could not find|cannot find|can'?t find|unable to find|did not find|didn'?t find|"
     r"not (?:currently )?in your)\b"
 )

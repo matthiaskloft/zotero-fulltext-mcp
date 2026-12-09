@@ -1,7 +1,7 @@
 # Markdown and reference extraction quality
 
 Decision record, 2026-11-05. Implementation is planned under E1–E4 in the
-[active roadmap](../ROADMAP.md#extraction-and-reference-quality). Existing page maps, heuristic
+[active roadmap](../ROADMAP.md#extraction-and-reference-quality-trackextraction). Existing page maps, heuristic
 quality scores and synthetic OCR checks are implemented; the reviewed artifact benchmark is not.
 
 ### Internal artifact and evaluation contract

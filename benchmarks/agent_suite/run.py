@@ -1,6 +1,6 @@
 """Run the pre-release agent workflow suite with Claude Code (`claude -p`).
 
-    python tools/dev_tests.py agent-suite [--model ID] [--repeat N] [--scenario ID ...]
+    python tools/dev_tests.py agent-suite [--model ID] [--effort LEVEL] [--repeat N] [--scenario ID ...]
                                           [--baseline PATH] [--write-baseline NAME]
 
 Builds the fixture library in a temporary directory, runs each scenario N times in a fresh,
@@ -34,7 +34,10 @@ if str(REPO / "src") not in sys.path:
 from agent_suite import checks, fixture  # noqa: E402
 from agent_suite.trace import SERVER_NAME, TraceError, parse  # noqa: E402
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
+# The release gate: Haiku at xhigh passed 75 of 75 runs on 0.18.1 at about a tenth of Sonnet medium's cost (#285).
+DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_EFFORT = "xhigh"
+EFFORT_LEVELS = ("default", "low", "medium", "high", "xhigh", "max")
 SCENARIO_DIR = SUITE_DIR / "scenarios"
 BASELINE_DIR = SUITE_DIR / "baselines"
 FATAL = {"isolation_error", "client_error"}
@@ -97,7 +100,7 @@ def clean_env(keep_api_key: bool = False) -> dict[str, str]:
     billed to an API account by accident.
     """
     drop = ("ZOTERO_", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SIMPLE",
-            "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SUBAGENT_MODEL") + (() if keep_api_key else API_KEY_VARS)
+            "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_EFFORT") + (() if keep_api_key else API_KEY_VARS)
     return {k: v for k, v in os.environ.items() if not k.startswith(drop)}
 
 
@@ -109,11 +112,21 @@ def write_mcp_config(path: Path, library: fixture.FixtureLibrary) -> None:
     }}}, indent=1), encoding="utf-8")
 
 
-def claude_command(claude: str, mcp_config: Path, model: str, budget: float) -> list[str]:
+def regraded_setting(run_dir: Path) -> tuple[str | None, str | None]:
+    """The model and effort level a saved run was made with; None where its results.json does not say."""
+    try:
+        meta = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))["meta"]
+    except (OSError, ValueError, KeyError):
+        return None, None
+    effort = meta.get("effort")
+    return meta.get("model"), None if effort in (None, "default") else effort
+
+
+def claude_command(claude: str, mcp_config: Path, model: str, budget: float, effort: str | None = None) -> list[str]:
     return [claude, "-p", "--setting-sources=", "--strict-mcp-config", "--mcp-config", str(mcp_config),
             "--tools", "", "--allowedTools", f"mcp__{SERVER_NAME}", "--permission-prompts", "none",
             "--model", model, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-            "--max-budget-usd", str(budget)]
+            "--max-budget-usd", str(budget)] + (["--effort", effort] if effort else [])
 
 
 def client_version(claude: str) -> str:
@@ -192,9 +205,12 @@ def grade_run(outcome: dict, scenario: dict, keys: frozenset[str], index_text) -
     return record
 
 
-def latest_baseline() -> Path | None:
-    files = sorted(BASELINE_DIR.glob("*.json"), key=lambda p: json.loads(p.read_text(encoding="utf-8")).get("created", ""))
-    return files[-1] if files else None
+def latest_baseline(model: str, effort: str) -> Path | None:
+    """The newest committed baseline made with this model and effort level; another setting is not comparable."""
+    records = [(p, json.loads(p.read_text(encoding="utf-8"))) for p in BASELINE_DIR.glob("*.json")]
+    matching = [(r.get("created", ""), p) for p, r in records
+                if r.get("model") == model and r.get("effort", "default") == effort]
+    return max(matching)[1] if matching else None
 
 
 def summarize(scenario: dict, runs: list[dict], baseline: dict | None) -> dict:
@@ -238,7 +254,7 @@ def render_summary(meta: dict, rows: list[dict]) -> str:
     lines = [
         "## Agent workflow suite",
         "",
-        f"Model `{meta['model']}`, {meta['client_version']}, package {meta['package_version']}, "
+        f"Model `{meta['model']}` (effort: {meta.get('effort', 'default')}), {meta['client_version']}, package {meta['package_version']}, "
         f"{meta['repeat']} runs per scenario. Baseline: {meta['baseline_name'] or 'none'}.",
         "",
         "| Scenario | Passes | Baseline | Verdict | Failed checks | Mean tool calls | Mean cost (USD) |",
@@ -258,10 +274,13 @@ def render_summary(meta: dict, rows: list[dict]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="full model id (aliases move)")
+    parser.add_argument("--model", help=f"full model id (aliases move); default {DEFAULT_MODEL}")
+    parser.add_argument("--effort", choices=EFFORT_LEVELS,
+                        help=f"Claude Code's effort level (default {DEFAULT_EFFORT}); 'default' leaves Claude Code's "
+                             "own default for the model")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--scenario", action="append", help="run only this scenario id (repeatable)")
-    parser.add_argument("--baseline", type=Path, help="baseline to compare with (default: newest committed)")
+    parser.add_argument("--baseline", type=Path, help="baseline to compare with (default: newest committed one with the same model and effort)")
     parser.add_argument("--write-baseline", metavar="NAME", help="also write baselines/NAME.json from this run")
     parser.add_argument("--max-budget-usd", type=float, default=1.0, help="per run")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per run")
@@ -276,13 +295,14 @@ def main(argv: list[str] | None = None) -> int:
         # Checked before any model call. The newest baseline is the default comparison, so a partial
         # or regraded one would silently drop or loosen the bar for the other scenarios.
         parser.error("--write-baseline needs a fresh run of the full suite (no --scenario, no --regrade)")
+    if args.regrade and (args.effort or args.model):
+        parser.error("--model and --effort cannot be set with --regrade: the transcripts keep the setting they "
+                     "were made with")
 
     claude = shutil.which("claude")
     if claude is None and not args.regrade:
         raise SystemExit("claude (Claude Code) is not on PATH")
     scenarios = load_scenarios(args.scenario)
-    baseline_path = args.baseline or latest_baseline()
-    baseline = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path else None
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = REPO / "test-results" / "agent-suite" / f"{stamp}-{os.getpid()}"
     out.mkdir(parents=True)
@@ -290,6 +310,14 @@ def main(argv: list[str] | None = None) -> int:
         transcripts = {s["id"]: sorted(args.regrade.glob(f"{s['id']}-*.jsonl")) for s in scenarios}
         scenarios = [s for s in scenarios if transcripts[s["id"]]]
         args.repeat = max((len(t) for t in transcripts.values()), default=0)
+        model, args.effort = regraded_setting(args.regrade)
+        args.model = model
+    else:
+        args.effort = args.effort or DEFAULT_EFFORT
+    args.model = args.model or DEFAULT_MODEL
+    args.effort = None if args.effort == "default" else args.effort
+    baseline_path = args.baseline or latest_baseline(args.model, args.effort or "default")
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path else None
     started = time.monotonic()
 
     with tempfile.TemporaryDirectory(prefix="agent-suite-", ignore_cleanup_errors=True) as temp:
@@ -299,10 +327,10 @@ def main(argv: list[str] | None = None) -> int:
         hashes = surface_hashes(library)
         mcp_config = temp_root / "mcp.json"
         write_mcp_config(mcp_config, library)
-        command = claude_command(claude or "claude", mcp_config, args.model, args.max_budget_usd)
+        command = claude_command(claude or "claude", mcp_config, args.model, args.max_budget_usd, args.effort)
         index_text = index_reader(library)
         from importlib.metadata import version
-        meta = {"created": datetime.now(timezone.utc).isoformat(), "model": args.model,
+        meta = {"created": datetime.now(timezone.utc).isoformat(), "model": args.model, "effort": args.effort or "default",
                 "client_version": f"regraded {args.regrade.name}" if args.regrade else client_version(claude),
                 "package_version": version("zotero-fulltext-mcp"),
                 "repeat": args.repeat, "fixture_pdf_sha256": library.pdf_sha256, **hashes,
@@ -356,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
             # A regression must be explained, and the suite rerun, before the bar is lowered.
             print("Not writing a baseline: some verdict is not ok.", file=sys.stderr)
             return 1
-        record = {k: meta[k] for k in ("created", "model", "client_version", "package_version", "repeat",
+        record = {k: meta[k] for k in ("created", "model", "effort", "client_version", "package_version", "repeat",
                                          "instructions_sha256", "tools_sha256", "fixture_pdf_sha256")}
         record["scenarios"] = {r["id"]: {k: r[k] for k in ("passes", "runs", "mean_tool_calls", "mean_cost_usd")}
                                for r in rows}

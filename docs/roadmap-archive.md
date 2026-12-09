@@ -144,3 +144,22 @@ detector gaps continue in [#246](https://github.com/matthiaskloft/zotero-fulltex
 | ID | Deliverable | Status | Dependencies | Issue |
 |---|---|---|---|---|
 | **S4-lexical** | Abstract/tag FTS columns, stemming and prefix/proximity search | Done: opt-in `*` prefix terms, `near` mode, opt-in Porter stemming via an external-content table and DOI/ISBN lookup (0.17.0, #77 C–E); opt-in `abstract` and `tags` filters over record-level FTS tables (unreleased, #77 F, [#252](https://github.com/matthiaskloft/zotero-fulltext-mcp/pull/252)); section scope for agents (`reference_lists`, #77 H) is under S5. Making stemming the default, or searching abstracts without the filter, moved to S1a | S1a for default changes and new columns; independent of hierarchy where possible | [#77](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/77) (closed) |
+
+## 2026-11
+
+- #92 (track:writes)
+
+## 2026-12
+
+- #77 (track:retrieval)
+- #81 (track:retrieval)
+- #135 (track:zotero)
+- #136 (track:zotero)
+- #137 (track:zotero)
+- #138 (track:zotero)
+- #139 (track:zotero)
+- #166 (track:extraction)
+- #242 (track:extraction)
+- #247 (track:testing)
+- #248 (track:testing)
+- #249 (track:testing)

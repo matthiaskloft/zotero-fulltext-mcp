@@ -43,7 +43,7 @@ environment are listed in [`public-corpus-uses.md`](public-corpus-uses.md).
 
 ## Extraction-validation pilot (decision 2026-11-05, planned)
 
-[Extraction workstream](../ROADMAP.md#extraction-and-reference-quality)
+[Extraction workstream](../ROADMAP.md#extraction-and-reference-quality-trackextraction)
 and [#166](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/166) define a versioned
 internal JSON artifact schema. No evidence-ledger integration is planned for this pilot. Keep
 reviewed expectations separate from extractor observations and run/results; the schema and
