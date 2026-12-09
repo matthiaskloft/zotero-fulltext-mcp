@@ -99,7 +99,8 @@ repeated headers and assembled context retain source mappings and count toward c
 | **S6** | Optional semantic paper discovery with an independently published local embedding index/tool | Planned: no production backend | Existing metadata/evaluation; S4-structure for passage extension | [#1](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/1) |
 | **S6a** | Fixed-span leaf versus ancestor-context embeddings and lexical/semantic/hybrid passage ranking | Planned, conditional on passage-retrieval benefit | S1a, S4a, S6 | [#109](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/109) |
 | **S6b** | Late versus independent embeddings on fixed spans/model weights, keeping assembly fixed | Planned experiment | S1a, S6a | [#110](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/110) |
-| **S7** | Citation graph construction and queries; distinguish authorship, shared references and co-citation | Planned | E4; source structure for passage-linked graph evidence | [#83](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/83) graph scope |
+| **S7** | Citation graph construction and queries; distinguish authorship, shared references and co-citation | Planned | E4 and/or S9; source structure for passage-linked graph evidence | [#299](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/299) |
+| **S9** | Opt-in reference lists from online metadata (OpenAlex first, Crossref second) as per-item sidecars: whole library for in-library edges, a seed collection for outside neighbours | Planned: API checked and a 20-DOI trial found lists for 15 papers (journal articles well covered, books and grey literature mostly not) | — (feeds S7; complements E4) | [#302](https://github.com/matthiaskloft/zotero-fulltext-mcp/issues/302) |
 
 ### Zotero compatibility and evidence
 
