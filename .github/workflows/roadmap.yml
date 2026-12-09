@@ -25,4 +25,4 @@ jobs:
     timeout-minutes: 5
     steps:
       # The check lives in factory-tools so every repository runs the same copy; bump the SHA to update.
-      - uses: matthiaskloft/factory-tools/actions/roadmap@47c412b18e9f55148d260ef6032857d72fdf8dfb
+      - uses: matthiaskloft/factory-tools/actions/roadmap@97d3f0896fa1d51a781209f69cc5e3916f7be829
