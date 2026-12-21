@@ -138,6 +138,10 @@ Anything that changes Zotero or publishes derived output on the user's approval,
 gates themselves. The default MCP server stays read-only. M3 ships as two milestones: WP1-WP3
 (read-only state, jobs, proposals; no write reachable from MCP), then WP4-WP6.
 
+- #315 A `trash_item` row that names an attachment and its parent trashes the parent; small, and
+  prevents trashing the wrong item.
+- #313 Check that an attached PDF is the paper; small, independent of M3, and prevents reading the
+  wrong file.
 - #134 M3 umbrella: opt-in curation with review, approval and guarded apply.
 - #234 WP1: read-only curation state; `dry-run` reports are done, `curation_status` and
   `list_curation_items` are next.
@@ -147,6 +151,7 @@ gates themselves. The default MCP server stays read-only. M3 ships as two milest
 - #238 WP5: Zotero-side repair actions.
 - #239 WP6a: seeded container agent test.
 - #240 WP6b: live chained-action test.
+- #314 Web page and software items through the existing plan and approval steps; no M3 prerequisite.
 - #155 M6: approval-gated highlights and comments into PDF attachments; needs M3 gates.
 
 ## Reader notes and exports `track:reader`
