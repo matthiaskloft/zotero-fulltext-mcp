@@ -115,6 +115,8 @@ bridge. Z7 (#289, Zotero track) comes first: papers that never reach the index c
 - #293 O1: `init` detects the Zotero data directory and one command checks, converts, indexes and
   registers the client; needs Z7.
 - #294 O2: PyPI releases for a one-command install; needs the hash-pinned build (#259).
+- #310 O3: citation keys and BibTeX export without Better BibTeX, through Zotero's local API
+  export; key lookup and export find nothing on a plain install today.
 
 ## Zotero compatibility and evidence `track:zotero`
 
@@ -124,6 +126,7 @@ stays distinct from transcription repair (E3).
 
 - #289 Z7: index PDFs in Zotero's own storage folder, read-only, with coverage reporting; unblocks
   onboarding.
+- #311 Z8: stored PDFs in group libraries, where linked files are not supported; needs Z7.
 - #298 Check support for Zotero 10.0.10.
 - #228 Z6: annotations embedded in the PDF file itself; idea.
 - #231 M8: remove the debug-bridge fallbacks; not before Zotero 9 leaves the write window, which
