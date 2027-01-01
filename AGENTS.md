@@ -94,6 +94,13 @@ The reproducible install path is `uv sync --extra mcp --extra test --locked` fol
 versions CI tests against on Windows, macOS, and Linux. Run `uv lock` to regenerate `uv.lock`
 after changing `pyproject.toml` dependencies; commit the updated lockfile in the same change.
 
+## Factory specs
+
+`specs/` holds the task specs the software factory (`matthiaskloft/software-factory`) wrote and the
+maintainer approved, one folder per issue (`specs/<issue>-<slug>/task.json`). An approved spec is
+never edited or deleted: a changed requirement is a new spec that names the one it supersedes. Read
+a spec as the agreed scope of its pull request.
+
 ## Release Convention
 
 1. Update `CHANGELOG.md`: move relevant `[Unreleased]` entries under a new `## [X.Y.Z] - YYYY-MM-DD`

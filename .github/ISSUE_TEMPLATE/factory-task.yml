@@ -1,0 +1,52 @@
+# Issue form for factory tasks in a connected repository. Copy it to
+# .github/ISSUE_TEMPLATE/factory-task.yml there. Scope: target repositories.
+name: Factory task
+description: A change for the software factory, with the decisions already made
+# Applied only if the label exists. Drop it once the label starts runs automatically (Actions).
+labels: [factory]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill this in after planning the change, for example in an agent session. The spec agent
+        builds the spec from it and asks only about what is left open. Keep the issue free of
+        private content, real paths, email addresses and credentials.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What goes wrong or is missing today, and who notices.
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Proposed behaviour
+      description: What should be true after the change, as a user or caller sees it.
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Draft acceptance criteria
+      description: One testable statement per line. The spec agent makes them precise; it keeps or questions each one, never drops it silently.
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: Non-goals
+      description: What this change must not do or touch.
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions already made
+      description: Choices settled during planning, each with its reason. The spec follows them; an answer it relies on has to be written here, because the spec marks anything the issue does not state as an open decision for you to settle.
+  - type: textarea
+    id: questions
+    attributes:
+      label: Open questions
+      description: 'What is still undecided. The spec lists these as open decisions with a recommendation each; applying the approval label accepts the recommendations, or you answer them in a comment (`D-1: b`).'
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Links to related issues, pull requests, discussions or code.
