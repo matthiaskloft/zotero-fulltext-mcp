@@ -1,0 +1,27 @@
+name: Factory housekeeping
+
+# Removes the approval and status labels of closed factory issues; no agent, no checkout, no token
+# beyond the job's. It runs when an issue closes (a merge that closes its issue fires this), daily
+# for what a failed run left, and by hand.
+#
+# Pinned to the factory-tools commit that added the action (#13); update the pin with a new release.
+on:
+  issues:
+    types: [closed]
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+concurrency:
+  group: factory-housekeeping
+  cancel-in-progress: false
+
+jobs:
+  labels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: matthiaskloft/factory-tools/actions/housekeeping@91b736d02654e3061f728aa280442e73885f15e2
