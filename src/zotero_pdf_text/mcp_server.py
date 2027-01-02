@@ -4,16 +4,13 @@ import argparse
 import json
 import logging
 import os
-import sqlite3
 import sys
 from contextlib import contextmanager
 from io import TextIOWrapper
 from pathlib import Path
 
-from .artifacts import ArtifactError, ManagedIndexMissingError, resolve_reader_db_path
 from .config import load_config, resolve_config_path
-from .fts import IndexSchemaUnsupportedError, connect_readonly
-from .mcp_contract import PublicMcpError, create_server
+from .mcp_contract import PublicMcpError, create_server, index_problem
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -80,7 +77,6 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(_startup_error("invalid_bibtex_endpoint", "--bibtex-endpoint requires --enable-bibtex."))
     if args.zotero_exe is not None and not args.enable_zotero_launch:
         raise SystemExit(_startup_error("invalid_zotero_exe", "--zotero-exe requires --enable-zotero-launch."))
-    _validate_startup_database(db_path)
     with _private_protocol_stdout() as protocol:
         return _serve(db_path, config, args, protocol)
 
@@ -110,6 +106,7 @@ def _serve(db_path: Path, config, args: argparse.Namespace, protocol) -> int:
     if args.enable_retry_timeout:
         _preload_write_tool_dependencies()
     logging.getLogger("mcp").setLevel(logging.WARNING)
+    _report_index_problem(db_path)
     _run_stdio(mcp, protocol)
     return 0
 
@@ -177,40 +174,14 @@ def _load_server_config(path: Path):
         raise SystemExit(_startup_error("config_unavailable", "A readable project config is required for this startup mode.")) from exc
 
 
-def _validate_startup_database(db_path: Path) -> None:
-    # Resolve the managed current generation via the pointer next to db_path -- the only way an
-    # index is located. Tool requests re-resolve per call, so a generation published while the
-    # server runs is picked up without a restart. A missing index is therefore not fatal: the
-    # server starts and each tool call answers `database_unavailable` with the remediation, which
-    # a client can show, instead of an opaque closed connection.
-    try:
-        resolved = resolve_reader_db_path(db_path)
-    except ManagedIndexMissingError:
-        return
-    except ArtifactError as exc:
-        raise SystemExit(
-            _startup_error(
-                "index_pointer_invalid",
-                "The managed index pointer is invalid or names a missing generation. Re-publish the index with the CLI's rebuild-index command.",
-            )
-        ) from exc
-    if not resolved.is_file():
-        raise SystemExit(_startup_error("database_unavailable", "The selected local full-text index is unavailable."))
-    try:
-        connection = connect_readonly(resolved)
-        try:
-            connection.execute("PRAGMA schema_version").fetchone()
-        finally:
-            connection.close()
-    except IndexSchemaUnsupportedError as exc:
-        raise SystemExit(
-            _startup_error(
-                "index_schema_unsupported",
-                "The selected database is not a supported full-text index. Rebuild it with the CLI's rebuild-index command.",
-            )
-        ) from exc
-    except (sqlite3.DatabaseError, OSError, FileNotFoundError) as exc:
-        raise SystemExit(_startup_error("database_unavailable", "The selected local full-text index is unavailable.")) from exc
+def _report_index_problem(db_path: Path) -> None:
+    # An index problem is never fatal: an exit reaches a client only as a closed connection, while
+    # a tool error names the cause and repair. Tool requests re-resolve the index per call, so a
+    # repair is picked up without a restart. The line tells someone who started the server by hand
+    # that it is not healthy. Never print without stderr: stdout carries the protocol.
+    problem = index_problem(db_path)
+    if problem is not None and sys.stderr is not None:
+        print(_startup_error(problem.code, problem.message), file=sys.stderr, flush=True)
 
 
 def _startup_error(code: str, message: str) -> str:

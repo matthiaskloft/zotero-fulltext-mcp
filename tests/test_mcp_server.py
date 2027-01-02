@@ -964,6 +964,39 @@ class McpServerTests(unittest.TestCase):
             self.assertIn("rebuild-index", unavailable.exception.message)
             self.assertNotIn(str(missing), unavailable.exception.message)
 
+    # GH-308 AC-12
+    def test_unexpected_startup_check_failure_is_reported_and_the_server_still_serves(self):
+        import io
+        from contextlib import redirect_stderr
+
+        errors = io.StringIO()
+        with (
+            patch("zotero_pdf_text.mcp_contract.resolve_reader_db_path", side_effect=LookupError("private detail")),
+            patch("zotero_pdf_text.mcp_server._run_stdio") as run_stdio,
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(main(["--db", "unused.sqlite"]), 0)
+
+        run_stdio.assert_called_once()
+        self.assertEqual(json.loads(errors.getvalue())["error"]["code"], "internal_error")
+        self.assertNotIn("private detail", errors.getvalue())
+
+    # GH-308 AC-12
+    def test_startup_index_line_never_falls_back_to_stdout_without_stderr(self):
+        import io
+        from contextlib import redirect_stdout
+
+        output = io.StringIO()
+        with (
+            patch("zotero_pdf_text.mcp_server.sys.stderr", None),
+            patch("zotero_pdf_text.mcp_server._run_stdio") as run_stdio,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(["--db", "unused.sqlite"]), 0)
+
+        run_stdio.assert_called_once()
+        self.assertEqual(output.getvalue(), "")
+
 
 class TimeoutCandidateMcpTests(unittest.TestCase):
     def test_list_timeout_candidates_strips_source_path_and_labels_provenance(self):

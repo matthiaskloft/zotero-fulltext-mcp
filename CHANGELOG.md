@@ -16,6 +16,18 @@ All notable changes to this project are documented here. Format loosely follows
   Claude Sonnet 5.5 at Claude Code's default effort. In a comparison on 0.18.1 it passed every
   run, at about a tenth of the cost. A run is compared only with a baseline made with the same
   model and effort. The absent-paper check also accepts "doesn't have". Development-side only.
+- The MCP server no longer exits at startup when the index is damaged. It stays connected,
+  writes one line to stderr for any index problem (also when no index is published), and tool
+  calls answer an error that names the cause and a repair that works (#308).
+- A version folder that lost only `index.sqlite` now answers `database_unavailable` instead of
+  reporting an invalid pointer. The invalid-pointer error names the `rebuild-index --from-jsonl`
+  repair, and `index_unavailable` names `rebuild-index`.
+- The documentation says to keep the search index out of synced folders and shows how to build a
+  local one.
+
+### Fixed
+
+- A `current.json` that is not valid UTF-8 is reported as a malformed pointer.
 
 ## [0.18.1] - 2026-12-04
 

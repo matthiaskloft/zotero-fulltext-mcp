@@ -3211,9 +3211,9 @@ def _install_health_checks() -> list[SetupCheckResult]:
 def _check_published_index(config_path: Path, db_path: Path) -> tuple[bool, str]:
     """Check, read-only, that the MCP server would accept the current published generation.
 
-    Reuses the server's own startup path -- pointer resolution, then a read-only connection whose
-    schema assertion is what makes the server exit with index_schema_unsupported -- so setup and
-    startup cannot disagree. The detail names the generation id, never the index location.
+    Reuses the server's own lookup -- pointer resolution, then a read-only connection whose
+    schema assertion is what makes the server's tools answer index_schema_unsupported -- so setup
+    and server cannot disagree. The detail names the generation id, never the index location.
     """
     try:
         resolved = resolve_reader_generation(db_path)

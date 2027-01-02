@@ -103,6 +103,9 @@ For multiple computers, use this split:
   Choose one computer to run conversion and index updates, and let file sync finish before
   searching on another computer. A synced lock file cannot prevent simultaneous writers
   across computers. See [Multi-machine operation](docs/operations.md#multi-machine-write-lock).
+  A sync client can transfer the index's small files without its large database, so keep the
+  search index itself local:
+  [how to build a local index](docs/architecture.md#keep-the-search-index-out-of-synced-folders).
 
 Linked files are not supported in group libraries or Zotero's mobile apps; see
 [Zotero's linked-file documentation](https://www.zotero.org/support/attaching_files#linked_files).

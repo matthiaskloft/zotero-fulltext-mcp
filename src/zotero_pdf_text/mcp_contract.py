@@ -44,6 +44,7 @@ from .artifacts import (
     ArtifactError,
     CurrentPointerError,
     ManagedIndexMissingError,
+    _DatabaseMissingError,
     current_generation_jsonl,
     resolve_reader_db_path,
     resolve_reader_generation,
@@ -71,7 +72,10 @@ from .library import (
 )
 from .fts import (
     ChunkNotFoundError,
+    connect_readonly,
+    DEFAULT_CHUNK_CHARS,
     DEFAULT_CONTEXT_RECORD_LIMIT,
+    DEFAULT_OVERLAP_CHARS,
     index_statistics,
     FullTextResult,
     IndexSchemaUnsupportedError,
@@ -2162,13 +2166,15 @@ def _index_snapshot_stats(db_path: Path) -> IndexSnapshotStats:
     """
     try:
         resolved = resolve_reader_generation(db_path)
-    except (ManagedIndexMissingError, CurrentPointerError) as exc:
+    except ManagedIndexMissingError as exc:
         raise PublicMcpError(
             "index_not_published",
             "No complete index generation is published, so there is nothing to report about "
             f"the indexed snapshot ({type(exc).__name__}). Build one with the CLI's "
             "`rebuild-index` command.",
         ) from None
+    except CurrentPointerError as exc:
+        raise PublicMcpError("index_not_published", _damaged_index_error(exc).message) from None
     stats = index_statistics(
         resolved.db_path,
         generation_id=resolved.generation_id,
@@ -2577,12 +2583,40 @@ def _resolve_request_db(db_path: Path) -> Path:
             "No local full-text index is published. Convert the library, then build the index "
             "with the CLI's rebuild-index command; the server picks it up without a restart.",
         ) from None
-    except ArtifactError:
-        raise PublicMcpError(
-            "index_pointer_invalid",
-            "The managed index pointer is invalid or names a missing generation. "
-            "Re-publish the index with the CLI's rebuild-index command.",
-        ) from None
+    except ArtifactError as exc:
+        raise _damaged_index_error(exc) from None
+
+
+def _damaged_index_error(exc: ArtifactError) -> PublicMcpError:
+    """The public cause and repair for a published index that cannot be resolved."""
+    if isinstance(exc, _DatabaseMissingError):
+        return PublicMcpError(
+            "database_unavailable",
+            "The database file of the published full-text index is missing; a sync client may not "
+            "have transferred it. Rebuild it with the CLI's rebuild-index command; the server picks "
+            "it up without a restart.",
+        )
+    # A plain rebuild-index reads its source and chunk sizes through the pointer, so it fails here.
+    return PublicMcpError(
+        "index_pointer_invalid",
+        "The managed index pointer is invalid, or the version it names is missing or may be "
+        "incomplete. Copy index.jsonl out of the version folder, then run the CLI's "
+        "rebuild-index --from-jsonl <copy of index.jsonl> --chunk-chars N --overlap-chars M "
+        f"(defaults: {DEFAULT_CHUNK_CHARS} and {DEFAULT_OVERLAP_CHARS}); the server picks it up "
+        "without a restart.",
+    )
+
+
+def index_problem(db_path: Path) -> PublicMcpError | None:
+    """Return the error a search would answer for the index's current state, or None.
+
+    Opens the published database read-only and checks its schema; never raises.
+    """
+    try:
+        _public_call(lambda: connect_readonly(_resolve_request_db(db_path)).close())
+    except PublicMcpError as exc:
+        return exc
+    return None
 
 
 def _managed_sidecar_jsonl(config: ProjectConfig) -> Path | None:
@@ -3224,7 +3258,11 @@ def _public_call(operation: Callable[[], Any], *, integration: bool = False) -> 
     except KeyError:
         raise PublicMcpError("attachment_not_found", "No indexed record matches that attachment key.") from None
     except sqlite3.DatabaseError:
-        raise PublicMcpError("index_unavailable", "The local full-text index cannot be read.") from None
+        raise PublicMcpError(
+            "index_unavailable",
+            "The local full-text index cannot be read. If the error persists, rebuild it with the "
+            "CLI's rebuild-index command.",
+        ) from None
     except OSError:
         raise PublicMcpError("database_unavailable", "The local full-text index is unavailable.") from None
     except ValueError:

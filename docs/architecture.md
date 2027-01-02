@@ -23,6 +23,35 @@
 Generated Markdown and SQLite indexes can be rebuilt. They should not be treated
 as primary library records.
 
+## Keep The Search Index Out Of Synced Folders
+
+Do not keep the index (`<output_root>/index/`) in a folder that a sync client manages. The sync
+client can transfer the small files (`current.json`, `index.jsonl`, `artifact_manifest.json`)
+without the large database, so the other computer has a pointer to a version without its
+`index.sqlite`. Rebuilding inside the synced folder only moves the problem to the other computer,
+which then receives the new version the same way.
+
+If the converted text is synced, build a local index from the synced `index.jsonl` (in the
+version folder that `current.json` names) and point the server at it:
+
+```powershell
+& $python -m zotero_pdf_text rebuild-index --output-root <local folder> --from-jsonl <synced index.jsonl>
+zotero-fulltext-mcp --db <local folder>/index/zotero_text_index.sqlite --config <config>
+```
+
+The second line shows the server's arguments: use them in your MCP client's registration.
+Limits of this setup:
+
+- The server refuses to start with `--enable-retry-timeout`, because the database is not the one
+  the config governs.
+- The candidate lists and the annotation store are looked up beside the local index
+  (`<local folder>`), not in the synced output folder.
+- The recipe must be run again after the synced text data changes; the local index does not
+  update itself.
+
+The first run chunks with the default sizes. If your library uses others, add `--chunk-chars`
+and `--overlap-chars`.
+
 ## Data Flow
 
 1. `dry-run` snapshots `zotero.sqlite`, reads Zotero attachment metadata, scans
