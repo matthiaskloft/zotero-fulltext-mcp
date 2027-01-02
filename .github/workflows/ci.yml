@@ -10,13 +10,20 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run for the older commit. Every other run (master, a
+# release) has a group of its own and always finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
-        python: ["3.11", "3.12"]
+        # Pull requests run the required 3.11 legs; 3.12 runs after the merge and before a release.
+        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11"]' || '["3.11", "3.12"]') }}
     # The 3.11 legs keep the names the master ruleset requires: test (<os>).
     name: ${{ matrix.python == '3.11' && format('test ({0})', matrix.os) || format('test ({0}, py{1})', matrix.os, matrix.python) }}
     runs-on: ${{ matrix.os }}
@@ -59,7 +66,7 @@ jobs:
         run: uv run mypy
 
       - name: Run tests
-        run: uv run pytest -q -m "not live_zotero and not live_zotero_container and not live_zotero_corpus"
+        run: uv run --with pytest-xdist==3.8.0 pytest -q -n auto -m "not live_zotero and not live_zotero_container and not live_zotero_corpus"
 
       - name: Build wheel and sdist
         run: uv build
