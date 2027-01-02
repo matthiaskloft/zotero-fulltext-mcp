@@ -22,6 +22,27 @@ uv tool install "zotero-fulltext-mcp[mcp]"
 zotero-pdf-text install-mcp --config <absolute-config-path> --apply
 ```
 
+## `init` Or `setup` Finds No Data Directory, Or Several
+
+Nothing is written, and the output lists the folders that were looked at. Take the folder shown in
+Zotero under Settings → Advanced → Files and Folders → Data Directory Location (it holds
+`zotero.sqlite`) and run:
+
+```console
+zotero-pdf-text setup --zotero-data-dir "<that folder>"
+```
+
+A custom data directory named by a profile but not present, for example on a disconnected drive, is
+not replaced by `~/Zotero`: reconnect it, or name the folder to use. A kept
+`~/ZoteroFullText/config.json` wins over `--zotero-data-dir`; edit it to change folders.
+
+## `setup` Left The Claude Code Registration Unchanged
+
+`setup` only adds a missing registration. When the existing `zotero-fulltext` entry has another
+server command, index or config, it shows both values. To replace the entry, run the printed
+`zotero-pdf-text install-mcp --config <path> --apply`, adding any optional flags you had (for
+example `--enable-bibtex`).
+
 ## What Platform Support CI Actually Verifies
 
 The [CI workflow](../.github/workflows/ci.yml) runs the full pytest suite on Windows, macOS, and

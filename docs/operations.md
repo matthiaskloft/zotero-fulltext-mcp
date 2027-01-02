@@ -18,6 +18,20 @@ The venv should live **outside** `$repo` (see README's "Install" section) — a 
 machine-specific absolute path and compiled dependencies, so keeping it inside a repo you might
 sync or re-clone elsewhere just creates dead weight.
 
+## Init And Setup
+
+```console
+zotero-pdf-text init [--workspace DIR] [--zotero-data-dir DIR]
+zotero-pdf-text setup [--workspace DIR] [--zotero-data-dir DIR] [--no-register]
+```
+
+`init` writes `<workspace>/config.json` (default workspace `~/ZoteroFullText`) from Zotero's
+profile, and keeps an existing one. `setup` does that, then the setup check and `convert-new`, and
+registers Claude Code without asking; it never replaces an existing registration. Run it again
+after a failed step, or to convert new PDFs. If none or several Zotero data directories are found,
+name one with `--zotero-data-dir`. Details:
+[what `init` and `setup` do](advanced-setup.md#what-init-and-setup-do).
+
 ## Setup Check
 
 ```powershell
