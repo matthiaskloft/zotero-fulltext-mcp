@@ -34,7 +34,8 @@ Steps:
 Version 0.18.1 and earlier exit at startup when the published index is damaged, and the MCP
 client shows only `CONNECTION_CLOSED` (or "connection closed"). Newer versions stay connected:
 the tool call that needs the index answers an error that names the cause and the repair, and the
-server writes one line with the same code and message to stderr at startup. Upgrade, or check
+server writes one line with the same code and message to stderr when its startup check finds the
+problem. Upgrade, or check
 the index with `check-setup --require-mcp`. The server picks a repair up without a restart
 (an older server that has exited must be restarted).
 

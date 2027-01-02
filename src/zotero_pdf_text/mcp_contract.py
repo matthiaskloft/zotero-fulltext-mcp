@@ -2612,7 +2612,7 @@ def index_problem(db_path: Path) -> PublicMcpError | None:
     """Return the error a search would answer for the index's current state, or None.
 
     Opens the published database read-only, checks its schema and looks one word up in the table
-    every search reads; never raises. The schema check reads only table names and columns, so it
+    that text searches read; never raises. The schema check reads only table names and columns, so it
     misses damaged search data.
     """
 
