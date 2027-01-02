@@ -244,7 +244,10 @@ def _candidates_by_source(
     pdf_sources: list[SourceFile],
 ) -> dict[Path, list[tuple[AttachmentRecord, str]]]:
     source_by_norm = {_norm_path(source.path): source for source in pdf_sources}
-    own_files = {record.attachment_key: _own_stored_file(record, config.zotero_data_directory) for record in records}
+    # By item ID: attachment keys are unique only within one library.
+    own_files = {
+        record.attachment_item_id: _own_stored_file(record, config.zotero_data_directory) for record in records
+    }
     # A stored file belongs to its attachment, so it is never another record's match by name.
     owned = {_norm_path(path) for path in own_files.values() if path is not None}
     basename_index: dict[str, list[SourceFile]] = {}
@@ -256,7 +259,7 @@ def _candidates_by_source(
     for record in records:
         if not _is_pdf_record(record) or _is_unused_stored(record):
             continue
-        own = own_files[record.attachment_key]
+        own = own_files[record.attachment_item_id]
         if own is not None:
             # No fallback even when the file could not be read: the broken report names it.
             own_source = source_by_norm.get(_norm_path(own))

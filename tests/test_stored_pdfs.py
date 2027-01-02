@@ -307,6 +307,15 @@ class StoredAndLinkedNameTests(LibraryCase):
         self.assertEqual(Path(row["source_path"]), self.library.stored_file("STORED01"))
         self.assertEqual(row["mapping_method"], "zotero_storage_path")
 
+    def test_group_attachment_with_the_same_key_does_not_hide_the_own_stored_file(self):
+        # Zotero keys are unique only within one library.
+        self.library.add_stored("SAMEKEY1", "paper.pdf")
+        self.library.add_stored("SAMEKEY1", "paper.pdf", library=GROUP, on_disk=False)
+        write_pdf(self.library.linked / "paper.pdf", "Invented other text")
+        rows = rows_for(self.library.dry_run(), "mapping_report", "SAMEKEY1")
+        self.assertEqual([row["mapping_method"] for row in rows], ["zotero_storage_path"])
+        self.assertEqual(Path(rows[0]["source_path"]), self.library.stored_file("SAMEKEY1"))
+
     # GH-289 AC-24
     def test_linked_file_resembling_the_title_is_an_orphan_when_the_own_file_exists(self):
         title = "Invented Measurement Invariance Of Synthetic Scales"
