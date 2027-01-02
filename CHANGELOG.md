@@ -55,6 +55,9 @@ All notable changes to this project are documented here. Format loosely follows
   database file is no longer reported as an invalid pointer, and an invalid pointer or a missing
   or incomplete version names `rebuild-index --from-jsonl` instead of a plain `rebuild-index`,
   which fails there (#323).
+- `rebuild-index` and `update-index` now take time in proportion to text length for texts with many
+  short elements (lines, headings, paragraphs, sentences, pages, images or reference entries) and
+  with long single paragraphs. Chunks are the same as before, and no rebuild is needed (#336).
 
 ## [0.18.1] - 2026-12-04
 

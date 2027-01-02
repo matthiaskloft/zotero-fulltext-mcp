@@ -2420,10 +2420,17 @@ def _image_destination_ends(text: str, max_chars: int | None) -> dict[int, int |
 
 
 def fts_body_text(text: str, start: int, spans: list[tuple[int, int]]) -> str:
-    """Return a chunk (``text`` at record offset ``start``) with image markup blanked out."""
+    """Return a chunk (``text`` at record offset ``start``) with image markup blanked out.
+
+    ``spans`` are in order and do not overlap, as image_markup_spans returns them.
+    """
     end = start + len(text)
     chars = list(text)
-    for span_start, span_end in spans:
+    # Start at the first span that ends inside the chunk, not at the record's first image.
+    for i in range(bisect.bisect_right(spans, start, key=lambda span: span[1]), len(spans)):
+        span_start, span_end = spans[i]
+        if span_start >= end:
+            break
         lo, hi = max(span_start, start), min(span_end, end)
         if lo < hi:
             chars[lo - start : hi - start] = " " * (hi - lo)
@@ -2672,11 +2679,12 @@ def chunk_document(text: str, chunk_chars: int, overlap_chars: int) -> Iterable[
         return
     chunk_index = 0
     spans, headings, regions = _sections(text, max(chunk_chars // MIN_SECTION_CHARS_FRACTION, 1))
+    heading_offsets = [heading_start for heading_start, _path, _body in headings]
     for sec_start, sec_end in spans:
         for start, end in _pack_section(text, sec_start, sec_end, chunk_chars, overlap_chars):
             raw = text[start:end]
             chunk = raw.strip()
-            heading_path = _heading_path_at(headings, start, end)
+            heading_path = _heading_path_at(headings, heading_offsets, start, end)
             if chunk:
                 lead = len(raw) - len(raw.lstrip())
                 region = region_at(regions, start + lead)
@@ -2732,16 +2740,20 @@ def _sections(
         title = raw_title.replace("**", "").replace("__", "").strip()
         while stack and stack[-1][0] >= level:
             stack.pop()
-        stack.append((level, title))
+        # Cut here too, so a very long parent title is not joined again for every heading under it.
+        stack.append((level, title[:MAX_HEADING_PATH_CHARS]))
         path = " > ".join(name for _level, name in stack if name)
         starts.append((heading_start, path[:MAX_HEADING_PATH_CHARS]))
         found.append(Heading(heading_start, level, title))
     regions = classify_regions(text, found)
     role_starts = {region.start for region in regions}
     heading_starts = {start for start, _path in starts}
-    for boundary in sorted(role_starts - heading_starts):
-        index = bisect.bisect_right([start for start, _path in starts], boundary)
-        starts.insert(index, (boundary, starts[index - 1][1]))
+    offsets = [start for start, _path in starts]
+    starts += [
+        (boundary, starts[bisect.bisect_right(offsets, boundary) - 1][1])
+        for boundary in role_starts - heading_starts
+    ]
+    starts.sort(key=lambda entry: entry[0])
     bounds = [start for start, _path in starts] + [len(text)]
     headings = [
         (start, path, _has_body(text, start, bounds[i + 1], heading=start in heading_starts and i > 0))
@@ -2762,15 +2774,15 @@ def _sections(
     return spans, headings, regions
 
 
-def _heading_path_at(headings: list[tuple[int, str, bool]], start: int, end: int) -> str:
+def _heading_path_at(headings: list[tuple[int, str, bool]], offsets: list[int], start: int, end: int) -> str:
     """The path of the section a chunk's text begins under.
 
     That is the section holding ``start``, unless it is a bare heading: then the first section
     inside the chunk that has text, so a run of headings takes the one its text sits under.
     """
-    starts = [heading_start for heading_start, _path, _body in headings]
-    index = max(bisect.bisect_right(starts, start) - 1, 0)
-    for heading_start, path, has_body in headings[index:]:
+    index = max(bisect.bisect_right(offsets, start) - 1, 0)
+    for i in range(index, len(headings)):
+        heading_start, path, has_body = headings[i]
         if heading_start >= end:
             break
         if has_body:
@@ -2790,15 +2802,25 @@ def _pack_section(text: str, start: int, end: int, chunk_chars: int, overlap_cha
     breaks = [m.end() for m in _PARAGRAPH_BREAK_RE.finditer(text, start, end)]
     current_start: int | None = None
     current_end = start
+    # Where the packed text starts, None while it is all whitespace.
+    first_text: int | None = None
     for p_start, p_end in zip([start] + breaks, breaks + [end]):
-        if current_start is not None and len(text[current_start:p_end].strip()) <= chunk_chars:
-            current_end = p_end
-            continue
+        paragraph = text[p_start:p_end]
+        stripped = paragraph.strip()
+        lead = p_start + len(paragraph) - len(paragraph.lstrip())
         if current_start is not None:
+            # len(text[current_start:p_end].strip()) <= chunk_chars, without reading the packed
+            # span again for every paragraph: long runs of blank ones would take quadratic time.
+            if not stripped or lead + len(stripped) - (lead if first_text is None else first_text) <= chunk_chars:
+                current_end = p_end
+                if first_text is None and stripped:
+                    first_text = lead
+                continue
             yield current_start, current_end
             current_start = None
-        if len(text[p_start:p_end].strip()) <= chunk_chars:
+        if len(stripped) <= chunk_chars:
             current_start, current_end = p_start, p_end
+            first_text = lead if stripped else None
         else:
             yield from _split_long(text, p_start, p_end, chunk_chars, overlap_chars)
     if current_start is not None:
@@ -2815,10 +2837,10 @@ def _split_long(text: str, start: int, end: int, chunk_chars: int, overlap_chars
             yield pos, end
             return
         # Past the previous cut, so an overlapping piece never ends where the one before it did.
-        fitting = [s for s in sentence_starts if max(pos, previous_cut) < s <= limit]
+        fitting = bisect.bisect_right(sentence_starts, limit)
         word_safe = True
-        if fitting:
-            cut = fitting[-1]
+        if fitting and sentence_starts[fitting - 1] > max(pos, previous_cut):
+            cut = sentence_starts[fitting - 1]
         else:
             # No sentence end fits: cut before the last word that would not fit, so no search
             # token is split between two chunks. Only text without whitespace is cut mid-word.
@@ -2832,8 +2854,8 @@ def _split_long(text: str, start: int, end: int, chunk_chars: int, overlap_chars
             pos = max(cut - overlap_chars, pos + 1)
             continue
         # Restart at the earliest sentence start within the overlap window, else exactly at cut.
-        overlap = [s for s in sentence_starts if max(cut - overlap_chars, pos + 1) <= s < cut]
-        pos = overlap[0] if overlap else cut
+        first = bisect.bisect_left(sentence_starts, max(cut - overlap_chars, pos + 1))
+        pos = sentence_starts[first] if first < len(sentence_starts) and sentence_starts[first] < cut else cut
 
 
 def _validate_chunking(chunk_chars: int, overlap_chars: int) -> None:
