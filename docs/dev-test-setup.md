@@ -19,6 +19,40 @@ emulation; the helper explicitly selects that platform. ARM performance and exec
 not been verified here. Internet is required for initial dependency/image downloads, public
 PDF downloads and the agent acquisition workflow. The synthetic container tests run offline.
 
+## Why Docker and not Podman
+
+Podman was tried on 2027-01-02 and not adopted: it was not faster, and the live tests do not run
+under it unchanged. Repeat the comparison only if the reason to switch is something other than
+speed, or if the setup below has changed a lot.
+
+Setup: one Windows 11 machine, commit `fbc8b38`, Zotero 9.0.6 image, Docker Desktop (engine
+29.10.1) against Podman 5.8.11 (rootless, `crun`). Both ran in WSL2 with the same 16 CPUs and
+16.7 GB of memory, one engine at a time.
+
+| Measurement | Docker | Podman |
+|---|---|---|
+| Cold build (`--no-cache`, base image already pulled), one run | 128.5 s | 143.8 s |
+| Rebuild with nothing changed | 1.6 and 2.2 s | 15.5, 16.2 and 23.9 s |
+| Start and remove an empty container, six runs | 0.6 to 1.7 s | 3.6 to 5.6 s |
+| Live tests, first valid run | 97 s | 115.2 s |
+| Live tests, second valid run | 71.5 s | 79.6 s |
+
+The rebuild and start-up gaps are clear. The cold build includes downloads and was timed once, and
+the live tests have two valid runs per engine, so treat those gaps as rough. Linux and macOS were
+not measured.
+
+What breaks under Podman:
+
+- **The live tests all skip, and the run still exits 0.** `isolated_container()` in
+  `tests/conftest.py` requires `/.dockerenv`, which Podman does not create; the same check is in
+  `tools/seed_curation_library.py`. The live-test timings above used a throwaway image layer that
+  added the empty file. With it, both engines gave 29 passed and 28 skipped. Check the passed
+  count, not just the exit status, when trying another engine.
+- **The helper refuses to start.** `docker()` in `tools/dev_tests.py` reads `{{.OSType}}` from
+  `docker info`; `podman info` has no such field and exits 125. `{{.Host.OS}}` is its equivalent.
+
+The image itself builds and starts under Podman without changes. `podman compose` was not tested.
+
 ## Fresh checkout
 
 ```console
