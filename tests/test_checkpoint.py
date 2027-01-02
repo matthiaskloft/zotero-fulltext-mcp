@@ -65,19 +65,27 @@ def _sha(path: Path) -> str:
 
 
 class _Extractor:
-    """Fake extractor subprocess: records which PDFs were extracted, optionally interrupts one."""
+    """Fake extractor subprocess: records which PDFs were extracted, optionally interrupts one.
 
-    def __init__(self, interrupt_on: str | None = None) -> None:
+    The interrupt waits until `interrupt_after` extractions have started, itself included. Rows
+    still queued when a run is interrupted are cancelled, so which rows complete would otherwise
+    depend on how fast the worker threads start.
+    """
+
+    def __init__(self, interrupt_on: str | None = None, interrupt_after: int = 1) -> None:
         self.extracted: list[str] = []
         self.interrupt_on = interrupt_on
-        self._lock = threading.Lock()
+        self.interrupt_after = interrupt_after
+        self._started = threading.Condition()
 
     def __call__(self, args, **kwargs):
         source = Path(args[3])
-        with self._lock:
+        with self._started:
             self.extracted.append(source.stem)
-        if source.stem == self.interrupt_on:
-            raise KeyboardInterrupt
+            self._started.notify_all()
+            if source.stem == self.interrupt_on:
+                self._started.wait_for(lambda: len(self.extracted) >= self.interrupt_after, timeout=30)
+                raise KeyboardInterrupt
         Path(args[4]).write_text(f"# Text of {source.stem}\n\n{source.read_bytes()!r}", encoding="utf-8")
 
 
@@ -105,7 +113,7 @@ class ResumeFixture(unittest.TestCase):
         return stderr.getvalue()
 
     def interrupted(self, key: str, *, workers: int = 1) -> _Extractor:
-        extractor = _Extractor(interrupt_on=key)
+        extractor = _Extractor(interrupt_on=key, interrupt_after=len(self.keys) if workers > 1 else 1)
         with patch("zotero_pdf_text.converter.subprocess.run", side_effect=extractor), contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
                 convert_verified(self.config, self.report, output_dir=self.run_dir, workers=workers)
