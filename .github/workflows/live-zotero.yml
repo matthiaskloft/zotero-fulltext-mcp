@@ -11,6 +11,7 @@ on:
       - 'containers/**'
       - 'pyproject.toml'
       - 'uv.lock'
+      - 'README.md'
       - 'compose.live-zotero.yml'
       - '.dockerignore'
       - '.github/workflows/live-zotero.yml'
@@ -22,6 +23,7 @@ on:
       - 'containers/**'
       - 'pyproject.toml'
       - 'uv.lock'
+      - 'README.md'
       - 'compose.live-zotero.yml'
       - '.dockerignore'
       - '.github/workflows/live-zotero.yml'
@@ -73,18 +75,38 @@ jobs:
         run: >-
           docker run --name zotero-live-ci --init --network none --shm-size 256m
           zotero-live-test:ci test --junitxml=/work/junit.xml
+      # A second image: the quick start must work in a Zotero that has never had a plugin.
+      - name: Build the plugin-free quick-start image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: containers/live-zotero/Dockerfile
+          target: quickstart
+          platforms: linux/amd64
+          load: true
+          tags: zotero-quickstart:ci
+          build-args: |
+            ZOTERO_VERSION=${{ matrix.zotero }}
+            ZOTERO_SHA256=${{ matrix.sha256 }}
+          cache-from: type=gha,scope=zotero-quickstart-${{ matrix.zotero }}
+          cache-to: type=gha,mode=max,scope=zotero-quickstart-${{ matrix.zotero }}
+      - name: Test the README's quick start without external network access
+        run: >-
+          docker run --name zotero-quickstart-ci --init --network none --shm-size 256m
+          zotero-quickstart:ci
       - name: Collect test diagnostics
         if: always()
         run: |
           mkdir -p live-zotero-results
           docker cp zotero-live-ci:/work/zotero.log live-zotero-results/zotero.log || true
           docker cp zotero-live-ci:/work/junit.xml live-zotero-results/junit.xml || true
+          docker cp zotero-quickstart-ci:/work/zotero.log live-zotero-results/quickstart-zotero.log || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: live-zotero-results-${{ matrix.zotero }}
           path: live-zotero-results/
           if-no-files-found: ignore
-      - name: Remove CI container
+      - name: Remove CI containers
         if: always()
-        run: docker rm -f zotero-live-ci || true
+        run: docker rm -f zotero-live-ci zotero-quickstart-ci || true
