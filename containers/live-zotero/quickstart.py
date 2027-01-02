@@ -189,6 +189,7 @@ def quick_start() -> None:
     check(not list((HOME / ".zotero").rglob("*.xpi")), "the Zotero profile holds no plugin")
     status = post("/debug-bridge/execute", b"return 1", "text/plain")
     check(status == 404, f"Zotero has no debug-bridge (status {status})")
+    wait_until_idle()  # a save before Zotero has finished starting can fail
     for paper in PAPERS:
         add_paper(paper)
     stored = files(HOME / "Zotero" / "storage", "*.pdf")
