@@ -1518,9 +1518,13 @@ def get_section(
 
     text, unsure_starts = _text_from_chunks(rows, [(int(page[0]), str(page[1])) for page in pages])
     # Without the column, nothing can show that an unsure "#" chunk start is no heading.
-    headings = _index_headings(
-        text, {start: str(row["heading_path"]) for start, row in unsure_starts.items()} if has_pages else {}
-    )
+    # Only a piece of a split paragraph can begin mid-line, and such a piece holds no paragraph break.
+    unsure_paths = {
+        start: str(row["heading_path"])
+        for start, row in unsure_starts.items()
+        if has_pages and not _PARAGRAPH_BREAK_RE.search(row["text"])
+    }
+    headings = _index_headings(text, unsure_paths)
     start = int(passage["start_char"])
     end = start + len(passage["text"])
     basis, lower, upper = _section_bounds(text, headings, start, end)
@@ -1659,8 +1663,8 @@ def _index_headings(text: str, unsure_paths: dict[int, str]) -> list[tuple[int, 
     """``(start, level, heading_path)`` of each heading, by the index build's rules (see _sections).
 
     unsure_paths holds the stored heading_path of chunks that may begin in the middle of a line. A
-    "#" there is a heading only if that path differs from the one in force before it, or ends in
-    its own title (a repeated heading).
+    "#" there is a heading only if that path differs from the one in force before it, or that one
+    already names its title (a repeated heading, possibly with the same subsection).
     """
     fences = [m.start() for m in _FENCE_RE.finditer(text)]
     headings: list[tuple[int, int, str]] = []
@@ -1670,7 +1674,7 @@ def _index_headings(text: str, unsure_paths: dict[int, str]) -> list[tuple[int, 
         if bisect.bisect_left(fences, start) % 2 or _FALLBACK_PAGE_MARKER_RE.fullmatch(line):
             continue
         title = raw_title.replace("**", "").replace("__", "").strip()[:MAX_HEADING_PATH_CHARS]
-        if unsure_paths.get(start) == path and not (stack and stack[-1][1] == title):
+        if unsure_paths.get(start) == path and all(name != title for _level, name in stack):
             continue
         while stack and stack[-1][0] >= level:
             stack.pop()

@@ -272,6 +272,26 @@ class GetSectionTests(unittest.TestCase):
                 self.assertIn("beta0", second)
                 self.assertNotIn("alpha", second)
 
+    # GH-337 AC-6
+    def test_a_repeated_heading_with_the_same_subsection_keeps_the_sections_apart(self):
+        # No page map, and the second "## Results" has no text before its subsection.
+        for newline in ("\n\n", "\n"):
+            with self.subTest(newline=newline):
+                paper = self.paper(
+                    f"## Results\n\n{_paragraphs('alpha', 2)}\n\n### Main\n\n{_paragraphs('amain', 2)}\n\n"
+                    f"## Results{newline}### Main{newline}{_sentences('beta', 5)}\n\n{_paragraphs('bmore', 2)}"
+                )
+
+                first = _joined(paper.read(paper.index_of("alpha0")))
+                second = _joined(paper.read(paper.index_of("bmore1")))
+
+                self.assertIn("amain1", first)
+                self.assertNotIn("beta", first)
+                self.assertNotIn("bmore", first)
+                self.assertIn("bmore0", second)
+                self.assertNotIn("alpha", second)
+                self.assertNotIn("amain", second)
+
     # GH-337 AC-7
     def test_a_long_section_is_cut_to_max_chars_and_the_cut_sides_are_named(self):
         paper = self.paper(f"## Long\n\n{_paragraphs('long', 7)}\n\n## Next\n\n{_paragraphs('next', 2)}")
