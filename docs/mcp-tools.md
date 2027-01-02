@@ -346,7 +346,8 @@ When it is null the page is unknown and must not be estimated. Their `content_sh
 rebuild after changed Markdown produces a different locator hash; it does not identify an index
 generation. `warnings` flag unverified identity, an unverified attachment match, or potentially
 lossy math extraction while retaining the underlying provenance fields. Normal MCP responses
-expose no absolute source or Markdown paths. Starting the safe default server with a valid `--db`
+expose no absolute source or Markdown paths; the exception is an entry exported by `parent_keys`,
+which Zotero makes and which can hold local file paths, source PDFs included. Starting the safe default server with a valid `--db`
 needs no Zotero config.
 
 Each enabled tool advertises a concrete MCP `outputSchema` for successful structured content.
