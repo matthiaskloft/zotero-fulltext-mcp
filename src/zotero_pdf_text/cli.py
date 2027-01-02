@@ -2756,7 +2756,7 @@ def _prepare_config(args: argparse.Namespace, workspace: Path) -> Path:
         raise _StepFailed(
             "\n".join(lines), [command(str(path)) for path in detection.data_directories] or [placeholder]
         )
-    _refuse_workspace_in(args.command, workspace, chosen)
+    _refuse_workspace_in(args, workspace, chosen)
 
     linked, why_not = linked_folder(detection, chosen)
     try:
@@ -2785,7 +2785,7 @@ def _keep_config(args: argparse.Namespace, workspace: Path, config_path: Path) -
             f"The config {config_path} does not load and was left unchanged: {type(exc).__name__}: {exc}\n"
             "Correct the file, or move it aside to have a new one written."
         ) from None
-    _refuse_workspace_in(args.command, workspace, config.zotero_data_directory)
+    _refuse_workspace_in(args, workspace, config.zotero_data_directory)
     print(f"Kept the existing config: {config_path}")
     print(f"Zotero data directory: {config.zotero_data_directory}")
     if args.zotero_data_dir is not None:
@@ -2797,12 +2797,18 @@ def _keep_config(args: argparse.Namespace, workspace: Path, config_path: Path) -
             )
 
 
-def _refuse_workspace_in(command: str, workspace: Path, data_directory: Path) -> None:
+def _refuse_workspace_in(args: argparse.Namespace, workspace: Path, data_directory: Path) -> None:
     if is_within(Path(os.path.realpath(workspace)), Path(os.path.realpath(data_directory))):
+        command = _init_or_setup_command(
+            args.command,
+            Path.home() / "ZoteroFullText",
+            str(data_directory),
+            no_register=getattr(args, "no_register", False),  # init has no such option
+        )
         raise _StepFailed(
             f"The workspace {workspace} is or lies inside the Zotero data directory {data_directory}. "
             "Nothing is written there; choose another folder with --workspace.",
-            [_init_or_setup_command(command, Path.home() / "ZoteroFullText", str(data_directory))],
+            [command],
         )
 
 

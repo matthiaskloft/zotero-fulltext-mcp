@@ -357,6 +357,19 @@ class InitConfigTests(HomeCase):
                     self.assertIn("inside the Zotero data directory", output)
                     self.assertEqual(snapshot_tree(data), before)
 
+    # GH-293 AC-8, AC-15
+    def test_refused_workspace_keeps_no_register_in_the_command_to_continue(self):
+        data = Library(self.home / "Zotero").data
+
+        with patch("zotero_pdf_text.cli._in_temporary_uvx_environment", return_value=False), patch(
+            "importlib.util.find_spec", return_value=object()
+        ):
+            code, output = self.run_cli("setup", "--workspace", str(data), "--no-register")
+
+        self.assertEqual(code, 2, output)
+        (command,) = [line for line in output.splitlines() if "zotero-pdf-text setup" in line]
+        self.assertTrue(command.endswith(" --no-register"), command)
+
     def test_write_new_config_never_replaces_a_file_or_leaves_a_partial_one(self):
         path = self.workspace / "config.json"
         with patch("zotero_pdf_text.zotero_profile.os.link", side_effect=KeyboardInterrupt):
