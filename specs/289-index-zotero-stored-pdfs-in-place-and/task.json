@@ -1,0 +1,593 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 289,
+  "title": "Index Zotero-stored PDFs in place and make linked_attachments optional",
+  "problem": "Only linked PDFs are converted. PDFs in Zotero's own storage folder, the default on a fresh Zotero install, are never resolved to a file, so the index stays empty until the user installs a plugin and moves the files. `linked_attachments` is also a required setting, although a plain install has no such folder. PDFs that Zotero stores should be indexed where they are, read-only, next to linked ones, and the reports should say which stored PDFs were not used and why.",
+  "non_goals": [
+    "Indexing stored PDFs of group libraries (issue #311).",
+    "EPUB files and web snapshots (issue #174).",
+    "Downloading missing files, or telling 'not downloaded yet' from 'deleted'.",
+    "Setup commands and finding the Zotero folder (issue #293).",
+    "Any change to the identity check, the index schema or the write commands (zotero-write, link-pdf, find-pdf, add-by-doi and their checks).",
+    "Walking the storage folder: files there that no Zotero attachment record names are neither read nor reported.",
+    "Changing which linked files are used, including linked files of group libraries."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "Which new values appear in the run reports for stored PDFs, besides the classification `stored_file_missing` that the issue names?",
+      "kind": "needs_human",
+      "why_it_matters": "These values are written to report files that people filter and other tools read. The issue asks for unusable stored paths to be reported but names no value, and stored rows also need a path kind and a mapping method.",
+      "options": [
+        "link_report: classification `stored_path_invalid`, path_kind `stored`; mapping_report: mapping_method `zotero_storage_path`",
+        "Report unusable paths as `stored_file_missing` too, with path_kind `stored` and mapping_method `zotero_storage_path`",
+        "Report unusable paths as the existing `foreign_path`, with path_kind `stored` and mapping_method `zotero_storage_path`"
+      ],
+      "recommendation": "The first option: an unusable path needs a different fix than a missing file, and no existing value changes its meaning.",
+      "affects": [
+        "link_report.csv / link_report.jsonl",
+        "mapping_report.csv / mapping_report.jsonl",
+        "summary.md (dry-run)",
+        "AC-7",
+        "AC-8",
+        "AC-9",
+        "AC-25"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "A personal stored attachment has no file in storage, but exactly one file in the linked folder has the same file name. Today that file is matched by name. What happens now?",
+      "kind": "needs_human",
+      "why_it_matters": "Keeping the match keeps files usable that were moved without updating Zotero. Dropping it removes a guess, but such files stop being mapped after the upgrade.",
+      "options": [
+        "Keep the match by name, and also write the `stored_file_missing` row",
+        "Keep the match by name and write no `stored_file_missing` row, as `missing_link` does today",
+        "Drop the match by name for stored attachments; only write the `stored_file_missing` row"
+      ],
+      "recommendation": "The first option: nothing that maps today is lost, and every stored PDF without its own file is reported. The audit then shows it as `missing_source`, because Zotero's own file is gone.",
+      "affects": [
+        "AC-6",
+        "AC-11",
+        "AC-25"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "How does check-setup show the attachment counts?",
+      "kind": "needs_human",
+      "why_it_matters": "The row name and shape are public, also in `check-setup --json`. Missing files are normal with Zotero's download-as-needed setting, so a warning could alarm users without reason.",
+      "options": [
+        "One optional row `pdf_attachments` with all four numbers; OK whenever Zotero's database could be read",
+        "One optional row `pdf_attachments` with all four numbers; a warning when stored files are missing",
+        "Two optional rows, `linked_pdfs` and `stored_pdfs`; OK whenever the database could be read"
+      ],
+      "recommendation": "The first option. The stored number includes group libraries; the missing number covers the personal library only, because group files are never looked up.",
+      "affects": [
+        "check-setup",
+        "AC-15",
+        "AC-16"
+      ]
+    },
+    {
+      "id": "D-4",
+      "point": "May a stored PDF attachment of a group library still be matched to a file in the linked folder by its file name or title, as today?",
+      "kind": "needs_human",
+      "why_it_matters": "Today a linked-folder file can be indexed under a group attachment's key through a name match. The issue excludes stored group PDFs but also says linked files keep today's behaviour.",
+      "options": [
+        "No: a stored group attachment is matched to no file at all; records already indexed stay in the index",
+        "Yes: only its own stored file is ignored; matches by name or title stay as today"
+      ],
+      "recommendation": "The first option: otherwise a stored PDF in a group library could still be indexed, which the issue rules out.",
+      "affects": [
+        "AC-10"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "Which file is used when a stored attachment's own file exists and a file in the linked folder has the same name?",
+      "kind": "needs_human",
+      "why_it_matters": "It decides which PDF text is indexed under the attachment key.",
+      "options": [
+        "The attachment's own stored file",
+        "The file matched by name in the linked folder, as today"
+      ],
+      "recommendation": "The attachment's own stored file.",
+      "chosen": "The attachment's own stored file",
+      "source": "issue",
+      "issue_sentence": "An attachment's own stored file wins over today's match by file name.",
+      "affects": [
+        "AC-5"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "Does find-orphan-parents treat a stored attachment whose file is missing as a working attachment?",
+      "kind": "needs_human",
+      "why_it_matters": "Once stored paths resolve to a location, the existing check would start to treat missing stored files as stale attachments.",
+      "options": [
+        "Yes, it counts as present even when its file is missing",
+        "No, a missing stored file makes the item a candidate parent"
+      ],
+      "recommendation": "Yes, it counts as present even when its file is missing.",
+      "chosen": "Yes, it counts as present even when its file is missing",
+      "source": "issue",
+      "issue_sentence": "`find-orphan-parents` keeps treating a stored attachment as present even when its file is missing, so that an item waiting for a download is not offered an orphan PDF.",
+      "affects": [
+        "AC-18"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "How are links relative to the linked folder (`attachments:` paths) reported when the config has no linked_attachments?",
+      "kind": "needs_human",
+      "why_it_matters": "Without the folder such a link has no location to look at, so it needs a defined classification.",
+      "options": [
+        "As `missing_link`",
+        "As `foreign_path`",
+        "Not reported"
+      ],
+      "recommendation": "As `missing_link`.",
+      "chosen": "As `missing_link`",
+      "source": "issue",
+      "issue_sentence": "Without it, `attachments:` links are reported as `missing_link`.",
+      "affects": [
+        "linked_attachments (config file)",
+        "AC-4"
+      ]
+    },
+    {
+      "id": "D-8",
+      "point": "How are Zotero's stored paths recognised and the library type read?",
+      "kind": "decided",
+      "choice": "A stored attachment is one whose database path starts with `storage:`. The attachment query also reads the library type of the attachment item. Only type `user` is used; any other or unknown type is not, and is counted with the group libraries. A database copy without library information still loads, with an unknown type.",
+      "reason": "The issue limits stored files to the personal library, so an unknown library must not be used. Real Zotero databases always have this information; small test databases in the repository do not, and their linked files must keep working.",
+      "affects": [
+        "AC-9"
+      ]
+    },
+    {
+      "id": "D-9",
+      "point": "Where does the path logic live?",
+      "kind": "decided",
+      "choice": "`resolve_attachment_paths` stays the single place that turns a stored path into a location; mapper, audit, provenance reconversion and index repair all use it. Its parameters and those of its Python callers are internal and not listed under interface. The function accepts a missing linked folder.",
+      "reason": "The issue gives this function and its callers to this change. The project's public interfaces are the CLI, the MCP tools, the config and the report files.",
+      "affects": [
+        "AC-8",
+        "AC-12",
+        "AC-17"
+      ]
+    },
+    {
+      "id": "D-10",
+      "point": "Can a stored attachment whose own file was found also be suggested for another file by name or title?",
+      "kind": "needs_human",
+      "why_it_matters": "Today a linked-folder file whose name resembles the item's title gets a candidate row with that attachment key. Without the match it becomes `orphan_pdf`, which find-orphan-parents may offer to other items.",
+      "options": [
+        "No: once the own file is found, no other file is matched to the attachment; such copies become `orphan_pdf` unless another record matches them",
+        "Only by title: a linked-folder file with a similar title stays a candidate row with that key, as today"
+      ],
+      "recommendation": "The first option: two mapping rows for one attachment key make the audit ambiguous, and the attachment already has its PDF.",
+      "affects": [
+        "AC-5",
+        "AC-24"
+      ]
+    },
+    {
+      "id": "D-11",
+      "point": "How are stored PDFs reported that exist but are empty, unreadable or not a PDF?",
+      "kind": "decided",
+      "choice": "They go through the existing broken_report with its existing classifications.",
+      "reason": "The issue says the reports name the stored PDFs that were not used and why; this report already does that for every other source file.",
+      "affects": [
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-12",
+      "point": "Which default criteria for output kinds do not apply?",
+      "kind": "decided",
+      "choice": "The browser points (widths, colour schemes, controls) are left out, as is a hostile-data check of summary.md and check-setup, which gain only fixed words and numbers. The link_report carries library text and gets a hostile-data check. library_status keeps its shape and gets a check through the real protocol; no new tool, argument or error is added. The existing personal-data scan covers the published README.",
+      "reason": "standards/outputs/human_rendered.md, standards/outputs/agent.md, standards/outputs/own_tool.md and standards/outputs/published.md, applied to what this change adds.",
+      "affects": [
+        "AC-14",
+        "AC-20"
+      ]
+    },
+    {
+      "id": "D-13",
+      "point": "May a personal stored attachment with an unusable stored path still be matched to a file in the linked folder by name or title?",
+      "kind": "decided",
+      "choice": "Yes, as today, and it also gets its `stored_path_invalid` row. This is the same rule as the recommendation of D-2 for a missing file; if D-2 is answered differently, unusable paths follow that answer. The match only compares the last path component or the title with files already found in the linked folder, so the unusable path itself is still never looked up.",
+      "reason": "An unusable path and a missing file are the same case for the user: Zotero's own copy cannot be used. One rule for both keeps what maps today and still reports the path, as the issue asks.",
+      "affects": [
+        "AC-25"
+      ]
+    }
+  ],
+  "interface": [
+    {
+      "kind": "config",
+      "name": "linked_attachments (config file)",
+      "signature": "Optional string path in the JSON config; the key may be left out. Left out: no linked folder is walked or checked. Present: must exist, as today. Any other value keeps today's handling. In ProjectConfig the field keeps its position and becomes `Path | None`.",
+      "change": "changed"
+    },
+    {
+      "kind": "cli",
+      "name": "check-setup",
+      "signature": "Without linked_attachments in the config, no required row fails because of it. New optional row `pdf_attachments` in text and --json output (same row shape: name, ok, detail, required=false); detail gives the number of linked PDFs, stored PDFs, stored files missing on disk (personal library) and stored PDFs in group libraries.",
+      "change": "changed"
+    },
+    {
+      "kind": "file_format",
+      "name": "link_report.csv / link_report.jsonl",
+      "signature": "Same columns. New classification values `stored_file_missing` and `stored_path_invalid`; new path_kind value `stored`. link_basename is the stored file name for stored_file_missing, and the last path component for stored_path_invalid; zotero_path is the stored path unchanged.",
+      "change": "changed"
+    },
+    {
+      "kind": "file_format",
+      "name": "mapping_report.csv / mapping_report.jsonl",
+      "signature": "Same columns. New mapping_method value `zotero_storage_path` for a file found at <zotero_data_directory>/storage/<attachment key>/<file name>; source_path is that location.",
+      "change": "changed"
+    },
+    {
+      "kind": "file_format",
+      "name": "summary.md (dry-run)",
+      "signature": "'Link Problems' also lists counts for stored_file_missing and stored_path_invalid. A new line gives the number of stored PDFs not used because they are in group libraries, also when it is 0. The linked-attachments line says the folder is not configured when the setting is left out.",
+      "change": "changed"
+    }
+  ],
+  "change_level": {
+    "rung": 3,
+    "justification": "Existing functions are extended compatibly (optional setting, new report values), and the stored-path check and the attachment counts need small private helpers in existing modules. Changing function bodies alone is not enough, because the library type and the storage location are not available to the resolver today. No new module or dependency is needed."
+  },
+  "outputs": [
+    {
+      "name": "run reports",
+      "consumed_by": [
+        "human_rendered",
+        "own_tool"
+      ],
+      "detail": "summary.md, link_report, broken_report and mapping_report of a dry-run: read as Markdown text or in a spreadsheet, and mapping_report is read by convert-new and audit-library."
+    },
+    {
+      "name": "check-setup output",
+      "consumed_by": [
+        "human_rendered"
+      ],
+      "detail": "Plain text in a terminal; the same rows as JSON with --json."
+    },
+    {
+      "name": "library_status result",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Result of the existing MCP tool; same keys as before, but counts now include stored PDFs."
+    },
+    {
+      "name": "README",
+      "consumed_by": [
+        "human_rendered",
+        "published"
+      ],
+      "detail": "GitHub's Markdown, in the public repository."
+    }
+  ],
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "On an invented library with one linked and one stored PDF, both with matching metadata, `convert-new` publishes an index with both records, each under its own attachment key, and the stored record's source path is <zotero_data_directory>/storage/<key>/<file name>.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-2",
+      "statement": "With a config that has no `linked_attachments` and a library that holds only stored PDFs, `convert-new` exits 0 and indexes them under their own attachment keys.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-3",
+      "statement": "After a first `convert-new`, adding one stored PDF and running `convert-new` again converts only that one. An attachment that is already indexed from another path (for example, a linked file now stored by Zotero) is not converted again.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-4",
+      "statement": "With a config that has no `linked_attachments`, `dry-run` completes and its link_report lists a PDF attachment with an `attachments:` path as `missing_link`.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-5",
+      "statement": "When a stored attachment's own file exists and the linked folder holds a different PDF with the same file name, the only mapping row with that attachment key has the stored file as its source, and the linked copy is not mapped to that key.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-6",
+      "statement": "A personal stored attachment without its own file, but with exactly one same-named file in the linked folder, keeps its mapping row for that file with mapping_method `basename_fallback` and also gets a `stored_file_missing` row in link_report.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-7",
+      "statement": "When a stored PDF's file is not on disk, `convert-new` still converts the other PDFs, and link_report has one row for it with classification `stored_file_missing`, path_kind `stored`, its attachment key and its file name.",
+      "verified_by": "test",
+      "output": "run reports",
+      "check_with_example": "The link_report.csv rows and the summary.md text of a dry-run with one missing stored file, one unusable stored path and two group-library PDFs"
+    },
+    {
+      "id": "AC-8",
+      "statement": "A stored path that is not a single file name (containing `/` or `\\`, equal to `.` or `..`, empty, starting with a drive letter, or a network path) is never looked up on disk, also when a file exists at the place it would lead to, and gets a link_report row with classification `stored_path_invalid`. The result is the same on every operating system.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-9",
+      "statement": "summary.md shows the number of stored PDFs left out because they are in group libraries, also when it is 0, and the counts for `stored_file_missing` and `stored_path_invalid` under 'Link Problems'.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-10",
+      "statement": "A stored PDF of a group library with matching metadata and an existing file is not indexed by `convert-new`. It has no mapping row, even when the linked folder holds a file with the same name or a matching title.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-11",
+      "statement": "After `convert-new`, `audit-library` counts an indexed stored PDF as `current`, and after its file is deleted as `missing_source` and not as `current`.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-12",
+      "statement": "An indexed stored PDF whose record has no source hash and whose identity is verified is placed in the eligible group by the provenance reconversion plan, not in `identity_uncertain` because its path does not resolve.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-13",
+      "statement": "A stored PDF whose early text does not match its Zotero entry is in mapping_report as `possible_mismatch` or `mapped_unverified` and is not indexed. An empty stored PDF has an `empty_file` row with its attachment key in broken_report.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-14",
+      "statement": "Read back with a CSV and a JSON parser, the link_report rows of missing stored PDFs give the file name and title exactly as in the database, for values with markup and escape characters, a line break in the title, a very long word, non-ASCII text and text like a link, a mention or a command.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-15",
+      "statement": "With a valid config without `linked_attachments`, `check-setup` exits 0 and no row reports the setting as failed.",
+      "verified_by": "test",
+      "output": "check-setup output"
+    },
+    {
+      "id": "AC-16",
+      "statement": "`check-setup` prints one `pdf_attachments` row with the number of linked PDFs, stored PDFs, stored files missing on disk and stored PDFs in group libraries. The row is OK when the database could be read, also when files are missing. When it could not be read, the row says so and does not change the exit code.",
+      "verified_by": "test",
+      "output": "check-setup output",
+      "check_with_example": "The check-setup text for a library with 1 linked and 4 stored PDFs, of which 1 is missing on disk and 1 is in a group library, without linked_attachments in the config"
+    },
+    {
+      "id": "AC-17",
+      "statement": "A `reconvert-library` job started with a config without `linked_attachments` saves a config copy without that key, and the job loads and validates that copy without an error.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-18",
+      "statement": "`find-orphan-parents` does not offer an item as a candidate parent when its only PDF is a stored attachment whose file is missing.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-19",
+      "statement": "A configured `linked_attachments` folder that does not exist is still an error: `dry-run` stops with the missing path named, and `check-setup` has a failed required row `linked_attachments` and exits 1.",
+      "verified_by": "test",
+      "output": "check-setup output"
+    },
+    {
+      "id": "AC-20",
+      "statement": "Called through the MCP protocol on a library with one indexed stored PDF that is present and one whose file is gone, `library_status` returns `health.current` 1 and `health.missing_source` 1, with the same result keys as before.",
+      "verified_by": "test",
+      "output": "library_status result"
+    },
+    {
+      "id": "AC-21",
+      "statement": "The names, contents and modification times of all files under the Zotero data directory are the same before and after `dry-run`, `convert-new`, `audit-library` and `check-setup`, with the output folder outside that directory.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-22",
+      "statement": "The README says that PDFs stored by Zotero work without a plugin and that `linked_attachments` can be left out, and still names ZotMoov as the recommended setup for linked files. It no longer says that linked PDFs are required.",
+      "verified_by": "review",
+      "output": "README"
+    },
+    {
+      "id": "AC-23",
+      "statement": "On a real Zotero profile without plugins, a stored PDF is found by search after `convert-new`.",
+      "verified_by": "review",
+      "needs": [
+        {
+          "kind": "maintainer",
+          "detail": "Needs a real Zotero profile, which no factory run has. The maintainer adds a PDF to Zotero without plugins, runs convert-new and searches for a phrase from it."
+        }
+      ]
+    },
+    {
+      "id": "AC-24",
+      "statement": "When a stored attachment's own file exists and the linked folder holds a PDF with a different file name that resembles the item's title, and no other record matches that PDF, its mapping row is `orphan_pdf` without an attachment key.",
+      "verified_by": "test",
+      "output": "run reports"
+    },
+    {
+      "id": "AC-25",
+      "statement": "A personal stored attachment with an unusable stored path whose last component equals the name of exactly one file in the linked folder keeps its mapping row for that file with mapping_method `basename_fallback` and also gets a `stored_path_invalid` row in link_report.",
+      "verified_by": "test",
+      "output": "run reports"
+    }
+  ],
+  "edge_cases": [
+    "A stored file is a PDF by its Zotero content type but its name has no `.pdf` ending: it is used like any other stored PDF.",
+    "The attachment key itself is used as a folder name: a key that is not a single path component is treated like an unusable stored path.",
+    "The linked folder contains, or is, the Zotero data directory: each file is listed once.",
+    "Without `linked_attachments`, absolute paths to linked files are still used when readable, and network paths are never looked up.",
+    "A stored file exists but cannot be read: it appears in broken_report as `unreadable`, not as `stored_file_missing`.",
+    "Stored attachments in the trash, or whose parent is in the trash, are ignored, as for linked ones.",
+    "A stored PDF without a parent item goes through the same identity check and is normally unverified.",
+    "A stored HTML snapshot or EPUB gets no stored-PDF row and is not counted.",
+    "A database copy without a library table or library column: linked PDFs work as today, and stored ones are not used.",
+    "An indexed record of a stored group attachment from an earlier name match stays in the index; this change removes no records.",
+    "`linked_attachments` set to null stays a config error, as today."
+  ],
+  "affected_files": [
+    {
+      "path": "src/zotero_pdf_text/identity.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/mapper.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/zotero_db.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/library.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/config.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/provenance_reconvert.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/index_repair.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/reconversion.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/orphan_discovery.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/mcp_contract.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_stored_pdfs.py",
+      "change": "new"
+    },
+    {
+      "path": "tests/test_end_to_end.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_mapper.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_network_paths.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_zotero_db.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_library.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_config.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_check_setup.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_provenance_reconvert.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_index_repair.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_reconversion.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_orphan_discovery.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_mcp_protocol.py",
+      "change": "modified"
+    },
+    {
+      "path": "README.md",
+      "change": "modified"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/architecture.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/data-dictionary.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/operations.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/troubleshooting.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/advanced-setup.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/library-cleanup.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/mcp-tools.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "med",
+    "reason": "The change decides which PDFs are indexed and how the audit counts them, for every existing library. A mistake could index the wrong file under an attachment key or report false missing files, which is hard to notice. Zotero's data is only read, and the index can be rebuilt."
+  },
+  "size": "L",
+  "docs_to_update": [
+    "README.md",
+    "CHANGELOG.md",
+    "docs/architecture.md",
+    "docs/data-dictionary.md",
+    "docs/operations.md",
+    "docs/troubleshooting.md",
+    "docs/advanced-setup.md",
+    "docs/library-cleanup.md",
+    "docs/mcp-tools.md"
+  ]
+}
