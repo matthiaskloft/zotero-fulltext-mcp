@@ -49,7 +49,7 @@ invalidate locators; older extractions need reconversion for measured pages. See
 3. **Z7 — stored PDFs in place:** index the PDFs in Zotero's own storage folder, read-only, with
    per-attachment coverage reporting, so a fresh Zotero install works without moving files.
    A better ranker cannot help with papers that never reach the index. Z7 opens the
-   onboarding track (O1, O2): a plain Zotero install should reach a working server in a few commands.
+   onboarding track (O1, O3): a plain Zotero install should reach a working server in a few commands.
 
 Chunker prototypes can proceed now on frozen Markdown. Promote production extraction/chunking
 defaults only after reviewed extraction evidence and downstream held-out retrieval checks.
@@ -114,7 +114,6 @@ bridge. Z7 (#289, Zotero track) comes first: papers that never reach the index c
 
 - #293 O1: `init` detects the Zotero data directory and one command checks, converts, indexes and
   registers the client; needs Z7.
-- #294 O2: PyPI releases for a one-command install; needs the hash-pinned build (#259).
 - #310 O3: citation keys and BibTeX export without Better BibTeX, through Zotero's local API
   export; key lookup and export find nothing on a plain install today.
 
@@ -127,6 +126,9 @@ stays distinct from transcription repair (E3).
 - #289 Z7: index PDFs in Zotero's own storage folder, read-only, with coverage reporting; unblocks
   onboarding.
 - #311 Z8: stored PDFs in group libraries, where linked files are not supported; needs Z7.
+- #319 Check support for Zotero 11.0: a new major, so it starts the grace period for the majors it
+  pushes out of the read and write windows.
+- #318 Check support for Zotero 10.0.11.
 - #298 Check support for Zotero 10.0.10.
 - #228 Z6: annotations embedded in the PDF file itself; idea.
 - #231 M8: remove the debug-bridge fallbacks; not before Zotero 9 leaves the write window, which
@@ -167,7 +169,7 @@ Files the reader owns beside the index that never touch Zotero.
 Release checks across the pipeline, run by an agent client against the real MCP server.
 Feature-specific validation stays with its feature's track.
 
-- #259 W8: hash-pin the release build's dependencies; blocks PyPI (O2).
+- #259 W8: hash-pin the release build's dependencies; PyPI is now the README's main install path.
 - #209 W1 follow-ups umbrella for W2-W6.
 - #222 W2: stronger absent-paper check.
 - #224 W4: Codex CLI driver.
