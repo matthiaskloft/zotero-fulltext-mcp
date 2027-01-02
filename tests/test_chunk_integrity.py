@@ -82,14 +82,14 @@ def _judged(qtype, number, query="gauges"):
 class CoverageTests(unittest.TestCase):
     # GH-338 AC-4
     def test_coverage_counts_overlap_and_gaps_per_paper_position(self):
-        records = [_record("abcdefghij"), _record("klmnopqrst", number=0)]
+        records = [_record("abcdefghij", number=2), _record("klmno")]  # KEY2 before KEY1
         plain, overlapped = _integrity(records, "chars:5:0", "chars:6:2")
         self.assertEqual(
             plain["papers"][0],
             {"paper": 1, "chunks": 2, "covered": 1.0, "duplicated": 0.0, "missing_chars": 0,
              "offsets_match": 2, "hashes_match": 2},
         )
-        self.assertEqual([p["paper"] for p in plain["papers"]], [1, 2])  # file order, not key order
+        self.assertEqual([(p["paper"], p["chunks"]) for p in plain["papers"]], [(1, 2), (2, 1)])  # file order
         # windows 0-6 and 4-10 share two of ten characters
         self.assertEqual((overlapped["papers"][0]["covered"], overlapped["papers"][0]["duplicated"]), (1.0, 0.2))
 
