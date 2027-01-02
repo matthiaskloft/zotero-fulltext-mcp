@@ -42,7 +42,7 @@ class ImageOcrSettings:
 class ProjectConfig:
     zotero_root: Path
     zotero_data_directory: Path
-    linked_attachments: Path
+    linked_attachments: Path | None  # None: no linked folder; only stored and absolute-path PDFs
     output_root: Path
     early_pages: int = 3
     max_page_chars: int = 12000
@@ -60,7 +60,7 @@ def load_config(path: Path) -> ProjectConfig:
     return ProjectConfig(
         zotero_root=Path(data["zotero_root"]),
         zotero_data_directory=Path(data["zotero_data_directory"]),
-        linked_attachments=Path(data["linked_attachments"]),
+        linked_attachments=Path(data["linked_attachments"]) if "linked_attachments" in data else None,
         output_root=Path(data["output_root"]),
         early_pages=int(data.get("early_pages", 3)),
         max_page_chars=int(data.get("max_page_chars", 12000)),
@@ -117,6 +117,6 @@ def validate_config(config: ProjectConfig) -> None:
         "linked_attachments": config.linked_attachments,
         "zotero.sqlite": config.zotero_sqlite,
     }
-    missing = [f"{name}: {path}" for name, path in checks.items() if not path.exists()]
+    missing = [f"{name}: {path}" for name, path in checks.items() if path is not None and not path.exists()]
     if missing:
         raise FileNotFoundError("Missing required paths:\n" + "\n".join(missing))

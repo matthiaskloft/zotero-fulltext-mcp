@@ -10,7 +10,9 @@
   folder (Dropbox, Nextcloud, OneDrive, etc.).** `zotero.sqlite` is a live,
   actively-written database; syncing it as a plain file has been observed to
   produce sync-conflict corruption.
-- `linked_attachments` is the source of truth for linked PDF files.
+- PDFs that Zotero stores itself are read in place from `<zotero_data_directory>/storage`
+  (personal library only) and are never moved or changed.
+- `linked_attachments` (optional) is the source of truth for linked PDF files.
   These can be kept in a separate cloud-synced folder. Configure Zotero's Linked
   Attachment Base Directory on each machine and let sync finish before accessing files.
   Zotero's own file sync does not transfer linked PDFs.
@@ -54,8 +56,9 @@ and `--overlap-chars`.
 
 ## Data Flow
 
-1. `dry-run` snapshots `zotero.sqlite`, reads Zotero attachment metadata, scans
-   linked PDFs, and writes mapping reports.
+1. `dry-run` snapshots `zotero.sqlite`, reads Zotero attachment metadata, scans the
+   linked folder, looks up each stored attachment's file in `storage` (that folder is not
+   walked), and writes mapping reports.
 2. `convert-verified` converts `mapped_verified` PDFs to Markdown with YAML
    front matter.
 3. `rebuild-index` reads a conversion manifest (or snapshots an existing JSONL sidecar) and

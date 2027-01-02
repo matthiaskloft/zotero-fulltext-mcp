@@ -16,7 +16,7 @@ and *what order to run them in*, not the flags.
 After a uv tool or pipx install, `zotero-pdf-text <command>` replaces
 `& $python -m zotero_pdf_text <command>`.
 
-`dry-run`'s `mapping_report.csv` classifies every linked PDF and gives every cleanup step below its
+`dry-run`'s `mapping_report.csv` classifies every linked and stored PDF and gives every cleanup step below its
 input. Three classifications are the ones worth acting on before converting anything:
 
 - `mapped_unverified` / `possible_mismatch` — the PDF is linked to a Zotero item, but the mapper
@@ -26,11 +26,13 @@ input. Three classifications are the ones worth acting on before converting anyt
 - Two `mapped_verified` (or better) rows sharing the same `zotero_parent_key` — a duplicate
   attachment, not a mapping problem.
 
-Zotero links that point at no file are listed in the same run's `link_report.csv`. The rows are
-`missing_link` (the file is gone from the linked-attachment folder) or `foreign_path` (a path on
-another machine or outside the configured folder). See the
-[data dictionary](data-dictionary.md#link-report). No command repairs them yet; relink them in
-Zotero by hand.
+Zotero attachments with no usable file are listed in the same run's `link_report.csv`. The rows are
+`missing_link` (the file is gone from the linked-attachment folder, or no folder is configured),
+`foreign_path` (a path on another machine or outside the configured folder), `stored_file_missing`
+(a stored PDF that is not in Zotero's storage folder, for example not yet downloaded) or
+`stored_path_invalid` (a stored path that is not a single file name). See the
+[data dictionary](data-dictionary.md#link-report). No command repairs them yet; download, relink
+or re-attach the file in Zotero by hand.
 
 Files that cannot serve as a paper are listed in `broken_report.csv`: `unreadable` (reading
 failed, for example a locked file or a cloud placeholder), `empty_file`, or `not_a_pdf` (a `.pdf`

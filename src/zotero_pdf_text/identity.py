@@ -291,7 +291,32 @@ def extract_dois(text: str) -> list[str]:
     return sorted(doi for doi in found if doi)
 
 
-def resolve_attachment_paths(zotero_path: str | None, linked_root: Path) -> list[Path]:
+STORAGE_PREFIX = "storage:"  # a file Zotero keeps in its own storage folder
+
+
+def _is_single_component(name: str) -> bool:
+    # Decided from the string with both separators, so every OS gives the same answer.
+    return name not in ("", ".", "..") and "/" not in name and "\\" not in name and not re.match(r"[A-Za-z]:", name)
+
+
+def stored_file_name(zotero_path: str, attachment_key: str) -> str | None:
+    """The file name of a ``storage:`` path, or None when it must not be looked up.
+
+    Both the name and the attachment key become one path component each below the storage folder,
+    so anything that could lead elsewhere is refused.
+    """
+    name = zotero_path.removeprefix(STORAGE_PREFIX)
+    return name if _is_single_component(name) and _is_single_component(attachment_key) else None
+
+
+def resolve_attachment_paths(
+    zotero_path: str | None,
+    linked_root: Path | None,
+    *,
+    data_directory: Path | None = None,
+    attachment_key: str = "",
+    library_type: str | None = None,
+) -> list[Path]:
     """Resolve a Zotero attachment's raw stored `path` to the filesystem location(s) it names.
 
     Shared by `mapper.py` (matching PDFs found on disk to Zotero attachment rows) and
@@ -300,12 +325,24 @@ def resolve_attachment_paths(zotero_path: str | None, linked_root: Path) -> list
     against `linked_root`, i.e. `config.linked_attachments`) and absolute paths. `zotero_path`
     reflects whatever OS Zotero itself ran on when the attachment was linked, not the OS this tool
     happens to run on -- both a Windows drive-letter path and a POSIX absolute path are recognized
-    regardless of the current platform. Returns an empty list for `storage:`-relative paths,
-    network paths outside `linked_root` (see `is_network_path`), or anything else this tool does
-    not attempt to resolve on disk.
+    regardless of the current platform.
+
+    A ``storage:`` path resolves to ``<data_directory>/storage/<attachment_key>/<file name>``, only
+    for the personal library (``library_type`` ``"user"``) and only when `data_directory` is given.
+
+    Returns an empty list for ``attachments:`` paths without a `linked_root`, network paths
+    outside `linked_root` (see `is_network_path`), or anything else this tool does not attempt to
+    resolve on disk.
     """
     zotero_path = zotero_path or ""
+    if zotero_path.startswith(STORAGE_PREFIX):
+        name = stored_file_name(zotero_path, attachment_key)
+        if data_directory is None or library_type != "user" or name is None:
+            return []
+        return [data_directory / "storage" / attachment_key / name]
     if zotero_path.startswith("attachments:"):
+        if linked_root is None:
+            return []
         relative = zotero_path.split(":", 1)[1].replace("/", os.sep).replace("\\", os.sep)
         # An anchored `relative` replaces linked_root in the join, so check the joined path.
         path = linked_root / relative
@@ -313,7 +350,7 @@ def resolve_attachment_paths(zotero_path: str | None, linked_root: Path) -> list
         path = Path(zotero_path)
     else:
         return []
-    if is_network_path(str(path)) and not is_within(path, linked_root):
+    if is_network_path(str(path)) and (linked_root is None or not is_within(path, linked_root)):
         return []
     return [path]
 

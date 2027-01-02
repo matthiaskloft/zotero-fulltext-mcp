@@ -47,7 +47,7 @@ from .artifacts import (
     write_jsonl_from_existing,
     write_jsonl_from_manifest_keeping_current,
 )
-from .config import load_config, resolve_config_path, validate_config
+from .config import ProjectConfig, load_config, resolve_config_path, validate_config
 from .converter import convert_sample, convert_verified, default_worker_count
 from .fts import (
     ChunkNotFoundError,
@@ -66,7 +66,7 @@ from .fts import (
     search_reference_scope,
 )
 from .ingestion import dry_run_ingest, ingest_approved
-from .zotero_db import SnapshotUnsafeError, SnapshotUnstableError, snapshot_for_reading
+from .zotero_db import SnapshotUnsafeError, SnapshotUnstableError, load_attachment_records, snapshot_for_reading
 from .zotero_metadata import with_zotero_metadata
 from .indexer import load_indexed_keys
 from .library import (
@@ -87,7 +87,7 @@ from .install_health import (
 from .lock import PipelineLockedError, pipeline_write_lock
 from .output_status import output_status
 from . import index_repair, provenance_reconvert
-from .mapper import run_dry_run
+from .mapper import count_pdf_attachments, run_dry_run
 from .pdf_probe import PdfProbeUnavailableError
 from .mcp_contract import (
     ANNOTATION_MCP_TOOL_NAMES,
@@ -246,7 +246,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail if the mcp extra isn't installed. Informational-only by default.",
     )
     check_setup.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
-    dry_run = subparsers.add_parser("dry-run", help="Map Zotero metadata to linked PDFs without conversion.")
+    dry_run = subparsers.add_parser("dry-run", help="Map Zotero metadata to linked and stored PDFs without conversion.")
     dry_run.add_argument("--config", type=Path, default=resolve_config_path(), help="Path to project config JSON. Default: resolved for this machine.")
     sample = subparsers.add_parser("convert-sample", help="Convert a small mapped_verified PDF sample to Markdown.")
     sample.add_argument("--config", type=Path, default=resolve_config_path(), help="Path to project config JSON. Default: resolved for this machine.")
@@ -2948,9 +2948,11 @@ def run_setup_checks(config_path: Path, *, require_mcp: bool = False) -> list[Se
         ("linked_attachments", config.linked_attachments),
         ("zotero.sqlite", config.zotero_sqlite),
     ):
-        results.append(SetupCheckResult(name, path.exists(), str(path), required=True))
+        if path is not None:  # linked_attachments may be left out
+            results.append(SetupCheckResult(name, path.exists(), str(path), required=True))
     if config.zotero_sqlite.is_file():
         results.append(_check_zotero_version(config.zotero_sqlite))
+        results.append(_check_pdf_attachments(config))
     from .zotero_local_api import probe as probe_local_api
 
     caps = probe_local_api()
@@ -2992,6 +2994,24 @@ def run_setup_checks(config_path: Path, *, require_mcp: bool = False) -> list[Se
 
 
 _EXTRA_MODULES = (("mcp", "mcp"), ("zotero-write", "pyzotero"))
+
+
+def _check_pdf_attachments(config: ProjectConfig) -> SetupCheckResult:
+    """Count linked and stored PDFs; missing files are normal with download-as-needed, not a fault."""
+    try:
+        with snapshot_for_reading(config.zotero_sqlite) as snapshot:
+            records = load_attachment_records(snapshot)
+    except (SnapshotUnsafeError, SnapshotUnstableError, OSError, sqlite3.DatabaseError) as exc:
+        return SetupCheckResult(
+            "pdf_attachments", False, f"could not read: {type(exc).__name__}: {exc}", required=False
+        )
+    counts = count_pdf_attachments(records, config.zotero_data_directory)
+    detail = (
+        f"linked PDFs: {counts['linked']}; stored PDFs: {counts['stored']}; "
+        f"stored files missing on disk (personal library): {counts['stored_missing']}; "
+        f"stored PDFs in group libraries (not indexed): {counts['stored_group']}"
+    )
+    return SetupCheckResult("pdf_attachments", True, detail, required=False)
 
 
 def _check_zotero_version(zotero_sqlite: Path) -> SetupCheckResult:

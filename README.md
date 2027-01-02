@@ -8,8 +8,8 @@
 ![zotero-fulltext-mcp: local full-text search for a Zotero library](docs/assets/zotero-fulltext-mcp-social-preview.svg)
 
 Search and read the full text of your Zotero papers from an AI assistant. This project
-converts linked PDFs to Markdown and builds a local search index, available through an
-MCP server for clients such as Claude Code and Codex.
+converts your PDFs, stored by Zotero or linked, to Markdown and builds a local search index,
+available through an MCP server for clients such as Claude Code and Codex.
 
 ## What you can do
 
@@ -25,7 +25,7 @@ MCP server for clients such as Claude Code and Codex.
   integration enabled and Zotero running.
 - **Add papers by DOI and attach PDFs** through explicit CLI commands, using Zotero's PDF
   lookup, a direct PDF URL, or a local file with the recommended ZotMoov setup.
-- **Keep a readable Markdown library** with extracted images, add newly linked PDFs to the
+- **Keep a readable Markdown library** with extracted images, add new PDFs to the
   index, and check for missing or outdated conversions.
 - **Search locally with Zotero closed** once the index is built. Your MCP client can give an
   assistant access to retrieved text without uploading the whole library.
@@ -44,9 +44,16 @@ Supported Zotero releases: 7.0 through 10.0.9; see the
 [compatibility matrix](docs/zotero-compatibility.md) for what is schema-verified and live-tested.
 `check-setup` and `library_status` report which Zotero last opened your database.
 
-Use a **personal Zotero library with linked PDF attachments**, managed by ZotMoov, plus
-Better BibTeX and Zotero's local API. This gives you an everyday workflow for adding papers,
-organizing PDFs, searching their text, and exporting citations.
+**PDFs stored by Zotero work without a plugin.** That is Zotero's default: the files sit in the
+`storage` folder of your data directory, are read there and are never moved or changed. You can
+then leave `linked_attachments` out of the config. Only stored PDFs of your personal library are
+indexed, not those of group libraries; a file that Zotero has not downloaded to this computer is
+reported as missing.
+
+**For linked files, the recommended setup** is a personal Zotero library with linked PDF
+attachments, managed by ZotMoov, plus Better BibTeX and Zotero's local API. This gives you an
+everyday workflow for adding papers, organizing PDFs in your own folder, searching their text,
+and exporting citations. Linked and stored PDFs are indexed side by side.
 
 1. **Install [ZotMoov](https://github.com/wileyyugioh/zotmoov/releases/latest).** In its settings,
    set **Directory to Move Files To** to a dedicated PDF folder, choose **Move** as the file
@@ -110,8 +117,8 @@ For multiple computers, use this split:
 Linked files are not supported in group libraries or Zotero's mobile apps; see
 [Zotero's linked-file documentation](https://www.zotero.org/support/attaching_files#linked_files).
 
-ZotMoov and Better BibTeX are recommended for this workflow. If you already have linked PDFs
-and only want conversion and search, those plugins are optional.
+ZotMoov and Better BibTeX are recommended for this workflow. If you only want conversion and
+search, of stored or linked PDFs, those plugins are optional.
 
 ## Install
 
@@ -174,9 +181,10 @@ testing with `uv`, see [Developer setup](docs/dev-test-setup.md).
 ## Configure
 
 Create a workspace folder for this project's data and save a `config.json` there.
-Start with the four required paths below, or use the [full example](config.example.json).
-Replace the examples with **absolute paths** on your computer; create the workspace and linked
-PDF folders before continuing.
+Start with the paths below, or use the [full example](config.example.json). Three are required;
+leave out `linked_attachments` if you have no linked files. Replace the examples with
+**absolute paths** on your computer; create the workspace folder, and the linked PDF folder if
+you name one, before continuing.
 
 ```json
 {
@@ -191,7 +199,7 @@ PDF folders before continuing.
 | --- | --- |
 | `zotero_root` | The workspace folder you created for this project's data. |
 | `zotero_data_directory` | Zotero's actual data directory, containing `zotero.sqlite`. Find it in Zotero's advanced settings. |
-| `linked_attachments` | The PDF folder configured in ZotMoov and as Zotero's Linked Attachment Base Directory. |
+| `linked_attachments` | Optional. The PDF folder configured in ZotMoov and as Zotero's Linked Attachment Base Directory. A folder named here must exist. |
 | `output_root` | A separate folder for converted Markdown, images, reports, and the index. |
 
 On macOS/Linux, use paths such as `/home/you/ZoteroFullText` instead. Keep your real config
@@ -219,8 +227,8 @@ In bash, set `config=/path/to/config.json` and use
 `check-setup` checks paths and installed dependencies. `dry-run` writes a mapping report
 without converting PDFs or changing Zotero. Inspect its summary; if it reports unmatched
 PDFs or uncertain matches, follow [Library cleanup](docs/library-cleanup.md).
-`convert-new` converts newly linked, verified PDFs and publishes the search index.
-The first conversion can take a while; later runs add newly linked papers.
+`convert-new` converts new, verified PDFs, stored or linked, and publishes the search index.
+The first conversion can take a while; later runs add new papers.
 
 Converted papers live under `output_root/library/`; reports are under `output_root/runs/`.
 Repair, reconversion and timeout-retry commands stage in run folders, then publish accepted
@@ -323,7 +331,7 @@ prove a paper is absent from Zotero. Ask the assistant to check `library_status`
 or freshness matters. The [MCP tool reference](docs/mcp-tools.md) explains retrieval,
 source locators, citation handling, and guidance for agents.
 
-After adding PDFs in Zotero and letting ZotMoov finish moving them, update the index:
+After adding PDFs in Zotero (and, with ZotMoov, letting it finish moving them), update the index:
 
 ```powershell
 zotero-pdf-text convert-new --config $config
