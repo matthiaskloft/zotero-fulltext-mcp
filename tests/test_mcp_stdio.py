@@ -329,12 +329,14 @@ class DamagedIndexStdioTests(unittest.TestCase):
         (search, status), stderr = self._session(body)
 
         self.assertIn("rebuild-index", _message(search, "index_unavailable"))
-        # The schema check passes, so there is no startup line.
-        self.assertEqual(stderr, "")
+        # The schema check passes, but the startup check also reads the search table.
+        line = self._startup_line(stderr)
+        self.assertEqual(line["code"], "index_unavailable")
+        self.assertEqual(line["message"], _message(search, "index_unavailable"))
         # library_status reads no table the search needs, so it answers no error here.
         self.assertFalse(status.is_error, status.content)
         self.assertNotIn(self.root.parent.name, str(status.content))
-        self._assert_redacted([_error_text(search)], pointer_values)
+        self._assert_redacted([_error_text(search), stderr], pointer_values)
 
     # GH-308 AC-8
     def test_hostile_pointer_values_reach_neither_errors_nor_the_startup_line(self):

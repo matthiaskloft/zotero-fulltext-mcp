@@ -18,8 +18,7 @@ All notable changes to this project are documented here. Format loosely follows
   model and effort. The absent-paper check also accepts "doesn't have". Development-side only.
 - The MCP server no longer exits at startup when the index is damaged. It stays connected,
   writes one line to stderr when its startup check finds an index problem (also when no index is
-  published), and tool
-  calls answer an error that names the cause and a repair that works (#308).
+  published), and tool calls answer an error that names the cause and a repair that works (#308).
 - A version folder that lost only `index.sqlite` now answers `database_unavailable` instead of
   reporting an invalid pointer. The invalid-pointer error names the `rebuild-index --from-jsonl`
   repair, and `index_unavailable` names `rebuild-index`.

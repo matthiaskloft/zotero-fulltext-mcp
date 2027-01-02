@@ -310,9 +310,9 @@ tool list and therefore uses the MCP client's ordinary unknown-tool behavior.
 A damaged or missing index does not stop the server. Every tool that needs the index answers one
 of the codes below until the index is repaired; no restart is needed. At startup the server also
 writes one line with the same code and message to stderr
-(`{"ok": false, "error": {"code": ..., "message": ...}}`). The startup check opens the database
-and checks its schema but runs no search, so damage that only shows while the database is read
-(`index_unavailable`) may give no startup line:
+(`{"ok": false, "error": {"code": ..., "message": ...}}`). The startup check opens the database,
+checks its schema and looks one word up. It does not read the whole database, so damage elsewhere
+in it shows only when a tool reads that part (`index_unavailable`):
 
 | Code | State | Repair the message names |
 |---|---|---|

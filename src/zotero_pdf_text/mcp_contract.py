@@ -11,6 +11,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, NotRequired, cast
@@ -2610,10 +2611,17 @@ def _damaged_index_error(exc: ArtifactError) -> PublicMcpError:
 def index_problem(db_path: Path) -> PublicMcpError | None:
     """Return the error a search would answer for the index's current state, or None.
 
-    Opens the published database read-only and checks its schema; never raises.
+    Opens the published database read-only, checks its schema and looks one word up in the table
+    every search reads; never raises. The schema check reads only table names and columns, so it
+    misses damaged search data.
     """
+
+    def probe() -> None:
+        with closing(connect_readonly(_resolve_request_db(db_path))) as con:
+            con.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'a' LIMIT 1").fetchone()
+
     try:
-        _public_call(lambda: connect_readonly(_resolve_request_db(db_path)).close())
+        _public_call(probe)
     except PublicMcpError as exc:
         return exc
     return None
