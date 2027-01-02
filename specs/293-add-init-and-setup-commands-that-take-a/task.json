@@ -1,0 +1,541 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 293,
+  "title": "Add init and setup commands that take a plain Zotero install to a registered MCP server",
+  "problem": "A new user has to find Zotero's data directory, write a JSON config by hand and run four commands with long paths before an assistant can search anything. Since stored PDFs are indexed without a plugin, nothing in a plain Zotero install still needs these manual steps. They are where first-time users give up or point the tool at the wrong folder.",
+  "non_goals": [
+    "Editing the Codex config: its block is printed, as `install-mcp` does today.",
+    "Installing the package (#294).",
+    "Citation export (#310), annotations, or any write to Zotero.",
+    "Installing or changing Zotero or its settings; Zotero's profile files are only read.",
+    "Running conversion in the background.",
+    "Switching on optional server features.",
+    "Changing the order in which config files are looked up, or what `convert-new`, `check-setup` and `install-mcp` do and print.",
+    "Replacing or repairing an existing client registration."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "A Zotero profile names a custom data directory that does not exist or holds no `zotero.sqlite`. Is `~/Zotero` used instead for that profile?",
+      "kind": "needs_human",
+      "why_it_matters": "An old `~/Zotero` left behind after a move would be indexed without notice, for example while the real folder is on a disconnected drive.",
+      "options": [
+        "No: list the unusable folder; if no other data directory is found, write nothing and name `--zotero-data-dir`",
+        "Yes: fall back to `~/Zotero` if it holds `zotero.sqlite`, and say so"
+      ],
+      "recommendation": "No: list the unusable folder; if no other data directory is found, write nothing and name `--zotero-data-dir`",
+      "affects": [
+        "zotero-pdf-text init",
+        "zotero-pdf-text setup",
+        "AC-2",
+        "AC-3"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "Which config file do `init` and `setup` use, and so what does \"no config\" mean?",
+      "kind": "needs_human",
+      "why_it_matters": "The other commands look at `ZOTERO_PDF_TEXT_CONFIG` and the current folder. With the workspace only, a user whose config lies elsewhere gets a second workspace; with the lookup, the result depends on the current folder.",
+      "options": [
+        "Only `<workspace>/config.json`; if `ZOTERO_PDF_TEXT_CONFIG` names another file, print a note and go on",
+        "The normal lookup first, then `<workspace>/config.json`",
+        "Only `<workspace>/config.json`, plus a `--config PATH` option to name an existing one"
+      ],
+      "recommendation": "Only `<workspace>/config.json`; if `ZOTERO_PDF_TEXT_CONFIG` names another file, print a note and go on",
+      "affects": [
+        "zotero-pdf-text init",
+        "zotero-pdf-text setup",
+        "AC-4",
+        "AC-6",
+        "AC-7",
+        "AC-9",
+        "AC-20"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "Do the new commands take options beyond the three the issue names?",
+      "kind": "needs_human",
+      "why_it_matters": "Every option is a public name to keep. Without them a user who needs another worker count, timeout or server name uses the single commands.",
+      "options": [
+        "Only the named ones: `--workspace` and `--zotero-data-dir` for both, `--no-register` for `setup`",
+        "Also `--workers` and `--timeout-seconds` for `setup`",
+        "Also `--workers`, `--timeout-seconds` and `--server-name` for `setup`"
+      ],
+      "recommendation": "Only the named ones: `--workspace` and `--zotero-data-dir` for both, `--no-register` for `setup`",
+      "affects": [
+        "zotero-pdf-text init",
+        "zotero-pdf-text setup"
+      ]
+    },
+    {
+      "id": "D-4",
+      "point": "What is the exit code of `setup` when a differing registration was left unchanged, and when no PDF can be indexed?",
+      "kind": "needs_human",
+      "why_it_matters": "Scripts and agents read the exit code. In the first case the index is ready but the client uses something else; in the second nothing works yet.",
+      "options": [
+        "0 for a differing registration, 1 when no PDF can be indexed",
+        "1 in both cases",
+        "0 in both cases"
+      ],
+      "recommendation": "0 for a differing registration, 1 when no PDF can be indexed",
+      "affects": [
+        "zotero-pdf-text setup",
+        "AC-13",
+        "AC-16"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "Which file is \"the full report\" whose path the summary gives?",
+      "kind": "needs_human",
+      "why_it_matters": "No single file covers both mapping and conversion today: the dry-run folder explains unmatched and missing PDFs, the conversion manifest the failed ones. A combined file would be a new format.",
+      "options": [
+        "The existing `summary.md` of this run's dry-run folder, and also the conversion `manifest.csv` when a conversion failed",
+        "A new combined report file written by `setup`"
+      ],
+      "recommendation": "The existing `summary.md` of this run's dry-run folder, and also the conversion `manifest.csv` when a conversion failed",
+      "affects": [
+        "zotero-pdf-text setup",
+        "AC-16",
+        "AC-17"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "Where do the config and the converted text go by default?",
+      "kind": "needs_human",
+      "why_it_matters": "It fixes the folder that the docs, the registration and every later command refer to.",
+      "options": [
+        "`~/ZoteroFullText`, with `config.json` and `converted_text/` in it",
+        "A folder inside Zotero's data directory"
+      ],
+      "recommendation": "`~/ZoteroFullText`, with `config.json` and `converted_text/` in it",
+      "chosen": "`~/ZoteroFullText`, with `config.json` and `converted_text/` in it",
+      "source": "issue",
+      "issue_sentence": "Default workspace: `~/ZoteroFullText`, with `config.json` and `converted_text/` in it.",
+      "affects": [
+        "zotero-pdf-text init",
+        "zotero-pdf-text setup",
+        "AC-4",
+        "AC-8",
+        "AC-9"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "Does `setup` ask before it registers Claude Code?",
+      "kind": "needs_human",
+      "why_it_matters": "It changes the user's client configuration without a prompt.",
+      "options": [
+        "No second question",
+        "Ask for confirmation first"
+      ],
+      "recommendation": "No second question",
+      "chosen": "No second question",
+      "source": "issue",
+      "issue_sentence": "`setup` registers Claude Code without a second question, because the command says it will.",
+      "affects": [
+        "zotero-pdf-text setup",
+        "AC-9"
+      ]
+    },
+    {
+      "id": "D-8",
+      "point": "What does `setup` do with an existing registration of the same name?",
+      "kind": "needs_human",
+      "why_it_matters": "`install-mcp --apply` replaces a changed entry, so reusing it directly would drop flags the user had switched on.",
+      "options": [
+        "Never replace it, only add a missing one",
+        "Replace it like `install-mcp --apply`"
+      ],
+      "recommendation": "Never replace it, only add a missing one",
+      "chosen": "Never replace it, only add a missing one",
+      "source": "issue",
+      "issue_sentence": "It only adds a missing registration and never replaces one, because `install-mcp --apply` would drop optional flags the user had switched on.",
+      "affects": [
+        "zotero-pdf-text setup",
+        "AC-12",
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-9",
+      "point": "How an existing registration is compared and what is printed when it differs.",
+      "kind": "decided",
+      "choice": "The user-scope entry named `zotero-fulltext` is read as `install-mcp --apply` reads it. Only the server command and the values of `--db` and `--config` are compared, as normalised paths; a missing value or a non-stdio entry counts as different. Other arguments and the environment are ignored when comparing. The printed `install-mcp --config <path> --apply` command comes with a note that optional flags must be added again. Environment values are never printed.",
+      "reason": "The issue names these three values and wants optional flags kept. The note follows from its reason for never replacing an entry. Environment values can hold secrets.",
+      "affects": [
+        "zotero-pdf-text setup",
+        "AC-12",
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-10",
+      "point": "Which command continues after a failed step.",
+      "kind": "decided",
+      "choice": "The same `setup` command with its options filled in, because every step can be repeated. A repair command that the failed step itself prints is shown too.",
+      "reason": "The issue asks for the command to continue, and a second `setup` converts only what is missing.",
+      "affects": [
+        "zotero-pdf-text setup",
+        "AC-15"
+      ]
+    },
+    {
+      "id": "D-11",
+      "point": "How the summary counts PDFs.",
+      "kind": "decided",
+      "choice": "Each PDF is counted once. One with a record in the published index counts as indexed, whatever the reports say. Every other PDF attachment in Zotero, and every PDF in the linked folder without a Zotero item, is left out under one plain-language reason from the existing classifications: identity not confirmed, no matching Zotero item, file missing or its link unusable, damaged or empty file, group library, conversion failed. The remainder is shown as other. Reasons with zero PDFs are not printed.",
+      "reason": "The reports overlap (an empty file is in both the mapping and the broken report), so adding up their rows would count a PDF twice.",
+      "affects": [
+        "AC-16",
+        "AC-17"
+      ]
+    },
+    {
+      "id": "D-12",
+      "point": "How the code is arranged.",
+      "kind": "decided",
+      "choice": "A new module `zotero_profile.py` reads `profiles.ini` and `prefs.js`, finds the data directories and builds the config. The two commands live in `cli.py` and call the functions behind `check-setup`, `convert-new` and `install-mcp`. The body of `convert-new` becomes a function that returns the run folders and the index information. The building of the registration is split from printing and applying it. The output and exit codes of the three existing commands stay as they are.",
+      "reason": "The issue asks for the same functions and for moving the body of `convert-new`. Reading Zotero's profile is a separate job that is best tested alone.",
+      "affects": []
+    },
+    {
+      "id": "D-13",
+      "point": "How an index without records is handled.",
+      "kind": "decided",
+      "choice": "`setup` counts the records of the published index after conversion and stops before registration when there are none, also when `convert-new` published an empty index because every conversion failed. `convert-new` itself does not change.",
+      "reason": "The issue says that the client is not registered when no PDF can be indexed, and changing `convert-new` is outside it.",
+      "affects": [
+        "AC-16"
+      ]
+    },
+    {
+      "id": "D-14",
+      "point": "Which linked attachment base directory is written when several profiles use the same data directory, or `--zotero-data-dir` names one.",
+      "kind": "decided",
+      "choice": "The base directory of the profiles whose data directory is the chosen one. If they name different existing folders, or no profile uses the directory, `linked_attachments` is left out and the output says so.",
+      "reason": "The issue allows the key only if Zotero has such a folder, and a guess could walk an unrelated folder.",
+      "affects": [
+        "AC-5"
+      ]
+    },
+    {
+      "id": "D-15",
+      "point": "Placement of the README sections.",
+      "kind": "decided",
+      "choice": "\"Quick start (plain Zotero)\" is the first `##` section after the title and introduction and contains its own install command. \"Recommended Zotero setup\" becomes the later section \"Setup with plugins\" and keeps its content. The manual sections Install, Configure, Build the index and Connect your assistant stay, described as the step-by-step way.",
+      "reason": "The issue says that the README starts with the quick start and that the plugin setup is its own section. No file links to the renamed heading.",
+      "affects": [
+        "AC-21",
+        "AC-22"
+      ]
+    },
+    {
+      "id": "D-16",
+      "point": "Default criteria for output kinds that do not apply.",
+      "kind": "decided",
+      "choice": "No criteria for window widths, colour schemes or controls. Hostile sample data is used for paths only.",
+      "reason": "`standards/outputs/human_rendered.md`: the output is terminal text and static Markdown laid out by GitHub and PyPI. The summary shows counts and paths, never titles or other text from the library.",
+      "affects": [
+        "AC-4",
+        "AC-17"
+      ]
+    },
+    {
+      "id": "D-17",
+      "point": "Where the default workspace and `--workspace` are tested.",
+      "kind": "decided",
+      "choice": "AC-9 runs `setup` without options, as in the README quick start, and checks the default workspace. AC-4 runs `init` with `--workspace` and checks that nothing is created in the default one.",
+      "reason": "Tests that always pass `--workspace` would leave the command most users run untested. `init` and `setup` write the config through the same code, so one criterion for each case is enough.",
+      "affects": [
+        "AC-4",
+        "AC-9"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "terminal output",
+      "consumed_by": [
+        "human_rendered"
+      ],
+      "detail": "Plain text of `init` and `setup` in a terminal: found folders, step results, summary, registration commands and errors."
+    },
+    {
+      "name": "config file",
+      "consumed_by": [
+        "own_tool"
+      ],
+      "detail": "`<workspace>/config.json`, UTF-8 JSON in the existing config format, read by all commands and by the MCP server."
+    },
+    {
+      "name": "client registration",
+      "consumed_by": [
+        "own_tool"
+      ],
+      "detail": "The user-scope Claude Code entry `zotero-fulltext`, added through `claude mcp add`; it starts `zotero-fulltext-mcp` with `--db` and `--config`."
+    },
+    {
+      "name": "README and docs",
+      "consumed_by": [
+        "human_rendered",
+        "published"
+      ],
+      "detail": "Markdown rendered by GitHub, and the README also by PyPI."
+    }
+  ],
+  "interface": [
+    {
+      "kind": "cli",
+      "name": "zotero-pdf-text init",
+      "signature": "init [--workspace DIR] [--zotero-data-dir DIR]. Workspace default: ~/ZoteroFullText. Creates the workspace and writes <workspace>/config.json with absolute paths: zotero_root (the workspace), zotero_data_directory, output_root (<workspace>/converted_text) and, only if it exists, linked_attachments. Prints what was found, the config path and the next command. Exit 0: written, or an existing config loads. Exit 2: none or several data directories found, a refused folder, an existing config that does not load, or a write error.",
+      "change": "new"
+    },
+    {
+      "kind": "cli",
+      "name": "zotero-pdf-text setup",
+      "signature": "setup [--workspace DIR] [--zotero-data-dir DIR] [--no-register]. Steps in order: refuse a temporary uvx environment or a missing mcp extra; init if <workspace>/config.json is missing; setup checks; convert new PDFs and publish; summary; Claude Code registration `zotero-fulltext` (user scope), last. The Codex block is printed, as in install-mcp. Exit 0: index ready and the client registered, left unchanged, or its commands printed. Exit 1: no PDF can be indexed. Exit 2: refused, or a step failed.",
+      "change": "new"
+    }
+  ],
+  "change_level": {
+    "rung": 5,
+    "justification": "Two new commands need rung 4. Reading Zotero's profile files and building the config is a separate job for a new module, because `cli.py` is already very large and this part is best tested alone."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "`init` writes the folder from `extensions.zotero.dataDir` as `zotero_data_directory` when `extensions.zotero.useDataDir` is true and the folder holds `zotero.sqlite`. This holds for a profile listed in `profiles.ini` in Zotero's profile folder of each system: `%APPDATA%\\Zotero\\Zotero`, `~/Library/Application Support/Zotero` and `~/.zotero/zotero`.",
+      "verified_by": "test",
+      "output": "config file"
+    },
+    {
+      "id": "AC-2",
+      "statement": "`init` uses `~/Zotero`, if it holds `zotero.sqlite`, when there is no Zotero profile or when the profile's `useDataDir` is missing or false, even if `dataDir` is set.",
+      "verified_by": "test",
+      "output": "config file"
+    },
+    {
+      "id": "AC-3",
+      "statement": "With no data directory or several different ones, `init` creates no file or folder, exits with 2, and the terminal lists each folder it looked at with whether it holds `zotero.sqlite`, and a command with `--zotero-data-dir`.",
+      "verified_by": "test",
+      "output": "terminal output",
+      "check_with_example": "init with two invented profiles whose data directories both hold zotero.sqlite, then with none: the full output and the exit codes."
+    },
+    {
+      "id": "AC-4",
+      "statement": "The config that `init --workspace DIR` writes to `DIR/config.json`, with `output_root` at `DIR/converted_text`, is accepted by the real `check-setup --config <path>` (exit 0, no FAIL row), also when the workspace and data directory names contain a space, `&` and `Größe`; nothing is created at `~/ZoteroFullText`.",
+      "verified_by": "test",
+      "output": "config file"
+    },
+    {
+      "id": "AC-5",
+      "statement": "The written config contains `linked_attachments` exactly when the profile's `extensions.zotero.baseAttachmentPath` names an existing folder; otherwise the key is absent.",
+      "verified_by": "test",
+      "output": "config file"
+    },
+    {
+      "id": "AC-6",
+      "statement": "If `<workspace>/config.json` exists and loads, `init` leaves it unchanged byte for byte, says that it was kept and which Zotero data directory it uses, and exits with 0.",
+      "verified_by": "test",
+      "output": "terminal output"
+    },
+    {
+      "id": "AC-7",
+      "statement": "If `<workspace>/config.json` exists but does not load, `init` and `setup` leave it unchanged, name the file and the problem without a traceback, and exit with 2.",
+      "verified_by": "test",
+      "output": "terminal output"
+    },
+    {
+      "id": "AC-8",
+      "statement": "`init` and `setup` refuse a workspace that is the chosen Zotero data directory or lies inside it: they exit with 2 and create nothing.",
+      "verified_by": "test",
+      "output": "terminal output"
+    },
+    {
+      "id": "AC-9",
+      "statement": "In an invented home folder with a library of stored PDFs and no config, `setup` without options, as in the README quick start, exits with 0. It writes `~/ZoteroFullText/config.json` with `zotero_root` at `~/ZoteroFullText` and `output_root` at `~/ZoteroFullText/converted_text`, as absolute paths. It leaves exactly one user-scope Claude Code registration, made through a fake `claude` command, whose `--db` and `--config` name the index it published and that config, with no optional flag.",
+      "verified_by": "test",
+      "output": "client registration"
+    },
+    {
+      "id": "AC-10",
+      "statement": "An MCP server started over stdio with the arguments that `setup` registered answers a full-text search with the stored paper.",
+      "verified_by": "test",
+      "output": "client registration"
+    },
+    {
+      "id": "AC-11",
+      "statement": "After one more stored PDF is added, a second `setup` converts only that PDF, and the index then holds the old and the new records.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-12",
+      "statement": "If the existing registration has the same server command, config and index, `setup` starts no `claude` process that changes it and leaves the entry unchanged, including extra flags such as `--enable-bibtex`.",
+      "verified_by": "test",
+      "output": "client registration"
+    },
+    {
+      "id": "AC-13",
+      "statement": "If the existing registration has another server command, config or index, `setup` leaves it unchanged, exits with 0, and the terminal shows each differing value as registered and as expected, and the `install-mcp --config <path> --apply` command that would replace it, with a note to add optional flags again.",
+      "verified_by": "test",
+      "output": "terminal output",
+      "check_with_example": "setup with an existing registration that points at another index and has --enable-bibtex and an environment value: the printed differences, note and command, without the environment value."
+    },
+    {
+      "id": "AC-14",
+      "statement": "From a temporary uvx environment, and also without the `mcp` extra, `setup` exits with 2 before it writes a config or converts anything, and prints `uv tool install \"zotero-fulltext-mcp[mcp]\"`; `--no-register` does not change this.",
+      "verified_by": "test",
+      "output": "terminal output",
+      "check_with_example": "setup with an interpreter path below an invented archive-v0 folder, and with the mcp extra reported missing: output, exit code and the still missing workspace."
+    },
+    {
+      "id": "AC-15",
+      "statement": "If the config, check, conversion or registration step fails, `setup` runs no later step, exits with 2, and the terminal names the failed step, its reason and the `setup` command to continue, without a traceback; the client is not registered.",
+      "verified_by": "test",
+      "output": "terminal output",
+      "check_with_example": "setup whose conversion step fails because another process holds the pipeline lock: the named step, the reason, the command to continue and the exit code."
+    },
+    {
+      "id": "AC-16",
+      "statement": "If the index holds no record after conversion, `setup` exits with 1, shows that no PDF could be indexed with the number for each reason and the report path, and does not register the client. This covers a library without PDFs, one with only unconfirmed PDFs and one where every conversion failed.",
+      "verified_by": "test",
+      "output": "terminal output",
+      "check_with_example": "setup on an invented library whose stored files are all missing or in a group library: the reasons, the report path and the exit code."
+    },
+    {
+      "id": "AC-17",
+      "statement": "After a successful run the terminal shows the number of PDFs indexed, one line for each reason with the number of PDFs left out, and the path of an existing full report. Each PDF is counted once, and no title or file name of a paper appears in the summary.",
+      "verified_by": "test",
+      "output": "terminal output",
+      "check_with_example": "the summary for an invented library with indexed, unconfirmed, missing, empty and group-library PDFs."
+    },
+    {
+      "id": "AC-18",
+      "statement": "Without `claude` on the PATH, `setup` exits with 0 and prints the Claude Code command and the Codex block that `install-mcp` prints for the same config.",
+      "verified_by": "test",
+      "output": "terminal output"
+    },
+    {
+      "id": "AC-19",
+      "statement": "With `--no-register`, `setup` prints the same Claude Code command and Codex block, starts no `claude` process and leaves the client config files unchanged byte for byte.",
+      "verified_by": "test",
+      "output": "terminal output"
+    },
+    {
+      "id": "AC-20",
+      "statement": "Every `zotero-pdf-text` command that `init` and `setup` print for later use is accepted by the real argument parser and carries the absolute config path in `--config`, or the workspace in `--workspace` for a repeated `init` or `setup`, quoted when the path contains a space.",
+      "verified_by": "test",
+      "output": "terminal output"
+    },
+    {
+      "id": "AC-21",
+      "statement": "The first `##` section of the README is \"Quick start (plain Zotero)\", with the install command followed by `zotero-pdf-text setup`. The setup with plugins is a separate, later `##` section.",
+      "verified_by": "test",
+      "output": "README and docs"
+    },
+    {
+      "id": "AC-22",
+      "statement": "The README, docs/advanced-setup.md, docs/operations.md and docs/troubleshooting.md describe what `init` and `setup` do as implemented: options, default workspace, that Claude Code is registered without a question, that existing configs and registrations are kept, and what to do when none or several data directories are found.",
+      "verified_by": "review",
+      "output": "README and docs"
+    },
+    {
+      "id": "AC-23",
+      "statement": "After `init` and `setup`, every file in the invented Zotero profile folder and data directory is unchanged byte for byte, and no file was added there.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-24",
+      "statement": "All changed files pass the repository's publication check.",
+      "verified_by": "command",
+      "command": "uv run pytest -q tests/test_no_personal_data.py",
+      "output": "README and docs"
+    },
+    {
+      "id": "AC-25",
+      "statement": "Following the README's quick start on a real Zotero profile without plugins ends with a client that finds a stored paper.",
+      "verified_by": "review",
+      "needs": [
+        {
+          "kind": "maintainer",
+          "detail": "Needs a real Zotero install without plugins and an MCP client; only the maintainer can run it."
+        }
+      ],
+      "output": "README and docs"
+    }
+  ],
+  "edge_cases": [
+    "`profiles.ini` lists several profiles, with relative and absolute paths. Two profiles that name the same folder, written differently, count as one data directory.",
+    "`prefs.js` holds escaped backslashes, quotes and non-ASCII characters in paths, other preferences and comments. An unreadable or malformed profile file is reported, not a traceback.",
+    "`--zotero-data-dir` skips the choice between folders but must name a folder with `zotero.sqlite`. Relative paths and `~` in both folder options are written as absolute paths.",
+    "A config that appears between the check and the write is not overwritten, and an interrupted write leaves no partial `config.json`.",
+    "With an existing config, `setup` uses its paths and says so when `--zotero-data-dir` names another folder.",
+    "`convert-new` ends normally without an index when there is nothing to convert; `setup` must not treat that as success on a first run.",
+    "An index record whose PDF has since gone missing counts as indexed, not also as left out.",
+    "A Claude Code config that cannot be read fails the registration step and changes nothing. If `claude mcp add` fails, the published index stays.",
+    "A library in use by a running Zotero is read through the existing snapshot functions.",
+    "Tests set the home folder, `APPDATA`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` to temporary folders and work on Windows, macOS and Linux.",
+    "The existing tests of `convert-new`, `check-setup` and `install-mcp` pass unchanged."
+  ],
+  "affected_files": [
+    {
+      "path": "src/zotero_pdf_text/zotero_profile.py",
+      "change": "new"
+    },
+    {
+      "path": "src/zotero_pdf_text/cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_zotero_profile.py",
+      "change": "new"
+    },
+    {
+      "path": "tests/test_setup_command.py",
+      "change": "new"
+    },
+    {
+      "path": "tests/test_packaging.py",
+      "change": "modified"
+    },
+    {
+      "path": "README.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/advanced-setup.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/operations.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/troubleshooting.md",
+      "change": "modified"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "med",
+    "reason": "`setup` changes the user's Claude Code registration and decides which library is indexed. A mistake could point the client at the wrong index or drop registered flags. Zotero data is only read, existing configs are never overwritten, and the index can be rebuilt. Moving the body of `convert-new` could change an existing command."
+  },
+  "size": "L",
+  "docs_to_update": [
+    "README.md",
+    "docs/advanced-setup.md",
+    "docs/operations.md",
+    "docs/troubleshooting.md",
+    "CHANGELOG.md"
+  ]
+}
