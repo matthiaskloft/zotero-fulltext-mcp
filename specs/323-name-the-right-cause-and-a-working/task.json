@@ -1,0 +1,350 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 323,
+  "title": "Name the right cause and a working repair for a damaged index in CLI messages",
+  "problem": "The MCP server names the right cause and a working repair for a damaged index; the CLI commands that read the same index do not. When only `index.sqlite` is missing, `check-setup --require-mcp` says that the index pointer is invalid or names a missing generation, although the pointer is fine. When `current.json` is malformed or names a missing version, `check-setup --require-mcp`, `search-fts` and other commands name a plain `rebuild-index`. That command reads the same pointer, so it fails with the same message and the user is stuck.",
+  "non_goals": [
+    "No change to how `rebuild-index` builds or publishes an index: a plain `rebuild-index` still fails on an invalid pointer and only its message changes.",
+    "No automatic repair.",
+    "No change to the MCP server's messages or codes."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "Which repair do CLI messages name for an invalid pointer?",
+      "kind": "needs_human",
+      "why_it_matters": "A plain `rebuild-index` reads its source and chunk sizes through the pointer and fails.",
+      "options": [
+        "`rebuild-index --from-jsonl` with a copy of `index.jsonl` and both chunk sizes",
+        "Change `rebuild-index` so that the plain form works"
+      ],
+      "recommendation": "`rebuild-index --from-jsonl` with a copy of `index.jsonl` and both chunk sizes",
+      "chosen": "`rebuild-index --from-jsonl` with a copy of `index.jsonl` and both chunk sizes",
+      "source": "issue",
+      "issue_sentence": "The repair for an invalid pointer is the one decided in #308.",
+      "affects": [
+        "check-setup",
+        "search-fts",
+        "rebuild-index",
+        "other commands that read the index",
+        "AC-3",
+        "AC-4",
+        "AC-7",
+        "AC-8"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "The named version still has its database, but its `index.jsonl` or a readable `artifact_manifest.json` is missing. Searches work and the server reports no damage, but a plain `rebuild-index` fails. What does that failure name?",
+      "kind": "needs_human",
+      "why_it_matters": "The issue names only a malformed pointer and a missing version. Without `index.jsonl` in the named version, the repair works only with a copy from another version folder or a backup.",
+      "options": [
+        "The same `--from-jsonl` repair as for an invalid pointer",
+        "Leave these messages as they are"
+      ],
+      "recommendation": "The same `--from-jsonl` repair as for an invalid pointer",
+      "affects": [
+        "rebuild-index",
+        "other commands that read the index",
+        "AC-9"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "The database passes the schema check but fails while it is read (damaged search data). The server names `rebuild-index`; `check-setup` passes and `search-fts` ends with a traceback. Is this state part of the change?",
+      "kind": "needs_human",
+      "why_it_matters": "The proposed behaviour asks for the same cause and repair in the same state, but the draft criteria do not list this one and exit codes must stay. Covering it turns a passing setup check into a failing one.",
+      "options": [
+        "Leave it for a follow-up issue",
+        "Cover it: both commands name the cause and `rebuild-index`, and their exit codes for this state change"
+      ],
+      "recommendation": "Leave it for a follow-up issue",
+      "affects": []
+    },
+    {
+      "id": "D-4",
+      "point": "Form of the repair command in the messages.",
+      "kind": "decided",
+      "choice": "The text `rebuild-index --from-jsonl <copy of index.jsonl> --chunk-chars N --overlap-chars M` stays contiguous and literal, followed by the defaults 1500 and 150 taken from the code's constants. `check-setup` adds `--config <path>` after it, quoted as today.",
+      "reason": "This is the issue's wording and the server's form. `check-setup` already gives the config path in its commands.",
+      "affects": [
+        "AC-3",
+        "AC-4"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "Which version folder the copy comes from when the pointer names none that exists.",
+      "kind": "decided",
+      "choice": "The messages say to copy `index.jsonl` out of the version folder first, usually the newest one under `versions`.",
+      "reason": "This is the advice already given in `docs/troubleshooting.md`; without it the step cannot be followed for a malformed pointer.",
+      "affects": [
+        "AC-3",
+        "AC-4"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "A missing database file whose version also lacks `index.jsonl` or a readable `artifact_manifest.json`.",
+      "kind": "decided",
+      "choice": "`check-setup` and `search-fts` treat it like an invalid pointer: they say that the version is missing or may be incomplete and name the `--from-jsonl` repair.",
+      "reason": "The issue asks for the cause and repair the server gives for the same state, and the server answers this way.",
+      "affects": [
+        "AC-5"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "Message of `search-fts` when only the database file is missing.",
+      "kind": "decided",
+      "choice": "Keep today's text.",
+      "reason": "It already says that the database file is missing and names `rebuild-index`, which works in this state.",
+      "affects": [
+        "AC-2"
+      ]
+    },
+    {
+      "id": "D-8",
+      "point": "Output standards that do not apply.",
+      "kind": "decided",
+      "choice": "No criteria for window widths, colour schemes or controls.",
+      "reason": "`standards/outputs/human_rendered.md` has these for browser output; here it is terminal text and a static Markdown page.",
+      "affects": []
+    }
+  ],
+  "outputs": [
+    {
+      "name": "CLI messages",
+      "consumed_by": [
+        "human_rendered"
+      ],
+      "detail": "Plain text in a terminal: the `published_index` line of `check-setup --require-mcp` on stdout, and the error messages of the other commands on stderr."
+    },
+    {
+      "name": "documentation",
+      "consumed_by": [
+        "human_rendered",
+        "published"
+      ],
+      "detail": "`docs/troubleshooting.md` and `CHANGELOG.md` in the public repository, rendered by GitHub's Markdown."
+    }
+  ],
+  "bug": {
+    "current": "With only `index.sqlite` missing, `check-setup --require-mcp` calls the pointer invalid. With an invalid pointer or a missing version, CLI commands name a plain `rebuild-index`, which fails with the same message.",
+    "expected": "CLI commands name the same cause and repair as the MCP server for the same index state, and running the named repair makes the same command succeed.",
+    "unchanged": [
+      "Exit codes: `check-setup --require-mcp` ends with 1 and the other commands with 2 for a damaged index.",
+      "The messages for a healthy index, an unpublished index and an unsupported schema.",
+      "All MCP messages and codes, including the server's startup line.",
+      "How `rebuild-index` builds and publishes, including that a plain run fails on an invalid pointer and that `rebuild-index --manifest` works when the current `index.jsonl` is missing.",
+      "An invalid pointer never falls back to another database or to the previous version.",
+      "The exception types for damaged-index states, which the MCP server uses to choose its answer."
+    ]
+  },
+  "interface": [
+    {
+      "kind": "cli",
+      "name": "check-setup",
+      "signature": "Same options and exit codes. With `--require-mcp`, the detail of `published_index` has one text for a missing database file (names `rebuild-index --config <path>`) and one for an invalid pointer or a missing or incomplete version (names the `--from-jsonl` repair).",
+      "change": "changed"
+    },
+    {
+      "kind": "cli",
+      "name": "search-fts",
+      "signature": "Same options and exit codes. For an invalid pointer or a missing or incomplete version, stderr names the `--from-jsonl` repair.",
+      "change": "changed"
+    },
+    {
+      "kind": "cli",
+      "name": "rebuild-index",
+      "signature": "Same options, behaviour and exit codes. When it fails because of the pointer or the version it names, stderr names the `--from-jsonl` repair.",
+      "change": "changed"
+    },
+    {
+      "kind": "cli",
+      "name": "other commands that read the index",
+      "signature": "`get-fulltext`, `index-stats`, `list-degraded-records`, `library-status`, `audit-library`, `update-index`, `convert-new`, `ocr-images`, `output-status` and others that read the pointer: same options and exit codes; their pointer errors name the `--from-jsonl` repair.",
+      "change": "changed"
+    }
+  ],
+  "change_level": {
+    "rung": 3,
+    "justification": "Most of the change is message text in existing functions, but several functions in different modules need the same repair sentence, so one private helper or constant in `artifacts.py` keeps them from drifting apart."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "With only `index.sqlite` missing from the named version, the `published_index` line a person sees from `check-setup --require-mcp` says that the database file is missing and names `zotero-pdf-text rebuild-index --config <path>`. It does not mention the pointer.",
+      "verified_by": "test",
+      "output": "CLI messages",
+      "check_with_example": "The published_index line of check-setup --require-mcp for an invented index that lost only index.sqlite."
+    },
+    {
+      "id": "AC-2",
+      "statement": "With only `index.sqlite` missing, `search-fts` prints on stderr that the database file is missing and names a plain `rebuild-index`, with the same text as before the change.",
+      "verified_by": "test",
+      "output": "CLI messages"
+    },
+    {
+      "id": "AC-3",
+      "statement": "With a malformed pointer (invalid JSON, not UTF-8, no valid version id) and with a pointer that names a missing version, the `published_index` line of `check-setup --require-mcp` says that the pointer is invalid or its version is missing or may be incomplete, and says to copy `index.jsonl` out of the version folder first. It then names `rebuild-index --from-jsonl <copy of index.jsonl> --chunk-chars N --overlap-chars M` with the defaults 1500 and 150, and names no plain `rebuild-index`.",
+      "verified_by": "test",
+      "output": "CLI messages",
+      "check_with_example": "The published_index line for a pointer with invalid JSON and for a pointer that names a missing version."
+    },
+    {
+      "id": "AC-4",
+      "statement": "In each state of AC-3, `search-fts` prints on stderr the cause (the pointer is invalid, or the version it names is missing or may be incomplete), the instruction to copy `index.jsonl` out of the version folder first, and the same repair command with the defaults 1500 and 150. It names no plain `rebuild-index`.",
+      "verified_by": "test",
+      "output": "CLI messages",
+      "check_with_example": "The search-fts error for a pointer with invalid JSON and for a pointer that names a missing version."
+    },
+    {
+      "id": "AC-5",
+      "statement": "When the named version lacks `index.sqlite` and also `index.jsonl` or a readable `artifact_manifest.json`, `check-setup --require-mcp` and `search-fts` name the `--from-jsonl` repair of AC-3 and not a plain `rebuild-index`.",
+      "verified_by": "test",
+      "output": "CLI messages"
+    },
+    {
+      "id": "AC-6",
+      "statement": "With only `index.sqlite` missing, running the plain `rebuild-index` makes the same `search-fts` command exit with 0 and return results, and makes the `published_index` check of `check-setup --require-mcp` pass.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-7",
+      "statement": "In each state of AC-3, copying `index.jsonl` out of its version folder and running the named command with that copy, 1500 and 150 makes the same `search-fts` command exit with 0 and return results, and makes the `published_index` check of `check-setup --require-mcp` pass.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-8",
+      "statement": "In each state of AC-3, a plain `rebuild-index` exits with 2, leaves `current.json` unchanged, and prints on stderr the copy step and the `--from-jsonl` repair command instead of a plain `rebuild-index`.",
+      "verified_by": "test",
+      "output": "CLI messages",
+      "check_with_example": "The stderr text of a plain rebuild-index on a pointer that names a missing version."
+    },
+    {
+      "id": "AC-9",
+      "statement": "When the named version still has its database but lacks `index.jsonl` or a readable `artifact_manifest.json` (missing, not JSON, or not UTF-8), a plain `rebuild-index` exits with 2 and its message on stderr names what is missing or unreadable and the `--from-jsonl` repair.",
+      "verified_by": "test",
+      "output": "CLI messages"
+    },
+    {
+      "id": "AC-10",
+      "statement": "With a malformed pointer and with one that names a missing version, `get-fulltext`, `index-stats`, `update-index` and `output-status` exit with 2 and name the `--from-jsonl` repair on stderr.",
+      "verified_by": "test",
+      "output": "CLI messages"
+    },
+    {
+      "id": "AC-11",
+      "statement": "No message that reports an invalid pointer or a missing or incomplete version still names a plain `rebuild-index` as the repair, in any module the CLI commands use, including `artifacts.py`, `library.py` and `output_status.py`.",
+      "verified_by": "review",
+      "output": "CLI messages"
+    },
+    {
+      "id": "AC-12",
+      "statement": "When the version id in the pointer holds markup, several lines, a 500-letter word, non-ASCII text, `$(ls)` or a path, the messages of `search-fts` and `check-setup --require-mcp` do not show that value and still name the repair of AC-3.",
+      "verified_by": "test",
+      "output": "CLI messages"
+    },
+    {
+      "id": "AC-13",
+      "statement": "For an unpublished index and for an unsupported schema, `check-setup --require-mcp` and `search-fts` print the same messages and return the same exit codes as before the change.",
+      "verified_by": "test",
+      "output": "CLI messages"
+    },
+    {
+      "id": "AC-14",
+      "statement": "The MCP server's messages and codes stay as they are: the existing tests in `tests/test_mcp_stdio.py` and `tests/test_mcp_server.py` pass without changes to their expectations.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-15",
+      "statement": "`docs/troubleshooting.md`, read on GitHub, no longer says that CLI messages can name a repair that does not work. Its causes and repairs for a missing database file and an invalid pointer match the CLI messages.",
+      "verified_by": "review",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-16",
+      "statement": "All added text passes the repository's publication check, `tests/test_no_personal_data.py`.",
+      "verified_by": "test",
+      "output": "documentation"
+    }
+  ],
+  "edge_cases": [
+    "A pointer whose JSON is valid but is not an object, or whose current or previous version id is invalid.",
+    "A version in the legacy `generations` folder that lost only its database file is treated like one in `versions`.",
+    "`rebuild-index --from-jsonl` or `--manifest` without both chunk sizes still fails on an invalid pointer, and its message names the full repair.",
+    "`output-status` with a pointer that names a missing version today prints only a file-not-found text; a missing previous version alone stays a note in its report.",
+    "A config path with spaces is quoted in both `check-setup` repair commands.",
+    "The existing tests that fix the old `check-setup` text for a missing database file are replaced; those that look for `JSONL file is missing` keep passing.",
+    "Tests build small invented indexes in temporary folders and use no real library or config."
+  ],
+  "affected_files": [
+    {
+      "path": "src/zotero_pdf_text/artifacts.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/library.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/output_status.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_artifacts.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_check_setup.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_library.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_library_publication.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_output_status.py",
+      "change": "modified"
+    },
+    {
+      "path": "docs/troubleshooting.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/operations.md",
+      "change": "modified"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "low",
+    "reason": "Only error texts and docs change; exit codes, stored data, the index format and the MCP interface stay. A wrong text would mislead a user with a damaged index, which the repair tests guard against."
+  },
+  "size": "M",
+  "docs_to_update": [
+    "docs/troubleshooting.md",
+    "docs/operations.md",
+    "CHANGELOG.md"
+  ]
+}

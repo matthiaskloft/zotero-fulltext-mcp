@@ -670,7 +670,9 @@ and still queryable.
 
 The read commands below take `--db` as an index-root anchor: the `current.json` next to it is
 the only way an index is located, and a missing pointer is a hard error naming `rebuild-index`
-(there is no standalone-database fallback).
+(there is no standalone-database fallback). An invalid pointer, or a version that is missing or
+incomplete, is an error that names the repair; see
+[Troubleshooting](troubleshooting.md#sqlite-fts-missing-pointer-invalid-or-schema-unsupported).
 
 Search:
 

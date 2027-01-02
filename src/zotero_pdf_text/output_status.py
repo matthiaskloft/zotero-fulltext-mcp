@@ -6,7 +6,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from .artifacts import read_current_pointer, resolve_generation_dir
+from .artifacts import _jsonl_missing_error, read_current_pointer, resolve_generation_dir
 from .layout import review_root, runs_root
 from .library import LIBRARY_DIRNAME
 
@@ -60,7 +60,11 @@ def output_status(output_root: Path, *, list_files: bool = False) -> dict[str, o
             result["markdown_files"] = sorted(paths)
         return result
 
-    current = describe(str(pointer["current_generation"]))
+    current_id = str(pointer["current_generation"])
+    try:
+        current = describe(current_id)
+    except FileNotFoundError as exc:
+        raise _jsonl_missing_error(current_id) from exc
     previous_id = pointer.get("previous_generation")
     previous = None
     if previous_id:

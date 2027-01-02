@@ -1,9 +1,10 @@
 import io
 import json
+import shutil
 import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -390,10 +391,11 @@ class PublishedIndexCheckTests(unittest.TestCase):
             self.assertNotIn(str(root / "output"), result.detail)
             self.assertEqual(db_path.read_bytes(), before)
 
-    # GH-308 AC-22
-    def test_missing_database_file_keeps_the_invalid_pointer_message(self):
+    # GH-323 AC-1
+    def test_missing_database_file_is_named_without_blaming_the_pointer(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp) / "My Library"
+            root.mkdir()
             config_path = _write_setup_config(root)
             _publish_fixture_generation(root / "output").unlink()
 
@@ -402,8 +404,8 @@ class PublishedIndexCheckTests(unittest.TestCase):
             self.assertFalse(result.ok)
             self.assertEqual(
                 result.detail,
-                "the current index pointer is invalid or names a missing generation; re-publish with "
-                f"'zotero-pdf-text rebuild-index --config {_shell_quote(str(config_path))}'",
+                "the database file of the published index is missing; re-publish with "
+                f"'zotero-pdf-text rebuild-index --config \"{config_path}\"'",
             )
 
     def test_missing_generation_fails_with_distinct_message(self):
@@ -428,6 +430,256 @@ class PublishedIndexCheckTests(unittest.TestCase):
             result = self._index_result(config_path)
 
             self.assertIn(f'convert-new --config "{config_path}"', result.detail)
+
+
+_REPAIR = "rebuild-index --from-jsonl <copy of index.jsonl> --chunk-chars N --overlap-chars M"
+_COPY_STEP = "Copy index.jsonl out of the version folder first"
+_MISSING_ID = "20260101T000000Z-00000000"
+# States in which a plain rebuild-index cannot read its source through current.json.
+_POINTER_STATES = {
+    "invalid JSON": b"{not json",
+    "not UTF-8": b"\xff\xfe{",
+    "no valid version id": b'{"current_generation": "latest"}',
+    "missing version": json.dumps({"current_generation": _MISSING_ID}).encode(),
+}
+
+
+class DamagedIndexRepairTests(unittest.TestCase):
+    """check-setup and the commands reading the same index name one cause and a working repair."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "My Library"
+        self.root.mkdir()
+        self.config_path = _write_setup_config(self.root)
+        self.index_root = self.root / "output" / "index"
+        self.db_anchor = self.index_root / "zotero_text_index.sqlite"
+        self.version_dir = _publish_fixture_generation(self.root / "output").parent
+
+    def _cli(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def _search(self) -> tuple[int, str, str]:
+        return self._cli("search-fts", "--db", str(self.db_anchor), "--query", "searchable")
+
+    def _rebuild(self, *extra: str) -> tuple[int, str, str]:
+        return self._cli("rebuild-index", "--config", str(self.config_path), *extra)
+
+    def _check(self):
+        results = run_setup_checks(self.config_path, require_mcp=True)
+        return next(r for r in results if r.name == "published_index")
+
+    def _damage_pointer(self, content: bytes) -> None:
+        (self.index_root / "current.json").write_bytes(content)
+
+    def _assert_names_repair(self, text: str, *, check_setup: bool = False) -> None:
+        option = f' --config "{self.config_path}"' if check_setup else ""
+        self.assertIn(_COPY_STEP, text)
+        self.assertIn(f"'zotero-pdf-text {_REPAIR}{option}' (defaults: 1500 and 150)", text)
+        self.assertNotRegex(text, r"rebuild-index(?! --from-jsonl)")
+
+    def _assert_repaired(self) -> None:
+        code, out, err = self._search()
+        self.assertEqual(code, 0, err)
+        self.assertIn("ATTACH1", out)
+        result = self._check()
+        self.assertTrue(result.ok, result.detail)
+
+    # GH-323 AC-3, AC-4, AC-8
+    def test_invalid_pointer_or_missing_version_names_the_from_jsonl_repair(self):
+        for state, content in _POINTER_STATES.items():
+            with self.subTest(state=state):
+                self._damage_pointer(content)
+                cause = "missing or may be incomplete" if state == "missing version" else "pointer is invalid"
+
+                result = self._check()
+                self.assertFalse(result.ok)
+                self.assertIn(
+                    "pointer is invalid, or the version it names is missing or may be incomplete",
+                    result.detail,
+                )
+                self._assert_names_repair(result.detail, check_setup=True)
+
+                code, _, err = self._search()
+                self.assertEqual(code, 2)
+                self.assertIn(cause, err)
+                self._assert_names_repair(err)
+
+                code, _, err = self._rebuild()
+                self.assertEqual(code, 2)
+                self._assert_names_repair(err)
+                self.assertEqual((self.index_root / "current.json").read_bytes(), content)
+
+                # Giving a source without chunk sizes still reads the pointer.
+                code, _, err = self._rebuild("--from-jsonl", str(self.version_dir / "index.jsonl"))
+                self.assertEqual(code, 2)
+                self._assert_names_repair(err)
+
+    # GH-323 AC-7
+    def test_named_from_jsonl_repair_restores_search_and_setup_check(self):
+        for state, content in _POINTER_STATES.items():
+            with self.subTest(state=state):
+                current = resolve_reader_db_path(self.db_anchor).parent
+                copy = self.root / "copy.jsonl"
+                shutil.copyfile(current / "index.jsonl", copy)
+                self._damage_pointer(content)
+                self.assertEqual(self._search()[0], 2)
+
+                code, _, err = self._rebuild(
+                    "--from-jsonl", str(copy), "--chunk-chars", "1500", "--overlap-chars", "150"
+                )
+
+                self.assertEqual(code, 0, err)
+                self._assert_repaired()
+
+    # GH-323 AC-6
+    def test_plain_rebuild_restores_a_missing_database_file(self):
+        (self.version_dir / "index.sqlite").unlink()
+        self.assertEqual(self._search()[0], 2)
+
+        code, _, err = self._rebuild()
+
+        self.assertEqual(code, 0, err)
+        self._assert_repaired()
+
+    # GH-323 AC-1
+    def test_legacy_generations_folder_without_database_names_a_plain_rebuild(self):
+        legacy = self.index_root / "generations"
+        self.version_dir.parent.rename(legacy)
+        (legacy / self.version_dir.name / "index.sqlite").unlink()
+
+        self.assertIn("database file of the published index is missing", self._check().detail)
+
+    # GH-323 AC-5
+    def test_missing_database_in_an_incomplete_version_names_the_from_jsonl_repair(self):
+        (self.version_dir / "index.sqlite").unlink()
+        jsonl = self.version_dir / "index.jsonl"
+        manifest = self.version_dir / "artifact_manifest.json"
+        originals = {jsonl: jsonl.read_bytes(), manifest: manifest.read_bytes()}
+        for path, content in ((jsonl, None), (manifest, None), (manifest, b"{"), (manifest, b"\xff")):
+            with self.subTest(file=path.name, content=content):
+                if content is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(content)
+
+                self._assert_names_repair(self._check().detail, check_setup=True)
+                code, _, err = self._search()
+                self.assertEqual(code, 2)
+                self.assertIn("missing or may be incomplete", err)
+                self._assert_names_repair(err)
+
+                path.write_bytes(originals[path])
+
+    # GH-323 AC-9
+    def test_plain_rebuild_names_the_unreadable_file_of_a_searchable_version(self):
+        jsonl = self.version_dir / "index.jsonl"
+        manifest = self.version_dir / "artifact_manifest.json"
+        originals = {jsonl: jsonl.read_bytes(), manifest: manifest.read_bytes()}
+        for path, content, named in (
+            (jsonl, None, "JSONL file is missing"),
+            (manifest, None, "no readable artifact_manifest.json"),
+            (manifest, b"{", "no readable artifact_manifest.json"),
+            (manifest, b"\xff", "no readable artifact_manifest.json"),
+        ):
+            with self.subTest(file=path.name, content=content):
+                if content is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(content)
+
+                code, _, err = self._rebuild()
+
+                self.assertEqual(code, 2)
+                self.assertIn(named, err)
+                self._assert_names_repair(err)
+                self.assertEqual(self._search()[0], 0)
+                path.write_bytes(originals[path])
+
+    # GH-323 AC-10
+    def test_other_commands_name_the_from_jsonl_repair(self):
+        db = str(self.db_anchor)
+        config = str(self.config_path)
+        commands = (
+            ("get-fulltext", "--db", db, "--attachment-key", "ATTACH1"),
+            ("index-stats", "--db", db),
+            ("update-index", "--config", config, "--manifest", str(self.root / "manifest.csv")),
+            ("output-status", "--config", config),
+        )
+        for state in ("invalid JSON", "missing version"):
+            self._damage_pointer(_POINTER_STATES[state])
+            for argv in commands:
+                with self.subTest(state=state, command=argv[0]):
+                    code, _, err = self._cli(*argv)
+                    self.assertEqual(code, 2)
+                    self._assert_names_repair(err)
+
+    # GH-323 AC-12
+    def test_hostile_version_id_is_not_shown(self):
+        for value in (
+            "<b>a</b> & \\*b*",
+            "first line\n# second line",
+            "w" * 500,
+            "Gr\u00f6\u00dfe \u6570\u636e",
+            "$(ls)",
+            "../outside/place",
+            "",
+        ):
+            with self.subTest(value=value[:30]):
+                self._damage_pointer(json.dumps({"current_generation": value}).encode())
+                detail = self._check().detail
+                code, _, err = self._search()
+
+                self.assertEqual(code, 2)
+                self._assert_names_repair(detail, check_setup=True)
+                self._assert_names_repair(err)
+                if value:
+                    self.assertNotIn(value, detail)
+                    self.assertNotIn(value, err)
+
+    # GH-323 AC-13
+    def test_unsupported_schema_and_unpublished_messages_are_unchanged(self):
+        db_path = resolve_reader_db_path(self.db_anchor)
+        con = sqlite3.connect(db_path)
+        try:
+            con.execute("ALTER TABLE metadata DROP COLUMN source_sha256")
+            con.commit()
+        finally:
+            con.close()
+        option = f'--config "{self.config_path}"'
+
+        self.assertEqual(
+            self._check().detail,
+            f"generation {self.version_dir.name} uses an unsupported index schema; upgrade it with "
+            f"'zotero-pdf-text rebuild-index {option}'",
+        )
+        code, _, err = self._search()
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            err,
+            f"{db_path} is not a supported full-text index (missing: source_sha256). It may predate "
+            "the current index schema or be a different SQLite file entirely. Rebuild it with "
+            "'zotero-pdf-text rebuild-index'.\n",
+        )
+
+        (self.index_root / "current.json").unlink()
+
+        self.assertEqual(
+            self._check().detail,
+            "no published index generation yet; convert and publish one with "
+            f"'zotero-pdf-text convert-new {option}'",
+        )
+        code, _, err = self._search()
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            err,
+            f"No managed index generation is published under {self.index_root} (no current.json). "
+            "Publish one with 'zotero-pdf-text rebuild-index'.\n",
+        )
 
 
 if __name__ == "__main__":

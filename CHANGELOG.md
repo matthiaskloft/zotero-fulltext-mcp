@@ -51,6 +51,10 @@ All notable changes to this project are documented here. Format loosely follows
 ### Fixed
 
 - A `current.json` that is not valid UTF-8 is reported as a malformed pointer.
+- CLI commands name the same cause and repair for a damaged index as the MCP server: a missing
+  database file is no longer reported as an invalid pointer, and an invalid pointer or a missing
+  or incomplete version names `rebuild-index --from-jsonl` instead of a plain `rebuild-index`,
+  which fails there (#323).
 
 ## [0.18.1] - 2026-12-04
 

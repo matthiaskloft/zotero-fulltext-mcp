@@ -40,8 +40,8 @@ from urllib.parse import quote, unquote
 
 from .artifacts import (
     GENERATION_JSONL_FILENAME,
-    CurrentPointerError,
     ManagedIndexMissingError,
+    _jsonl_missing_error,
     is_valid_generation_id,
     read_current_pointer,
     resolve_generation_dir,
@@ -1178,11 +1178,7 @@ def load_index_records(
     # eligible attachment as `unindexed` -- a broken publication rendered as a routine backlog,
     # which is the reading most likely to send someone re-converting a library that is fine.
     if jsonl_path is None or not jsonl_path.is_file():
-        raise CurrentPointerError(
-            "current.json names generation '%s' but its JSONL file is missing. The published "
-            "index is incomplete. Re-publish with 'zotero-pdf-text rebuild-index'."
-            % generation_id
-        )
+        raise _jsonl_missing_error(generation_id)
 
     rows: dict[str, list[dict[str, object]]] = {}
     for row in _read_jsonl(jsonl_path):

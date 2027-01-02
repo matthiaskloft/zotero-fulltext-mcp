@@ -79,6 +79,23 @@ class ManagedIndexMissingError(ArtifactError):
     """No current.json exists next to the requested database path: no index is published here."""
 
 
+def _pointer_repair(options: str = "") -> str:
+    """The repair for a pointer or version that a plain rebuild-index cannot read through."""
+    return (
+        "Copy index.jsonl out of the version folder first (usually the newest one under versions), "
+        "then run 'zotero-pdf-text rebuild-index --from-jsonl <copy of index.jsonl> "
+        f"--chunk-chars N --overlap-chars M{options}' "
+        f"(defaults: {DEFAULT_CHUNK_CHARS} and {DEFAULT_OVERLAP_CHARS})."
+    )
+
+
+def _jsonl_missing_error(generation_id: str) -> CurrentPointerError:
+    return CurrentPointerError(
+        f"current.json names generation '{generation_id}' but its JSONL file is missing: the "
+        f"version is missing or may be incomplete. {_pointer_repair()}"
+    )
+
+
 class StalePublicationBaseError(ArtifactError):
     """Recovery published an interrupted generation after the caller had read the previous one."""
 
@@ -140,7 +157,7 @@ def resolve_generation_dir(index_root: Path, generation_id: str) -> Path:
     if not is_valid_generation_id(generation_id):
         raise CurrentPointerError(
             f"'{generation_id}' is not a valid index generation ID; refusing to resolve it. "
-            "If current.json was edited or corrupted, re-publish with 'zotero-pdf-text rebuild-index'."
+            f"If current.json was edited or corrupted: {_pointer_repair()}"
         )
     dirname = GENERATIONS_DIRNAME
     if not (index_root / dirname / generation_id).exists() and (index_root / LEGACY_GENERATIONS_DIRNAME / generation_id).exists():
@@ -153,7 +170,7 @@ def resolve_generation_dir(index_root: Path, generation_id: str) -> Path:
     if candidate.resolve().parent != generations_dir:
         raise CurrentPointerError(
             f"Generation '{generation_id}' resolves outside the managed generations directory; "
-            "refusing to open it."
+            f"refusing to open it. {_pointer_repair()}"
         )
     return candidate
 
@@ -172,19 +189,19 @@ def read_current_pointer(index_root: Path) -> dict[str, object] | None:
         data = json.loads(paths.pointer_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:  # ValueError: invalid JSON or not UTF-8
         raise CurrentPointerError(
-            f"{paths.pointer_path} is unreadable or not valid JSON ({exc}). "
-            "Re-publish with 'zotero-pdf-text rebuild-index' to restore a valid pointer."
+            f"The index pointer is invalid: {paths.pointer_path} is unreadable or not valid JSON "
+            f"({exc}). {_pointer_repair()}"
         ) from exc
     if not isinstance(data, dict) or not is_valid_generation_id(data.get("current_generation")):
         raise CurrentPointerError(
-            f"{paths.pointer_path} does not name a valid current generation. "
-            "Re-publish with 'zotero-pdf-text rebuild-index' to restore a valid pointer."
+            f"The index pointer is invalid: {paths.pointer_path} does not name a valid current "
+            f"generation. {_pointer_repair()}"
         )
     previous = data.get("previous_generation")
     if previous is not None and not is_valid_generation_id(previous):
         raise CurrentPointerError(
-            f"{paths.pointer_path} names an invalid previous generation. "
-            "Re-publish with 'zotero-pdf-text rebuild-index' to restore a valid pointer."
+            f"The index pointer is invalid: {paths.pointer_path} names an invalid previous "
+            f"generation. {_pointer_repair()}"
         )
     return data
 
@@ -219,15 +236,18 @@ def resolve_reader_generation(db_path: Path) -> ResolvedGeneration:
     generation_dir = resolve_generation_dir(index_root, generation_id)
     resolved = generation_dir / GENERATION_DB_FILENAME
     if not resolved.is_file():
-        error: type[CurrentPointerError] = CurrentPointerError
+        error: CurrentPointerError = CurrentPointerError(
+            f"current.json names generation '{generation_id}', but that version is missing or may "
+            f"be incomplete (no database file). {_pointer_repair()}"
+        )
         if (generation_dir / GENERATION_JSONL_FILENAME).is_file():
             with contextlib.suppress(ArtifactError, ValueError):
                 read_generation_manifest(index_root, generation_id)
-                error = _DatabaseMissingError
-        raise error(
-            f"current.json names generation '{generation_id}' but its database "
-            "file is missing. Re-publish with 'zotero-pdf-text rebuild-index'."
-        )
+                error = _DatabaseMissingError(
+                    f"current.json names generation '{generation_id}' but its database "
+                    "file is missing. Re-publish with 'zotero-pdf-text rebuild-index'."
+                )
+        raise error
     raw_published = pointer.get("published_at")
     return ResolvedGeneration(
         db_path=resolved,
@@ -261,10 +281,7 @@ def current_generation_jsonl(index_root: Path, *, allow_missing: bool = False) -
     if not jsonl_path.is_file():
         if allow_missing:
             return None
-        raise CurrentPointerError(
-            f"current.json names generation '{pointer['current_generation']}' but its JSONL "
-            "file is missing. Re-publish with 'zotero-pdf-text rebuild-index'."
-        )
+        raise _jsonl_missing_error(str(pointer["current_generation"]))
     return jsonl_path
 
 
@@ -953,7 +970,14 @@ def chunking_params_from_current(index_root: Path) -> tuple[int, int]:
     pointer = read_current_pointer(index_root)
     if pointer is None:
         return DEFAULT_CHUNK_CHARS, DEFAULT_OVERLAP_CHARS
-    manifest = read_generation_manifest(index_root, str(pointer["current_generation"]))
+    generation_id = str(pointer["current_generation"])
+    try:
+        manifest = read_generation_manifest(index_root, generation_id)
+    except (GenerationValidationError, UnicodeDecodeError) as exc:
+        raise GenerationValidationError(
+            f"Generation '{generation_id}' has no readable {GENERATION_MANIFEST_FILENAME} ({exc}). "
+            f"{_pointer_repair()}"
+        ) from exc
     if manifest.get("chunking_strategy") not in COMPATIBLE_CHUNKING_STRATEGIES:
         return DEFAULT_CHUNK_CHARS, DEFAULT_OVERLAP_CHARS
     chunk_chars = manifest.get("chunk_chars")
