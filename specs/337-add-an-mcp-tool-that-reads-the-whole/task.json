@@ -1,0 +1,466 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 337,
+  "title": "Add an MCP tool that reads the whole section around a passage",
+  "problem": "To check a quote for conditions or exceptions, an assistant must fetch the neighbouring chunks one by one and guess where the section ends. The stored heading does not settle it: a short section can be stored in the same chunk as the next one and then carries only one heading, and a paper can use the same heading twice. An assistant can therefore miss a limitation that stands a few paragraphs away.",
+  "non_goals": [
+    "A CLI command.",
+    "Changes to search ranking.",
+    "Summaries.",
+    "One hash for the combined text.",
+    "The other parts of #108, which stays open."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "What are the new tool, its arguments and its answer fields called?",
+      "kind": "needs_human",
+      "why_it_matters": "The names are public and hard to change later. The issue fixes only that it is a new tool.",
+      "options": [
+        "get_section, with the arguments and fields listed under interface",
+        "get_fulltext_section, with the same arguments and fields",
+        "get_passage_section, with the same arguments and fields"
+      ],
+      "recommendation": "get_section, with the arguments and fields listed under interface: it is short, matches get_page, and reuses the field names of get_fulltext_chunk.",
+      "affects": [
+        "get_section",
+        "AC-1",
+        "AC-2",
+        "AC-3",
+        "AC-7",
+        "AC-9",
+        "AC-14",
+        "AC-17",
+        "AC-20",
+        "AC-21"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "What counts as part of a section: do subsections, and does text whose role changes without a new heading (for example a reference list without its own heading)?",
+      "kind": "needs_human",
+      "why_it_matters": "It sets where the answer ends. With subsections, text directly under a paper's title heading can have the whole paper as its section, which the limit then cuts.",
+      "options": [
+        "Subsections and text of another role both count; each part is labelled with its role",
+        "Subsections count, but the section stops where the role changes",
+        "Neither counts: the section stops at the next heading of any level or at a role change"
+      ],
+      "recommendation": "Subsections and text of another role both count; each part is labelled with its role. The issue suggests yes for subsections, and nothing is left out silently.",
+      "affects": [
+        "AC-4",
+        "AC-11",
+        "AC-12"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "What is the limit, and what happens when the passage alone is longer than it?",
+      "kind": "needs_human",
+      "why_it_matters": "The issue suggests 12,000 characters as the default. It names no maximum and does not say how the limit applies to a passage that is longer. That happens with a small max_chars or an index with large chunks.",
+      "options": [
+        "Default and maximum 12,000; a longer passage is returned whole and alone",
+        "Default and maximum 12,000; a longer passage is cut at the limit and marked truncated",
+        "Default 12,000, maximum 24,000; a longer passage is returned whole and alone"
+      ],
+      "recommendation": "Default and maximum 12,000; a longer passage is returned whole and alone. Both numbers match get_fulltext_chunk and get_page, and the passage is always included.",
+      "affects": [
+        "get_section",
+        "AC-7",
+        "AC-8",
+        "AC-10",
+        "AC-16"
+      ]
+    },
+    {
+      "id": "D-4",
+      "point": "What is returned for a paper without headings, and for a passage that stands before a paper's first heading?",
+      "kind": "needs_human",
+      "why_it_matters": "There is no section to return, and an assistant must not take the answer for a complete section.",
+      "options": [
+        "Neighbouring text up to the limit, marked as such; it stops at the first heading if there is one",
+        "Only the passage, marked as having no section",
+        "An error that says the paper has no headings"
+      ],
+      "recommendation": "Neighbouring text up to the limit, marked as such; it stops at the first heading if there is one. The issue suggests neighbouring text for papers without headings.",
+      "affects": [
+        "get_section",
+        "AC-13",
+        "AC-14"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "Which section is returned when one stored passage holds text of several sections (merged short sections)?",
+      "kind": "needs_human",
+      "why_it_matters": "A passage is addressed by chunk, so the tool cannot tell which of the sections the quote came from.",
+      "options": [
+        "All sections the passage has text from, from the start of the first to the furthest end of any of them",
+        "Only the section the passage begins in, plus the rest of the passage",
+        "Only the section the passage ends in, plus the rest of the passage"
+      ],
+      "recommendation": "All sections the passage has text from, from the start of the first to the furthest end of any of them. Whichever section the quote is in, it is complete.",
+      "affects": [
+        "AC-11"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "Is this a new tool or an extension of get_fulltext_chunk?",
+      "kind": "needs_human",
+      "why_it_matters": "An extension would change the answer of a tool that clients already use.",
+      "options": [
+        "A new tool",
+        "An option of get_fulltext_chunk"
+      ],
+      "recommendation": "A new tool",
+      "chosen": "A new tool",
+      "source": "issue",
+      "issue_sentence": "It is a new tool, because the existing one returns a single location.",
+      "affects": [
+        "get_section"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "How are section boundaries found in an existing index?",
+      "kind": "decided",
+      "choice": "At read time, from the chunk text and offsets stored in the index, with the heading rules the index build uses (code fences and the plain-text fallback's page markers are not headings). The converted Markdown file is not read, and nothing is stored.",
+      "reason": "The issue asks for existing indexes to work without a rebuild. The stored heading path cannot tell repeated headings apart, names only one heading of a merged chunk, and is missing in older indexes.",
+      "affects": [
+        "AC-5",
+        "AC-6",
+        "AC-10",
+        "AC-15"
+      ]
+    },
+    {
+      "id": "D-8",
+      "point": "How is the limit spent on the two sides of the passage?",
+      "kind": "decided",
+      "choice": "The passage comes first, then neighbouring parts nearest first, alternating and starting with the following one. A part that does not fit is left out whole and closes its side; the other side goes on. The limit counts the characters in the text of all parts.",
+      "reason": "An internal default within the issue's rule that the passage is always included and the cut side is named. Whole parts keep the text contiguous and easy to continue from.",
+      "affects": [
+        "AC-7",
+        "AC-8",
+        "AC-9"
+      ]
+    },
+    {
+      "id": "D-9",
+      "point": "How do parts relate to stored chunks?",
+      "kind": "decided",
+      "choice": "One part per stored chunk. The passage's part is the whole chunk, and overlap is removed from its neighbours. Where a section begins or ends inside a neighbouring chunk, the part holds only the text inside the section. chunk_sha256 and pdf_pages always describe the whole stored chunk, and source_locator.truncated is true when the part shows less than that. The part's heading_path names the heading its own text begins under.",
+      "reason": "This gives each part its own number, hash, offsets and pages as the issue asks. get_fulltext_chunk already reports hash and pages of the whole stored chunk, so a part's locator can be passed there unchanged.",
+      "affects": [
+        "AC-2",
+        "AC-3",
+        "AC-5"
+      ]
+    },
+    {
+      "id": "D-10",
+      "point": "How do the instructions and guides place the tool?",
+      "kind": "decided",
+      "choice": "As the step after get_fulltext_chunk: read the hit, then read its section to check for conditions and exceptions. The agent workflow suite in benchmarks is not changed.",
+      "reason": "The issue describes checking a passage the assistant already has. The suite's checks look for a get_fulltext_chunk read, so this order keeps them valid, and the issue does not ask for a change to the suite.",
+      "affects": [
+        "AC-19"
+      ]
+    },
+    {
+      "id": "D-11",
+      "point": "Which default criteria for documentation read by a person apply?",
+      "kind": "decided",
+      "choice": "The points on window widths, colour schemes, controls and hostile data do not apply to the documentation.",
+      "reason": "standards/outputs/human_rendered.md covers them for generated pages; this change adds hand-written Markdown and one code sample.",
+      "affects": [
+        "AC-20",
+        "AC-21"
+      ]
+    },
+    {
+      "id": "D-12",
+      "point": "How does an older index treat a chunk that begins with '# ' in the middle of a line?",
+      "kind": "decided",
+      "choice": "The start of such a chunk is treated as a heading when the index has neither page text nor heading paths for it.",
+      "reason": "The index does not store the whitespace between chunks, so nothing in such an index shows that the line is no heading. The case is rare, and a rebuild adds the missing data.",
+      "affects": [
+        "AC-15"
+      ]
+    },
+    {
+      "id": "D-13",
+      "point": "Where does the answer end when the sections in one passage are nested, such as the intro of 'Methods' and the start of its first subsection?",
+      "kind": "decided",
+      "choice": "At the end of the outer section, so all of 'Methods' is returned with its subsections.",
+      "reason": "It applies the recommended options of D-2 and D-5 together: subsections belong to a section, and every section the passage has text from is complete.",
+      "affects": [
+        "AC-11"
+      ]
+    }
+  ],
+  "interface": [
+    {
+      "kind": "mcp_tool",
+      "name": "get_section",
+      "signature": "(attachment_key: str, chunk_index: int 0-100000, chunk_sha256: str | null = null, max_chars: int 1-12000 = 12000), read-only. Answer: {attachment_key, parent_key, title, creators, year, doi, citation_key, chunk_index (the passage), chunk_count, section_basis: \"heading\" | \"neighbouring_text\", cut_before: bool, cut_after: bool, parts: [{is_passage: bool, text, image_links, pdf_pages, heading_path, section_role, source_locator}], has_page_map, has_math, warnings, provenance}. pdf_pages, source_locator, warnings and provenance have the shapes of get_fulltext_chunk. Errors: invalid_attachment_key, invalid_chunk_index, invalid_chunk_sha256, invalid_max_chars, attachment_not_found, chunk_not_found, stale_locator, and the index errors of the other tools.",
+      "change": "new"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "section answer",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Structured answer of get_section, received over MCP."
+    },
+    {
+      "name": "section errors",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Error texts of get_section, each starting with its error code."
+    },
+    {
+      "name": "tool guidance",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Description and input schema of get_section, the server instructions and the guide texts."
+    },
+    {
+      "name": "documentation",
+      "consumed_by": [
+        "human_rendered",
+        "published"
+      ],
+      "detail": "README.md, CHANGELOG.md and docs/*.md, read as GitHub Markdown in the public repository."
+    }
+  ],
+  "change_level": {
+    "rung": 4,
+    "justification": "The issue asks for a new MCP tool. It needs a new read function in fts.py and a new tool in mcp_contract.py. Extending get_fulltext_chunk was ruled out, because it returns a single location."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "A default server lists get_section over MCP as a read-only tool with the input names, bounds and defaults under interface; attachment_key and chunk_index are required. A successful answer matches the published output schema and has exactly the fields under interface.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-2",
+      "statement": "For a section stored in several chunks, parts come in document order, one per stored chunk. Each has its own source_locator with chunk_index, the chunk_sha256 of the whole stored chunk, and char_start and char_end, which address exactly the part's text in the converted text. pdf_pages are the stored chunk's pages, or null where none were recorded.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-3",
+      "statement": "Exactly one part has is_passage true, and its text is the whole stored chunk that was asked for.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-4",
+      "statement": "A section runs from its heading to the next heading of the same or a higher level, subsections included. For a passage directly under '## Methods', the parts include its '### ...' subsections and nothing of the next '## ...' section. For a passage in one of the subsections, only that subsection is returned.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-5",
+      "statement": "When a section begins inside a chunk that also holds a short earlier section, asking for a later passage of that section returns the section from its own heading on. That first part has source_locator.truncated true and the section's own heading_path, and the earlier section's text does not appear.",
+      "verified_by": "test",
+      "output": "section answer",
+      "check_with_example": "A short section merged into one chunk with the start of a long one; ask for a later chunk of the long one; print the stored chunks, then each part's chunk_index, offsets, truncated, heading_path and the start of its text."
+    },
+    {
+      "id": "AC-6",
+      "statement": "In a paper that uses the same heading twice (for example 'Results' in two studies, also directly after each other), the answer holds only the section around the passage and no text of the other one.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-7",
+      "statement": "When the section exceeds max_chars, the passage is included, the texts of all parts together have at most max_chars characters (unless the passage alone is longer), and the parts are contiguous. cut_before is true exactly when section text before the first part was left out, and cut_after exactly when section text after the last part was left out. Tests cover a cut before, after, on both sides and on neither.",
+      "verified_by": "test",
+      "output": "section answer",
+      "check_with_example": "One long section read with a small max_chars from its first, a middle and its last chunk; print the chunk_index of each part, the total length, cut_before and cut_after for each call."
+    },
+    {
+      "id": "AC-8",
+      "statement": "When the passage alone is longer than max_chars, it is returned whole as the only part, and cut_before and cut_after say whether the section has more text on each side.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-9",
+      "statement": "Text that two stored chunks share appears once in the answer: no two parts have overlapping char ranges, and together the parts hold every non-whitespace character between the first char_start and the last char_end.",
+      "verified_by": "test",
+      "output": "section answer",
+      "check_with_example": "A long paragraph stored as three overlapping chunks; print the stored chunks with their offsets, then the parts with their offsets and text, so the shared sentence is seen once."
+    },
+    {
+      "id": "AC-10",
+      "statement": "A line that starts with '#' inside a fenced code block neither starts nor ends a section, also when the code block is spread over several chunks.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-11",
+      "statement": "When the passage holds text of two or more merged sections, the parts run from the start of the first of them to the furthest end of any of them, subsections included. For a chunk with the intro of '## Methods' and the start of its first '###' subsection, all of Methods is returned, later subsections too. A heading without text of its own before the next heading, such as a title line above the passage's section, does not widen the section, but stays in the passage's text.",
+      "verified_by": "test",
+      "output": "section answer",
+      "check_with_example": "A chunk that holds a whole short section and the start of the next, longer one; ask for it; print the chunk text and the parts, showing both sections complete and the third section absent."
+    },
+    {
+      "id": "AC-12",
+      "statement": "When the role changes inside a section without a new heading (an unheaded reference list after body text), the section continues across the change, and each part reports its own stored section_role.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-13",
+      "statement": "For a paper without headings, including one whose only heading-like lines are the plain-text fallback's '## Page N' markers, the answer has section_basis 'neighbouring_text' and holds the text around the passage up to max_chars, with cut_before and cut_after set as for a section. For a passage under a heading, section_basis is 'heading'.",
+      "verified_by": "test",
+      "output": "section answer",
+      "check_with_example": "The same call on a paper with headings and on one without; print section_basis, cut_before, cut_after and each part's chunk_index and heading_path."
+    },
+    {
+      "id": "AC-14",
+      "statement": "A passage that stands wholly before a paper's first heading gets section_basis 'neighbouring_text', and no part holds text from the first heading on.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-15",
+      "statement": "On an index without the page table and without the page, heading and section-role columns, get_section returns the same part texts and offsets as on a current index with the same chunks, with pdf_pages null and section_role empty. This holds for papers where no chunk begins with '# ' in the middle of a line; the start of such a chunk is treated as a heading on the old index. The index file is not changed by the call.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-16",
+      "statement": "Over MCP, each wrong input returns an error and no content: a chunk_index that is null, not an integer or out of range (invalid_chunk_index), a max_chars out of range (invalid_max_chars), a malformed key (invalid_attachment_key), an empty hash (invalid_chunk_sha256), an unknown attachment (attachment_not_found) and an unknown chunk (chunk_not_found). The chunk_index and max_chars errors state the allowed range. A call without chunk_index returns the MCP library's own error, which names chunk_index and has none of these codes. No error holds stored text or a local path.",
+      "verified_by": "test",
+      "output": "section errors"
+    },
+    {
+      "id": "AC-17",
+      "statement": "A chunk_sha256 that does not match the stored passage returns stale_locator with the same message form as get_fulltext_chunk, and no text. Without chunk_sha256 the section is returned unverified.",
+      "verified_by": "test",
+      "output": "section errors"
+    },
+    {
+      "id": "AC-18",
+      "statement": "Section text with markup and escape characters, a second line starting with '# ', a 500-letter word, non-ASCII text in a non-Latin script, a link, a mention and a command reaches the MCP client literally, marked untrusted_source in provenance. The answer has no source or Markdown file path field.",
+      "verified_by": "test",
+      "output": "section answer"
+    },
+    {
+      "id": "AC-19",
+      "statement": "An agent is told over MCP when to use the tool. The description of get_section says to pass a hit's chunk_index and chunk_sha256, and explains parts, section_basis, cut_before and cut_after, and how to read on past a cut (get_fulltext_chunk with the neighbouring chunk_index). The server instructions and the search or citing guide name get_section as the way to check a passage for conditions and exceptions after reading it. Each text stays within 2048 characters for all flag combinations.",
+      "verified_by": "test",
+      "output": "tool guidance"
+    },
+    {
+      "id": "AC-20",
+      "statement": "Following the recipe works through the real protocol: chunk_index and chunk_sha256 from a search_fulltext hit passed to get_section return the section with that passage, and the locator of every returned part is accepted by get_fulltext_chunk with its chunk_sha256.",
+      "verified_by": "test",
+      "output": "tool guidance"
+    },
+    {
+      "id": "AC-21",
+      "statement": "docs/mcp-tools.md describes get_section and shows a sample answer as a code block, with invented data and the same fields and nesting as a real answer.",
+      "verified_by": "test",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-22",
+      "statement": "The files in docs_to_update name get_section where they list the tools for reading passages or describe stale_locator and source locators. They say that the hash and pages of a part describe its whole stored chunk, that there is no hash for the combined text, and that no rebuild is needed.",
+      "verified_by": "review",
+      "output": "documentation"
+    }
+  ],
+  "edge_cases": [
+    "The index does not store the whitespace between chunks. A chunk that begins with '# ' in the middle of a line, after a split at a sentence end, must not start a section where the stored page text or heading path shows that it is no heading. An index that has neither treats it as a heading (D-12).",
+    "A very long first paragraph can leave a heading alone in its own chunk. That heading has text, so its section is returned when this chunk is the passage.",
+    "A heading deeper than the one before it, a skipped level (from # to ###) and a section that runs to the end of the paper.",
+    "The first and the last chunk of a paper as the passage, and a paper stored as one chunk.",
+    "Chunk sizes and overlaps other than the defaults, and older indexes whose chunks do not follow headings. A neighbour that is empty after removing the overlap yields no part.",
+    "A section boundary or an overlap can cut through an image link in a neighbouring part; such a link is left out of image_links.",
+    "Reading a book-length record stays roughly linear in its length, also for long lines of '#' characters.",
+    "Existing tests that list the exact set of default tools are updated. The citing guide is already close to 2048 characters, so shorten text where needed."
+  ],
+  "affected_files": [
+    {
+      "path": "src/zotero_pdf_text/fts.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/mcp_contract.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_get_section.py",
+      "change": "new"
+    },
+    {
+      "path": "tests/test_mcp_server.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_mcp_protocol.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_linear_text_scans.py",
+      "change": "modified"
+    },
+    {
+      "path": "README.md",
+      "change": "modified"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/mcp-tools.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/architecture.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/data-dictionary.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/operations.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/troubleshooting.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "med",
+    "reason": "The tool only reads and changes no stored data or existing answer. But a wrong section boundary or a missing cut mark would be hard to notice, and an assistant could then say that a paper states no exception when it does."
+  },
+  "size": "L",
+  "docs_to_update": [
+    "README.md",
+    "CHANGELOG.md",
+    "docs/mcp-tools.md",
+    "docs/architecture.md",
+    "docs/data-dictionary.md",
+    "docs/operations.md",
+    "docs/troubleshooting.md"
+  ]
+}

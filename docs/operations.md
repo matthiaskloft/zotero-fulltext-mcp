@@ -861,7 +861,10 @@ The index is an offline snapshot and may lag behind live Zotero. Start searches 
 `all_terms` queries; broaden with `any_terms` only when needed, and use `phrase` for exact wording.
 Retrieve a search hit's `source_locator.chunk_index` before treating it as body evidence, passing
 that locator's `chunk_sha256` so a passage replaced by a reconversion answers `stale_locator`
-instead of returning different text under the citation you already formed. Cite
+instead of returning different text under the citation you already formed. Then pass the same
+`chunk_index` and `chunk_sha256` to `get_section` to check the whole section for conditions and
+exceptions; no rebuild is needed for it. Each of its parts carries the hash and pages of its whole
+stored chunk, and there is no hash for the combined text. Cite
 human-readable bibliographic metadata and retain the attachment key/locator for traceability; an
 attachment key alone is not a bibliography. Check `matched_fields` first: for a metadata-only hit,
 the located chunk is a navigation starting point rather than proof that the query occurs in the

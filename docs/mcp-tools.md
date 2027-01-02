@@ -111,6 +111,83 @@ The safe default server exposes:
   appearance. Relative links are listed as written; an absolute link left by an older conversion is
   reduced to `images/<name>`, so the list never carries a local path. Remote links, unsupported
   formats and a link cut through by `max_chars` are left out.
+- `get_section(attachment_key, chunk_index, chunk_sha256=None, max_chars=12000)` — the whole section
+  around a passage in one call, to check it for conditions, limitations and exceptions. Read the
+  hit with `get_fulltext_chunk`, then pass the same `source_locator.chunk_index` and `chunk_sha256`.
+  A replaced passage answers `stale_locator`; without the hash the section is returned unverified.
+  It reads the existing index, so no rebuild is needed, including for older indexes.
+  - A section runs from its heading to the next heading of the same or a higher level, subsections
+    included. A passage holding text of several sections (merged short ones) gets all of them,
+    each complete. A heading with no text of its own, such as a title line, does not widen the
+    answer. `#` lines in code blocks are not headings. Text that changes role without a new heading
+    (an unheaded reference list) stays in the section; each part has its own `section_role`.
+  - `parts` are in document order, one per stored chunk, with overlap removed. The part with
+    `is_passage: true` is the whole chunk asked for. A part's `char_start`/`char_end` address
+    exactly its text, and `truncated` says it shows less than its stored chunk. Its `chunk_sha256`
+    and `pdf_pages` describe the whole stored chunk, so its locator can be passed to
+    `get_fulltext_chunk` unchanged. There is no hash for the combined text.
+  - `section_basis` is `"heading"`, or `"neighbouring_text"` for a paper without headings and for a
+    passage before the first heading: then the answer is only the text around the passage, not a
+    complete section.
+  - `max_chars` (at most 12,000) limits the text of all parts together. The passage is always
+    whole, even when it alone is longer. Neighbouring parts are added nearest first, alternating
+    sides; `cut_before` and `cut_after` say that section text was left out on that side. To read
+    on, call `get_fulltext_chunk` with the neighbouring `chunk_index`.
+  - Errors: `invalid_attachment_key`, `invalid_chunk_index`, `invalid_chunk_sha256`,
+    `invalid_max_chars`, `attachment_not_found`, `chunk_not_found`, `stale_locator`, and the
+    index errors of the other tools (listed further down).
+
+  A sample answer with invented data, cut to one part:
+
+```json
+{
+  "attachment_key": "EFGH5678",
+  "parent_key": "ABCD1234",
+  "title": "A study of invented things",
+  "creators": "Jane Smith",
+  "year": "2024",
+  "doi": "10.1000/invented",
+  "citation_key": "smith2024",
+  "chunk_index": 3,
+  "chunk_count": 9,
+  "section_basis": "heading",
+  "cut_before": false,
+  "cut_after": false,
+  "parts": [
+    {
+      "is_passage": true,
+      "text": "### Sampling\n\nParticipants were invented for this example, except where noted.",
+      "image_links": [],
+      "pdf_pages": {"start": 2, "end": 2, "numbering": "physical_pdf_page_1_based"},
+      "heading_path": "A study of invented things > Methods > Sampling",
+      "section_role": "body",
+      "source_locator": {
+        "attachment_key": "EFGH5678",
+        "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "chunk_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "chunk_index": 3,
+        "char_start": 412,
+        "char_end": 491,
+        "truncated": false,
+        "stored_chunk_char_start": 412,
+        "stored_chunk_char_end": 491
+      }
+    }
+  ],
+  "has_page_map": true,
+  "has_math": false,
+  "warnings": [],
+  "provenance": {
+    "content_trust": "untrusted_source",
+    "source_kind": "converted_pdf",
+    "attachment_key": "EFGH5678",
+    "extraction_tool": "pymupdf4llm.to_markdown",
+    "classification": "mapped_verified",
+    "identity_status": "verified"
+  }
+}
+```
+
 - `get_page(attachment_key, page, max_chars=12000)` — returns the stored text of one physical PDF
   page (1-based index into the file, not the printed page number), bounded and marked
   `untrusted_source`, with `previous_page`/`next_page` and a `page_locator` (`page`, `page_sha256` of
@@ -378,7 +455,7 @@ annotation tools still answer, with the index-derived fields unknown. See
 
 A typical evidence workflow is: search, inspect `matched_fields`, retrieve the returned
 `source_locator.chunk_index` while passing its `chunk_sha256` so the passage is verified to be the
-one the hit contained, then cite the human-readable title/creator/year/DOI (or citation key) while
+one the hit contained, check it for conditions and exceptions with `get_section`, then cite the human-readable title/creator/year/DOI (or citation key) while
 retaining the locator for traceability. The attachment key is a retrieval handle, not a
 bibliographic citation.
 

@@ -156,8 +156,10 @@ recorded, loses its hash this way.
 ## MCP Retrieval Reports `stale_locator`
 
 A locator carries the hash of the converted text its offsets were measured against.
-`get_fulltext_chunk` answers `stale_locator` when that text has been replaced since the locator
-was issued -- by `ocr-images` or an ordinary reconversion of that attachment.
+`get_fulltext_chunk` and `get_section` answer `stale_locator` when that text has been replaced
+since the locator was issued -- by `ocr-images` or an ordinary reconversion of that attachment.
+A `get_section` part's `chunk_sha256` (and `pdf_pages`) describe its whole stored chunk; there is
+no hash for the combined text, and no rebuild is needed to use the tool.
 
 Unlike the errors above, **nothing is broken and there is nothing to repair.** The index is
 healthy; the cited passage simply no longer exists in the form it was cited. Search again for that

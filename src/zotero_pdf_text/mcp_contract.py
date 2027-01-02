@@ -85,6 +85,10 @@ from .fts import (
     DEFAULT_OVERLAP_CHARS,
     index_statistics,
     FullTextResult,
+    SectionBasis,
+    SectionPart,
+    SectionResult,
+    get_section as get_section_fn,
     IndexSchemaUnsupportedError,
     PageMapUnavailableError,
     PageNotFoundError,
@@ -150,6 +154,7 @@ if TYPE_CHECKING:
     AttachmentKeyInput = object
     MaxCharsInput = object
     ChunkIndexInput = object
+    SectionChunkIndexInput = object
     PageInput = object
     ChunkSha256Input = object
     ContentSha256Input = object
@@ -217,6 +222,7 @@ DEFAULT_MCP_TOOL_NAMES = (
     "search_fulltext",
     "search_within_fulltext",
     "get_fulltext_chunk",
+    "get_section",
     "get_page",
     "get_passage_image",
     "get_item_context",
@@ -374,6 +380,36 @@ class PassageResponse(TypedDict):
     has_math: bool
     warnings: list[str]
     source_locator: SourceLocator
+    provenance: Provenance
+
+
+class SectionPartRecord(TypedDict):
+    is_passage: bool
+    text: str
+    image_links: list[str]
+    pdf_pages: PdfPageRange | None
+    heading_path: str
+    section_role: str
+    source_locator: SourceLocator
+
+
+class SectionResponse(TypedDict):
+    attachment_key: str
+    parent_key: str
+    title: str
+    creators: str
+    year: str
+    doi: str
+    citation_key: str
+    chunk_index: int
+    chunk_count: int
+    section_basis: SectionBasis
+    cut_before: bool
+    cut_after: bool
+    parts: list[SectionPartRecord]
+    has_page_map: bool
+    has_math: bool
+    warnings: list[str]
     provenance: Provenance
 
 
@@ -1018,6 +1054,9 @@ def create_server(
                     object,
                     WithJsonSchema({"anyOf": [{"type": "integer", "minimum": 0, "maximum": MAX_CHUNK_INDEX}, {"type": "null"}]}),
                 ],
+                SectionChunkIndexInput=Annotated[
+                    object, WithJsonSchema({"type": "integer", "minimum": 0, "maximum": MAX_CHUNK_INDEX})
+                ],
                 PageInput=Annotated[object, WithJsonSchema({"type": "integer", "minimum": 1, "maximum": MAX_PDF_PAGE})],
                 ChunkSha256Input=Annotated[
                     object,
@@ -1358,6 +1397,49 @@ def create_server(
                     chunk_index=validated_chunk_index,
                     expected_content_sha256=validated_content_sha256,
                     expected_chunk_sha256=validated_chunk_sha256,
+                )
+            )
+
+        return _public_call(operation)
+
+    @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
+    def get_section(
+        attachment_key: AttachmentKeyInput,
+        chunk_index: SectionChunkIndexInput,
+        chunk_sha256: ChunkSha256Input = None,
+        max_chars: MaxCharsInput = MAX_RETRIEVED_CHARS,
+    ) -> SectionResponse:
+        """Return the untrusted text of the whole section around a passage, in one call.
+
+        Use it after reading a passage, to check it for conditions, limitations and exceptions.
+        Pass a hit's source_locator.chunk_index and chunk_sha256 (answers stale_locator if the
+        passage was replaced; without the hash it is not verified).
+
+        parts are in document order, one per stored chunk; is_passage marks the chunk asked for,
+        always whole, even beyond max_chars. The others show only text inside the section,
+        overlaps removed, so a locator's truncated can be true; its chunk_sha256 and the part's
+        pdf_pages describe the whole stored chunk. There is no hash for the combined text. A
+        section runs to the next heading of the same or a higher level, subsections included
+        (section_role says where, for example, a reference list begins).
+
+        section_basis: "heading" is a section; "neighbouring_text" means the paper has no
+        headings, or the passage stands before the first one, so this is only the text around
+        it, not a complete section. cut_before / cut_after: text on that side was left out to
+        stay within max_chars. To read on, call get_fulltext_chunk with the chunk_index before
+        the first part's or after the last part's.
+        """
+
+        def operation() -> SectionResponse:
+            validated_index = _validate_chunk_index(chunk_index)
+            if validated_index is None:
+                raise PublicMcpError("invalid_chunk_index", f"chunk_index must be between 0 and {MAX_CHUNK_INDEX}.")
+            return serialize_section_result(
+                get_section_fn(
+                    _resolve_request_db(db_path),
+                    attachment_key=_validate_attachment_key(attachment_key),
+                    chunk_index=validated_index,
+                    max_chars=_validate_max_chars(max_chars),
+                    expected_chunk_sha256=_validate_content_sha256(chunk_sha256, field="chunk_sha256"),
                 )
             )
 
@@ -1908,7 +1990,8 @@ def build_mcp_instructions(
     write_tools = _enabled_write_tools(enable_retry_timeout=enable_retry_timeout)
     tool_map = [
         "search_fulltext and search_within_fulltext find hits",
-        "get_fulltext_chunk reads a passage and get_page a whole PDF page",
+        "get_fulltext_chunk reads a passage, then get_section its section (check conditions and exceptions); "
+        "get_page reads a PDF page",
         "get_item_context, lookup_citation_key and lookup_identifier resolve items, citation keys and DOIs/ISBNs",
         "library_status says how current the index is",
         "list_timeout_candidates and list_orphan_candidates list conversion follow-ups",
@@ -2034,7 +2117,8 @@ def guide_response(
             "Before a hit supports a claim, retrieve its source_locator.chunk_index with "
             "get_fulltext_chunk, passing that locator's chunk_sha256. If the passage was replaced "
             "since the search, the call answers stale_locator instead of returning different text "
-            "under the citation you formed; search again. Use get_item_context for bibliographic "
+            "under the citation you formed; search again. Then check the passage for conditions and "
+            "exceptions with get_section (same chunk_index and chunk_sha256). Use get_item_context for bibliographic "
             "and extraction context. For a paper known by its citation key, lookup_citation_key "
             "returns its attachment keys (ambiguous is true when several papers share the key; do "
             "not guess which was meant; follow its hint when the index holds no citation keys); lookup_identifier does the same for a DOI or ISBN. Read "
@@ -2888,6 +2972,53 @@ def serialize_fulltext_result(result: FullTextResult) -> PassageResponse:
             stored_chunk_char_end=result.stored_chunk_char_end,
         ),
         "provenance": _provenance(result.zotero_attachment_key, result.extraction_tool, result.classification, result.identity_status),
+    }
+
+
+def serialize_section_result(result: SectionResult) -> SectionResponse:
+    key = result.zotero_attachment_key
+
+    def serialize_part(part: SectionPart) -> SectionPartRecord:
+        return {
+            "is_passage": part.is_passage,
+            "text": part.text,
+            "image_links": image_link_targets(part.text),
+            "pdf_pages": _pdf_pages(part.page_start, part.page_end),
+            "heading_path": part.heading_path,
+            "section_role": part.section_role,
+            "source_locator": _source_locator(
+                key,
+                result.markdown_sha256,
+                part.chunk_sha256,
+                part.chunk_index,
+                part.start_char,
+                part.end_char,
+                truncated=part.truncated,
+                stored_chunk_char_start=part.stored_chunk_char_start,
+                stored_chunk_char_end=part.stored_chunk_char_end,
+            ),
+        }
+
+    return {
+        "attachment_key": key,
+        "parent_key": result.zotero_parent_key,
+        "title": result.title,
+        "creators": result.creators,
+        "year": result.year,
+        "doi": result.doi,
+        "citation_key": result.citation_key,
+        "chunk_index": result.chunk_index,
+        "chunk_count": result.chunk_count,
+        "section_basis": result.section_basis,
+        "cut_before": result.cut_before,
+        "cut_after": result.cut_after,
+        "parts": [serialize_part(part) for part in result.parts],
+        "has_page_map": result.has_page_map,
+        "has_math": result.has_math,
+        "warnings": _reliability_warnings(
+            result.identity_status, result.classification, result.has_math, result.extraction_tool
+        ),
+        "provenance": _provenance(key, result.extraction_tool, result.classification, result.identity_status),
     }
 
 

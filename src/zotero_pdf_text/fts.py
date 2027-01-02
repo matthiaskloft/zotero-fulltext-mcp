@@ -1417,6 +1417,303 @@ def get_page(db_path: Path, *, attachment_key: str, page: int, max_chars: int) -
     )
 
 
+SectionBasis = Literal["heading", "neighbouring_text"]
+
+
+@dataclass(frozen=True)
+class SectionPart:
+    """One stored chunk's share of a section; offsets address the converted text."""
+
+    is_passage: bool
+    chunk_index: int
+    chunk_sha256: str  # of the whole stored chunk, as are the pages
+    text: str
+    start_char: int
+    end_char: int
+    stored_chunk_char_start: int
+    stored_chunk_char_end: int
+    truncated: bool
+    page_start: int | None
+    page_end: int | None
+    heading_path: str
+    section_role: str
+
+
+@dataclass(frozen=True)
+class SectionResult:
+    zotero_parent_key: str
+    zotero_attachment_key: str
+    title: str
+    creators: str
+    year: str
+    doi: str
+    citation_key: str
+    chunk_index: int
+    chunk_count: int
+    section_basis: SectionBasis
+    cut_before: bool
+    cut_after: bool
+    parts: list[SectionPart]
+    has_page_map: bool
+    has_math: bool
+    markdown_sha256: str
+    extraction_tool: str
+    classification: str
+    identity_status: str
+
+
+def get_section(
+    db_path: Path,
+    *,
+    attachment_key: str,
+    chunk_index: int,
+    max_chars: int,
+    expected_chunk_sha256: str | None = None,
+) -> SectionResult:
+    """Return the section around one stored chunk, one part per chunk, from the index alone.
+
+    A section runs from its heading to the next heading of the same or a higher level. A chunk
+    with text from several sections gets all of them. Without a heading around the passage, the
+    neighbouring text is returned instead (section_basis "neighbouring_text"). The passage is
+    always whole; neighbours are added nearest first, alternating sides, while all part texts fit
+    in max_chars. cut_before and cut_after say that text was left out on that side.
+
+    Raises KeyError for an unknown attachment, ChunkNotFoundError for an unknown chunk and
+    StaleLocatorError when expected_chunk_sha256 does not match the stored chunk.
+    """
+    con = connect_readonly(db_path)
+    con.row_factory = sqlite3.Row
+    try:
+        metadata = con.execute(
+            "SELECT * FROM metadata WHERE zotero_attachment_key = ?", (attachment_key,)
+        ).fetchone()
+        if metadata is None:
+            raise KeyError(f"No record found for attachment key {attachment_key}")
+        has_pages = _page_schema(con)
+        rows = con.execute(
+            f"""
+            SELECT chunk_index, start_char, end_char, text, {_chunk_page_columns(con)},
+                {_chunk_section_column(con)}
+            FROM chunks WHERE record_id = ? ORDER BY chunk_index
+            """,
+            (metadata["record_id"],),
+        ).fetchall()
+        pages = (
+            con.execute(
+                "SELECT start_char, text FROM pages WHERE record_id = ? ORDER BY start_char",
+                (metadata["record_id"],),
+            ).fetchall()
+            if has_pages
+            else []
+        )
+    finally:
+        con.close()
+    position = next((i for i, row in enumerate(rows) if row["chunk_index"] == chunk_index), None)
+    if position is None:
+        raise ChunkNotFoundError(f"Chunk {chunk_index} does not exist for attachment {attachment_key}")
+    passage = rows[position]
+    check_chunk_freshness(
+        expected_chunk_sha256, passage["text"], attachment_key=attachment_key, chunk_index=chunk_index
+    )
+
+    text, unsure_starts = _text_from_chunks(rows, [(int(page[0]), str(page[1])) for page in pages])
+    # Without the column, nothing can show that an unsure "#" chunk start is no heading.
+    # Only a piece of a split paragraph can begin mid-line, and such a piece holds no paragraph break.
+    unsure_paths = {
+        start: str(row["heading_path"])
+        for start, row in unsure_starts.items()
+        if has_pages and not _PARAGRAPH_BREAK_RE.search(row["text"])
+    }
+    headings = _index_headings(text, unsure_paths)
+    start = int(passage["start_char"])
+    end = start + len(passage["text"])
+    basis, lower, upper = _section_bounds(text, headings, start, end)
+
+    # (start, path, has_body) entries as _heading_path_at reads them, the first for the preamble.
+    entries = [(0, "", bool(text[: headings[0][0] if headings else len(text)].strip()))]
+    for i, (heading_start, _level, path) in enumerate(headings):
+        next_start = headings[i + 1][0] if i + 1 < len(headings) else len(text)
+        entries.append((heading_start, path, _has_body(text, heading_start, next_start, heading=True)))
+    offsets = [entry[0] for entry in entries]
+
+    def part(row: sqlite3.Row, low: int, high: int, *, is_passage: bool = False) -> SectionPart | None:
+        """The stored chunk's text inside [low, high), or None when only whitespace is left."""
+        stored_start = int(row["start_char"])
+        low = max(low, stored_start)
+        raw = row["text"][low - stored_start : max(high - stored_start, 0)]
+        shown = raw.strip()
+        if not shown:
+            return None
+        low += len(raw) - len(raw.lstrip())
+        return SectionPart(
+            is_passage=is_passage,
+            chunk_index=int(row["chunk_index"]),
+            chunk_sha256=chunk_sha256(row["text"]),
+            text=shown,
+            start_char=low,
+            end_char=low + len(shown),
+            stored_chunk_char_start=stored_start,
+            stored_chunk_char_end=int(row["end_char"]),
+            truncated=len(shown) < len(row["text"]),
+            page_start=row["page_start"],
+            page_end=row["page_end"],
+            heading_path=_heading_path_at(entries, offsets, low, low + len(shown)),
+            section_role=row["section_role"],
+        )
+
+    def preceding() -> Iterable[SectionPart]:
+        covered = start
+        for row in reversed(rows[:position]):
+            found = part(row, lower, covered)
+            covered = min(covered, int(row["start_char"]))
+            if found:
+                yield found
+            if covered <= lower:
+                return
+
+    def following() -> Iterable[SectionPart]:
+        covered = end
+        for row in rows[position + 1 :]:
+            if int(row["start_char"]) >= upper:
+                return
+            found = part(row, covered, upper)
+            covered = max(covered, int(row["start_char"]) + len(row["text"]))
+            if found:
+                yield found
+
+    # The passage is shown whole and as stored, even where it is longer than max_chars.
+    whole = cast(SectionPart, part(passage, start, end, is_passage=True))
+    total = len(whole.text)
+    before: list[SectionPart] = []
+    after: list[SectionPart] = []
+    cut = {"before": False, "after": False}
+    open_sides = [("after", iter(following()), after), ("before", iter(preceding()), before)]
+    while open_sides:
+        for side in list(open_sides):
+            name, candidates, taken = side
+            found = next(candidates, None)
+            if found is not None and total + len(found.text) <= max_chars:
+                taken.append(found)
+                total += len(found.text)
+                continue
+            cut[name] = found is not None
+            open_sides.remove(side)
+
+    return SectionResult(
+        zotero_parent_key=metadata["zotero_parent_key"],
+        zotero_attachment_key=metadata["zotero_attachment_key"],
+        title=metadata["title"],
+        creators=metadata["creators"],
+        year=metadata["year"],
+        doi=metadata["doi"],
+        citation_key=metadata["citation_key"],
+        chunk_index=chunk_index,
+        chunk_count=len(rows),
+        section_basis=basis,
+        cut_before=cut["before"],
+        cut_after=cut["after"],
+        parts=[*reversed(before), whole, *after],
+        has_page_map=bool(pages),
+        has_math=bool(metadata["has_math"]),
+        markdown_sha256=metadata["markdown_sha256"],
+        extraction_tool=metadata["extraction_tool"],
+        classification=metadata["classification"],
+        identity_status=metadata["identity_status"],
+    )
+
+
+def _text_from_chunks(
+    rows: list[sqlite3.Row], pages: list[tuple[int, str]]
+) -> tuple[str, dict[int, sqlite3.Row]]:
+    """The converted text as far as the index holds it, and the chunks whose line start is unsure.
+
+    Chunks are placed at their offsets. The whitespace between them is not stored: page text
+    supplies it where recorded, else it reads as line breaks. The returned mapping holds, by start
+    offset, each chunk whose preceding character neither a chunk nor a page records.
+    """
+    pieces: list[str] = []
+    unsure: dict[int, sqlite3.Row] = {}
+    length = 0
+    page = 0
+    for row in rows:
+        start = int(row["start_char"])
+        if start > length:
+            gap = ["\n"] * (start - length)
+            known = False
+            while page < len(pages) and pages[page][0] < start:
+                page_start, page_text = pages[page]
+                low, high = max(page_start, length), min(page_start + len(page_text), start)
+                if low < high:
+                    gap[low - length : high - length] = page_text[low - page_start : high - page_start]
+                    known = known or high == start
+                if page_start + len(page_text) > start:
+                    break
+                page += 1
+            if not known:
+                unsure[start] = row
+            pieces.append("".join(gap))
+            length = start
+        added = row["text"][length - start :]
+        pieces.append(added)
+        length += len(added)
+    return "".join(pieces), unsure
+
+
+def _index_headings(text: str, unsure_paths: dict[int, str]) -> list[tuple[int, int, str]]:
+    """``(start, level, heading_path)`` of each heading, by the index build's rules (see _sections).
+
+    unsure_paths holds the stored heading_path of chunks that may begin in the middle of a line. A
+    "#" there is a heading only if that path differs from the one in force before it, or that one
+    already names its title (a repeated heading, possibly with the same subsection).
+    """
+    fences = [m.start() for m in _FENCE_RE.finditer(text)]
+    headings: list[tuple[int, int, str]] = []
+    stack: list[tuple[int, str]] = []
+    path = ""
+    for start, line, level, raw_title in _heading_lines(text):
+        if bisect.bisect_left(fences, start) % 2 or _FALLBACK_PAGE_MARKER_RE.fullmatch(line):
+            continue
+        title = raw_title.replace("**", "").replace("__", "").strip()[:MAX_HEADING_PATH_CHARS]
+        if unsure_paths.get(start) == path and all(name != title for _level, name in stack):
+            continue
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        stack.append((level, title))
+        path = " > ".join(name for _level, name in stack if name)[:MAX_HEADING_PATH_CHARS]
+        headings.append((start, level, path))
+    return headings
+
+
+def _section_bounds(
+    text: str, headings: list[tuple[int, int, str]], start: int, end: int
+) -> tuple[SectionBasis, int, int]:
+    """The basis and the ``[lower, upper)`` range of text around the passage ``[start, end)``."""
+    if not headings:
+        return "neighbouring_text", 0, len(text)
+    if end <= headings[0][0]:
+        return "neighbouring_text", 0, headings[0][0]
+    starts = [heading[0] for heading in headings]
+    # Where each heading's section ends: at the next heading of the same or a higher level.
+    ends = [len(text)] * len(headings)
+    later: list[int] = []
+    for i in range(len(headings) - 1, -1, -1):
+        while later and headings[later[-1]][1] > headings[i][1]:
+            later.pop()
+        if later:
+            ends[i] = starts[later[-1]]
+        later.append(i)
+    touched, with_body = [], []
+    for i in range(max(bisect.bisect_right(starts, start) - 1, 0), bisect.bisect_left(starts, end)):
+        next_start = starts[i + 1] if i + 1 < len(starts) else len(text)
+        if text[max(start, starts[i]) : min(end, next_start)].strip():
+            touched.append(i)
+            # A bare heading (a title line above a section) does not widen the answer.
+            if _has_body(text, starts[i], next_start, heading=True):
+                with_body.append(i)
+    chosen = with_body or touched
+    return "heading", min(start, starts[chosen[0]]), max(end, *(ends[i] for i in chosen))
+
+
 def get_markdown_path(db_path: Path, *, attachment_key: str) -> str:
     """Return the indexed converted-Markdown path for one attachment, for server-side use only.
 

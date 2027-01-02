@@ -103,7 +103,9 @@ and `--overlap-chars`.
 - Zotero MCP: live metadata, collections, tags, child attachments, notes, and
   Zotero URIs. Zotero must be running.
 - Full-text MCP: the default surface is bounded, read-only search (`search_fulltext`, and
-  `search_within_fulltext` for one attachment), passage retrieval (`get_fulltext_chunk`, and
+  `search_within_fulltext` for one attachment), passage retrieval (`get_fulltext_chunk`,
+  `get_section` for the whole section around a passage, with boundaries found at read time from the
+  stored chunks so no rebuild is needed, and
   `get_passage_image` for the extracted images a passage links to), item
   context (`get_item_context`, `lookup_citation_key`, `lookup_identifier` for a DOI or ISBN) and index status (`library_status`) over
   converted Markdown. It never launches Zotero or exposes local paths; returned
@@ -112,7 +114,9 @@ and `--overlap-chars`.
   SHA-256 and to a per-chunk SHA-256 derived at read time. Those hashes are not only descriptive:
   passing one back to `get_fulltext_chunk` has it verified against the index, and a passage
   replaced since the locator was issued answers `stale_locator` rather than returning different
-  text under a citation the caller already formed. Exact passage reads expose bounded chunk
+  text under a citation the caller already formed. `get_section` verifies the passage's chunk hash
+  the same way; each of its parts carries the hash and pages of its whole stored chunk, and there
+  is no hash for the combined text. Exact passage reads expose bounded chunk
   navigation and distinguish the returned span from a larger stored chunk; leading previews are
   explicitly not exact chunk cursors, and carry no chunk hash because they span several. Listing
   timeout candidates (`list_timeout_candidates`) and orphan-parent candidates

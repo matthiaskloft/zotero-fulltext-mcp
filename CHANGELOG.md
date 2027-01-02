@@ -7,6 +7,11 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- The MCP tool `get_section` returns the whole section around a passage in one call, one part per
+  stored chunk with its own source locator, to check a passage for conditions and exceptions. It
+  takes a hit's `chunk_index` and `chunk_sha256`, cuts to `max_chars` (at most 12,000) and says on
+  which side. It works on existing indexes without a rebuild. A part's hash and pages describe its
+  whole stored chunk; there is no hash for the combined text (#337).
 - `zotero-pdf-text init` writes a config from Zotero's profile into `~/ZoteroFullText`, and
   `zotero-pdf-text setup` goes on to check it, convert the PDFs, build the index and register
   Claude Code (only when no `zotero-fulltext` registration exists; an existing one is never
