@@ -1579,9 +1579,9 @@ def create_server(
         indexed, because an attachment that was never converted appears in none of its numbers.
         `papers` and `papers_with_citation_key` count distinct indexed parents.
         `library` is the audit's comparison against Zotero and the files on disk. It is null
-        only when no comparison could be produced at all -- no config, a config whose paths
-        are missing, no snapshot, a failed audit, or a publication landing mid-measurement --
-        and `library_unavailable_reason` then says which and what to do: usually a CLI
+        only when no comparison could be produced -- no config, missing config paths, no
+        snapshot, a failed audit, or a publication landing mid-measurement -- and
+        `library_unavailable_reason` then says which and what to do: usually a CLI
         command, and for a mid-measurement publication simply to ask again.
 
         A non-null `library` is not necessarily a complete comparison. Check
@@ -1589,8 +1589,7 @@ def create_server(
         so the membership statuses (current, unindexed, orphaned_index) are withheld and
         read 0 while membership_unchecked carries those attachments, and
         `attachments_compared` is null because the key set is not a library total.
-        File-level findings are unaffected. `library_unavailable_reason` is null in that
-        case, because a comparison was produced.
+        File-level findings are unaffected, and `library_unavailable_reason` is null.
 
         Its counts overlap: one attachment can hold several statuses, so they do not
         sum to `attachments_compared`. `source_provenance_unknown` states how much of the
@@ -1598,7 +1597,7 @@ def create_server(
         the database; relay its `warning` and `deprecation` if set.
 
         Read-only; moves, rewrites and re-converts nothing. The index half is measured on
-        every call. The audit half is reused for a short period because it copies and hashes
+        every call. The audit half is reused briefly because it copies and hashes
         Zotero's database; `from_cache` and `cache_age_seconds` say when that happened, so a
         reused answer is never mistaken for a fresh measurement.
         """
