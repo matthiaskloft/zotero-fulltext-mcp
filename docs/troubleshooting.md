@@ -64,7 +64,9 @@ The MCP server answers `database_unavailable` ("the database file of the publish
 index is missing") when the version folder named by `current.json` has lost only
 `index.sqlite`, for example because a sync client transferred the small files and not the large
 database. It answers `index_schema_unsupported` for a database of another schema or a file that
-is not a SQLite database. Publish a fresh version:
+is not a SQLite database. For the missing database file, `check-setup --require-mcp` and
+`search-fts` say that the database file is missing and name the same repair. Publish a fresh
+version:
 
 ```powershell
 & $python -m zotero_pdf_text rebuild-index --config .\config.json
@@ -91,8 +93,13 @@ data.
 ```
 
 1500 and 150 are the defaults. If you built the index with other sizes, use yours; each version
-folder's `artifact_manifest.json` records them. The messages of CLI commands such as
-`check-setup` can still name a plain `rebuild-index` for this state.
+folder's `artifact_manifest.json` records them. CLI commands such as `check-setup` and
+`search-fts` name this same cause and repair.
+
+A version that still has `index.sqlite` but lost `index.jsonl` or a readable
+`artifact_manifest.json` can still be searched, but a plain `rebuild-index` fails and names the
+same repair. Take the copy of `index.jsonl` from another version folder or a backup if this one
+has none.
 
 ## Index Schema Unsupported After Upgrading (`source_sha256`, `indexed_at`)
 

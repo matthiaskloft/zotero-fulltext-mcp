@@ -1489,6 +1489,7 @@ class SearchCliTests(unittest.TestCase):
         self.assertEqual(payload["results"][0]["matched_fields"], ["title"])
 
     # GH-308 AC-22
+    # GH-323 AC-2
     def test_search_fts_keeps_its_message_for_a_missing_database_file(self):
         from test_mcp_server import _build_index
 

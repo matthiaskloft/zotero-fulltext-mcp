@@ -36,6 +36,8 @@ from .annotations import refresh_annotation_store
 from .artifacts import (
     ArtifactError,
     ManagedIndexMissingError,
+    _DatabaseMissingError,
+    _pointer_repair,
     current_generation_jsonl,
     recover_pending_publication,
     resolve_reader_db_path,
@@ -3259,10 +3261,15 @@ def _check_published_index(config_path: Path, db_path: Path) -> tuple[bool, str]
             "no published index generation yet; convert and publish one with "
             f"'zotero-pdf-text convert-new --config {_shell_quote(str(config_path))}'"
         )
+    except _DatabaseMissingError:
+        return False, (
+            "the database file of the published index is missing; re-publish with "
+            f"'zotero-pdf-text rebuild-index --config {_shell_quote(str(config_path))}'"
+        )
     except ArtifactError:
         return False, (
-            "the current index pointer is invalid or names a missing generation; re-publish with "
-            f"'zotero-pdf-text rebuild-index --config {_shell_quote(str(config_path))}'"
+            "the current index pointer is invalid, or the version it names is missing or may be "
+            f"incomplete. {_pointer_repair(f' --config {_shell_quote(str(config_path))}')}"
         )
     try:
         connect_readonly(resolved.db_path).close()
