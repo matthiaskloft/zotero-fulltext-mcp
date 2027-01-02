@@ -1426,8 +1426,7 @@ def create_server(
         headings, or the passage stands before the first one, so this is only the text around
         it, not a complete section. cut_before / cut_after: text on that side was left out to
         stay within max_chars. To read on, call get_fulltext_chunk with the chunk_index before
-        the first part's or after the last part's; if that part is truncated, its own
-        chunk_index holds the rest.
+        the first part's or after the last part's.
         """
 
         def operation() -> SectionResponse:
