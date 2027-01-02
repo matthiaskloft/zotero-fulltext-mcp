@@ -29,6 +29,11 @@ on:
 permissions:
   contents: read
 
+# As in ci.yml: only a newer push to the same pull request cancels a run.
+concurrency:
+  group: live-zotero-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   live-zotero:
     runs-on: ubuntu-latest

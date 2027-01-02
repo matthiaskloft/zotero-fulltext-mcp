@@ -153,8 +153,10 @@ could verify an unrelated PDF. That case is not planted yet.
 
 ## CI and troubleshooting
 
-Regular CI runs locked host tests on Windows, macOS and Linux. The separate live Zotero
-workflow builds the same image on Linux and runs the synthetic tests offline. Neither job
+Regular CI runs locked host tests on Windows, macOS and Linux: with Python 3.11 on a pull request,
+and with 3.11 and 3.12 after the merge and before a release. The tests run in parallel
+(pytest-xdist), and a new push to a pull request cancels the run for the older commit. The
+separate live Zotero workflow builds the same image on Linux and runs the synthetic tests offline. Neither job
 requires an LLM, account or private library. Publisher acquisition and agent runs are optional
 network-dependent checks. See [live-zotero-test.md](live-zotero-test.md) for direct Docker and
 Compose commands; Compose is optional when using the helper.
