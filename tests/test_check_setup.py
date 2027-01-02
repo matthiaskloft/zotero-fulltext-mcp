@@ -390,6 +390,22 @@ class PublishedIndexCheckTests(unittest.TestCase):
             self.assertNotIn(str(root / "output"), result.detail)
             self.assertEqual(db_path.read_bytes(), before)
 
+    # GH-308 AC-22
+    def test_missing_database_file_keeps_the_invalid_pointer_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = _write_setup_config(root)
+            _publish_fixture_generation(root / "output").unlink()
+
+            result = self._index_result(config_path)
+
+            self.assertFalse(result.ok)
+            self.assertEqual(
+                result.detail,
+                "the current index pointer is invalid or names a missing generation; re-publish with "
+                f"'zotero-pdf-text rebuild-index --config {_shell_quote(str(config_path))}'",
+            )
+
     def test_missing_generation_fails_with_distinct_message(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

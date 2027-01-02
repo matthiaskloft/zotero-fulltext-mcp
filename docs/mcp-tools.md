@@ -307,6 +307,25 @@ single text message contains a stable public code (for example, `invalid_query:`
 endpoints, exception representations, or traceback. A disabled optional tool is absent from the
 tool list and therefore uses the MCP client's ordinary unknown-tool behavior.
 
+A damaged or missing index does not stop the server. Every tool that needs the index answers one
+of the codes below until the index is repaired; no restart is needed. At startup the server also
+writes one line with the same code and message to stderr
+(`{"ok": false, "error": {"code": ..., "message": ...}}`). The startup check opens the database,
+checks its schema and looks one word up. It does not read the whole database, so damage elsewhere
+in it shows only when a tool reads that part (`index_unavailable`):
+
+| Code | State | Repair the message names |
+|---|---|---|
+| `database_unavailable` | No index is published, or the published version lost its database file (two different messages) | `rebuild-index` |
+| `index_pointer_invalid` | `current.json` is malformed, or the version it names is missing or incomplete | `rebuild-index --from-jsonl` with both chunk sizes |
+| `index_schema_unsupported` | Unsupported schema, or not a SQLite database | `rebuild-index` |
+| `index_unavailable` | The database fails while it is read | `rebuild-index`, if the error persists |
+
+`library_status` answers `index_not_published` instead of `database_unavailable` and
+`index_pointer_invalid`, with the same message for a damaged index. The candidate lists and the
+annotation tools still answer, with the index-derived fields unknown. See
+[troubleshooting](troubleshooting.md#sqlite-fts-missing-pointer-invalid-or-schema-unsupported).
+
 A typical evidence workflow is: search, inspect `matched_fields`, retrieve the returned
 `source_locator.chunk_index` while passing its `chunk_sha256` so the passage is verified to be the
 one the hit contained, then cite the human-readable title/creator/year/DOI (or citation key) while

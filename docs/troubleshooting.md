@@ -29,19 +29,53 @@ Steps:
 3. If MCP still fails, restart stale `pyzotero-mcp` processes.
 4. Re-run the Zotero MCP search.
 
+## MCP Server Shows Only A Closed Connection
+
+Version 0.18.1 and earlier exit at startup when the published index is damaged, and the MCP
+client shows only `CONNECTION_CLOSED` (or "connection closed"). Newer versions stay connected:
+the tool call that needs the index answers an error that names the cause and the repair, and the
+server writes one line with the same code and message to stderr when its startup check finds the
+problem. Upgrade, or check
+the index with `check-setup --require-mcp`. The server picks a repair up without a restart
+(an older server that has exited must be restarted).
+
 ## SQLite FTS Missing, Pointer Invalid, or Schema Unsupported
 
-If `search-fts` (or the MCP server at startup) reports a missing database, an invalid managed
-index pointer (`index_pointer_invalid`), or an unsupported index schema
-(`index_schema_unsupported`), publish a fresh managed generation:
+### Database file missing, or schema unsupported
+
+The MCP server answers `database_unavailable` ("the database file of the published full-text
+index is missing") when the version folder named by `current.json` has lost only
+`index.sqlite`, for example because a sync client transferred the small files and not the large
+database. It answers `index_schema_unsupported` for a database of another schema or a file that
+is not a SQLite database. Publish a fresh version:
 
 ```powershell
 & $python -m zotero_pdf_text rebuild-index --config .\config.json
 ```
 
 This snapshots the current (or legacy) JSONL sidecar into a validated generation and atomically
-repoints `current.json` at it. A corrupt/hand-edited `current.json` is never silently ignored in
-favor of stale data — readers fail loudly until a valid generation is re-published.
+repoints `current.json` at it. If the index lives in a synced folder, see
+[Keep The Search Index Out Of Synced Folders](architecture.md#keep-the-search-index-out-of-synced-folders).
+
+### Pointer invalid, or version missing or incomplete (`index_pointer_invalid`)
+
+`current.json` is malformed, or the version folder it names is missing or incomplete. A plain
+`rebuild-index` does **not** repair this, because it reads its source and chunk sizes through
+the pointer. A corrupt or hand-edited `current.json` is never silently ignored in favor of stale
+data.
+
+1. Copy `index.jsonl` out of a version folder in `index\versions` to a place outside the index
+   folder (usually the newest one: the names start with a UTC timestamp). Do this first:
+   publishing removes the version folders that the new pointer does not name.
+2. Rebuild from the copy, giving both chunk sizes:
+
+```powershell
+& $python -m zotero_pdf_text rebuild-index --config .\config.json --from-jsonl <copy of index.jsonl> --chunk-chars 1500 --overlap-chars 150
+```
+
+1500 and 150 are the defaults. If you built the index with other sizes, use yours; each version
+folder's `artifact_manifest.json` records them. The messages of CLI commands such as
+`check-setup` can still name a plain `rebuild-index` for this state.
 
 ## Index Schema Unsupported After Upgrading (`source_sha256`, `indexed_at`)
 

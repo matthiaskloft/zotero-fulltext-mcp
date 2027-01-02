@@ -83,8 +83,8 @@ the tag's own `uv.lock` into a separate environment under `test-results/`. The d
 is not touched. That environment builds the agent-suite fixture library with the old CLI, after
 checking that `zotero_pdf_text` really comes from the old install. This checkout's MCP server then
 opens the library over stdio and runs `search_fulltext`, `get_fulltext_chunk` and
-`library_status`. If the server refuses the index at startup, the command prints the server's
-error as a client would receive it. The exit status is non-zero when any step fails. The work
+`library_status`. If the server cannot use the index, the command prints the tool error a client
+receives and the server's stderr, which names the cause. The exit status is non-zero when any step fails. The work
 directory is kept after a failure, and after a pass only with `--keep`. Requires uv on `PATH`.
 
 ## Seeded curation library

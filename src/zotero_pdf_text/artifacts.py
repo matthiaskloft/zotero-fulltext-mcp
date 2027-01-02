@@ -71,6 +71,10 @@ class CurrentPointerError(ArtifactError):
     """current.json exists but is unreadable, malformed, or names an invalid generation."""
 
 
+class _DatabaseMissingError(CurrentPointerError):
+    """The named version lacks only its database, so a plain rebuild-index can restore it."""
+
+
 class ManagedIndexMissingError(ArtifactError):
     """No current.json exists next to the requested database path: no index is published here."""
 
@@ -166,7 +170,7 @@ def read_current_pointer(index_root: Path) -> dict[str, object] | None:
         return None
     try:
         data = json.loads(paths.pointer_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # ValueError: invalid JSON or not UTF-8
         raise CurrentPointerError(
             f"{paths.pointer_path} is unreadable or not valid JSON ({exc}). "
             "Re-publish with 'zotero-pdf-text rebuild-index' to restore a valid pointer."
@@ -215,7 +219,12 @@ def resolve_reader_generation(db_path: Path) -> ResolvedGeneration:
     generation_dir = resolve_generation_dir(index_root, generation_id)
     resolved = generation_dir / GENERATION_DB_FILENAME
     if not resolved.is_file():
-        raise CurrentPointerError(
+        error: type[CurrentPointerError] = CurrentPointerError
+        if (generation_dir / GENERATION_JSONL_FILENAME).is_file():
+            with contextlib.suppress(ArtifactError, ValueError):
+                read_generation_manifest(index_root, generation_id)
+                error = _DatabaseMissingError
+        raise error(
             f"current.json names generation '{generation_id}' but its database "
             "file is missing. Re-publish with 'zotero-pdf-text rebuild-index'."
         )
