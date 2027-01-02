@@ -67,16 +67,22 @@ def _sha(path: Path) -> str:
 class _Extractor:
     """Fake extractor subprocess: records which PDFs were extracted, optionally interrupts one."""
 
-    def __init__(self, interrupt_on: str | None = None) -> None:
+    def __init__(self, interrupt_on: str | None = None, interrupt_after: str | None = None) -> None:
         self.extracted: list[str] = []
         self.interrupt_on = interrupt_on
+        self.interrupt_after = interrupt_after
+        self._may_interrupt = threading.Event()
         self._lock = threading.Lock()
 
     def __call__(self, args, **kwargs):
         source = Path(args[3])
         with self._lock:
             self.extracted.append(source.stem)
+        if source.stem == self.interrupt_after:
+            self._may_interrupt.set()
         if source.stem == self.interrupt_on:
+            if self.interrupt_after is not None and not self._may_interrupt.wait(30):
+                raise AssertionError(f"{self.interrupt_after} never started")
             raise KeyboardInterrupt
         Path(args[4]).write_text(f"# Text of {source.stem}\n\n{source.read_bytes()!r}", encoding="utf-8")
 
@@ -104,8 +110,8 @@ class ResumeFixture(unittest.TestCase):
             convert_verified(self.config, self.report, output_dir=self.run_dir, resume=resume, workers=workers)
         return stderr.getvalue()
 
-    def interrupted(self, key: str, *, workers: int = 1) -> _Extractor:
-        extractor = _Extractor(interrupt_on=key)
+    def interrupted(self, key: str, *, workers: int = 1, after: str | None = None) -> _Extractor:
+        extractor = _Extractor(interrupt_on=key, interrupt_after=after)
         with patch("zotero_pdf_text.converter.subprocess.run", side_effect=extractor), contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
                 convert_verified(self.config, self.report, output_dir=self.run_dir, workers=workers)
@@ -163,7 +169,8 @@ class InterruptedRunTests(ResumeFixture):
         self.assertEqual(self.manifest(), rows)
 
     def test_multiple_workers_checkpoint_every_completed_row(self):
-        self.interrupted("BBB", workers=3)
+        # The interrupt cancels rows that have not started, so it waits until the last row has.
+        self.interrupted("BBB", workers=3, after="DDD")
 
         keys = {entry.zotero_attachment_key for entry in read_checkpoint(self.run_dir / CHECKPOINT_FILENAME).values()}
         self.assertEqual(keys, {"AAA", "CCC", "DDD"})
