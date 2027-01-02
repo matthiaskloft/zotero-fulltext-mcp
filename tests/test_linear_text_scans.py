@@ -21,6 +21,7 @@ from zotero_pdf_text import annotation_links, fts, identity, image_ocr, quality
 
 SIZE = 200_000
 # Each case runs in about 0.5 s or less; before the fix most took from 2 s to well over a minute.
+# CPU time of the test process, so waiting for a busy machine (parallel tests) does not count.
 BUDGET_SECONDS = 1.0
 
 
@@ -47,9 +48,9 @@ IMAGE_SHAPES = {
 
 class TimeBudgetTests(unittest.TestCase):
     def assert_fast(self, label: str, call: Callable[[], object]) -> None:
-        start = time.perf_counter()
+        start = time.process_time()
         call()
-        elapsed = time.perf_counter() - start
+        elapsed = time.process_time() - start
         self.assertLess(elapsed, BUDGET_SECONDS, f"{label}: {elapsed:.2f} s for {SIZE} characters")
 
     def test_image_spans_at_index_and_request_time(self):
@@ -131,9 +132,9 @@ class TimeBudgetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             jsonl = Path(tmp) / "records.jsonl"
             jsonl.write_text(json.dumps(record) + "\n", encoding="utf-8")
-            start = time.perf_counter()
+            start = time.process_time()
             fts.build_fts_index(jsonl, Path(tmp) / "index.sqlite")
-            elapsed = time.perf_counter() - start
+            elapsed = time.process_time() - start
         # About 0.3 s: chunking and indexing 400 KB of text, which the scans no longer dominate.
         self.assertLess(elapsed, 5 * BUDGET_SECONDS)
 
