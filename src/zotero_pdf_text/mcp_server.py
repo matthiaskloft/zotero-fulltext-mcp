@@ -27,7 +27,10 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional project config. Required when --db is omitted.",
     )
-    parser.add_argument("--enable-bibtex", action="store_true", help="Expose the local Better BibTeX export integration.")
+    parser.add_argument("--enable-bibtex", action="store_true", help=(
+        "Expose the local BibLaTeX export: by item key (Zotero's local API, no plugin) and by citation "
+        "key (Better BibTeX)."
+    ))
     parser.add_argument(
         "--enable-retry-timeout",
         action="store_true",
@@ -52,7 +55,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--bibtex-endpoint",
         default=None,
-        help="Credential-free HTTP endpoint on Zotero's local Better BibTeX port; requires --enable-bibtex.",
+        help=(
+            "Credential-free HTTP endpoint (Better BibTeX JSON-RPC) on Zotero's local port; its host and "
+            "port also serve the item-key export. Requires --enable-bibtex."
+        ),
     )
     args = parser.parse_args(argv)
 

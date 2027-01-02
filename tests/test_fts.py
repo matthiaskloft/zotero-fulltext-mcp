@@ -22,7 +22,9 @@ from zotero_pdf_text.fts import (
     index_statistics,
     get_fulltext,
     get_item_context,
+    holds_citation_keys,
     indexed_state_by_attachment,
+    paper_citation_key_counts,
     search_fts,
 )
 
@@ -1240,6 +1242,36 @@ class IndexStatisticsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sqlite_db = self._build(Path(tmp))
             self.assertEqual(coverage_report(sqlite_db), index_statistics(sqlite_db))
+
+
+class CitationKeyCountTests(unittest.TestCase):
+    def _build(self, root: Path, records: list[tuple[str, str]]) -> Path:
+        jsonl = root / "index.jsonl"
+        jsonl.write_text(
+            "".join(
+                json.dumps(_filter_record(f"ATTACH{i}", zotero_parent_key=parent, citation_key=key)) + "\n"
+                for i, (parent, key) in enumerate(records)
+            ),
+            encoding="utf-8",
+        )
+        build_fts_index(jsonl, root / "index.sqlite")
+        return root / "index.sqlite"
+
+    # GH-310 AC-17, AC-18
+    def test_papers_count_parents_and_blank_citation_keys_do_not_count(self):
+        records = [("PARENTAA", ""), ("PARENTAA", "a2024"), ("PARENTBB", " \t\n"), ("", "c2024")]
+        with tempfile.TemporaryDirectory() as tmp:
+            db = self._build(Path(tmp), records)
+            self.assertEqual(paper_citation_key_counts(db), (2, 1))
+            self.assertTrue(holds_citation_keys(db))
+
+    # GH-310 AC-15, AC-18
+    def test_blank_keys_only_or_no_records_hold_no_citation_keys(self):
+        for records in ([("PARENTAA", "  "), ("PARENTBB", "")], []):
+            with self.subTest(records=records), tempfile.TemporaryDirectory() as tmp:
+                db = self._build(Path(tmp), records)
+                self.assertFalse(holds_citation_keys(db))
+                self.assertEqual(paper_citation_key_counts(db), (len(records), 0))
 
 
 class IndexedStateByAttachmentTests(unittest.TestCase):

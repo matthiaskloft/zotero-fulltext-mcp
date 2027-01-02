@@ -1055,10 +1055,11 @@ conversion-manifest rows with:
 
 ## Better BibTeX Export
 
-`bibtex-export`, `bibtex-add`, and `export_bibtex_entries_by_key` use citation
-keys as their join field.
+`bibtex-export`, `bibtex-add`, and `export_bibtex_entries_by_key` with `citation_keys` use
+citation keys as their join field. `export_bibtex_entries_by_key` with `parent_keys` uses
+Zotero item keys and Zotero's local API instead (see below).
 
-Returned/exported fields:
+Returned/exported fields of a citation-key export:
 
 - `citation_keys`: requested citation keys after deduplication.
 - `translator`: Better BibTeX translator, default `Better BibLaTeX`.
@@ -1073,6 +1074,15 @@ does not expose it and is bounded to 500,000 UTF-8 bytes.
 - `references_bib`
 - `added_keys`
 - `skipped_existing_keys`
+
+An item-key export (MCP only) returns, besides `provenance`:
+
+- `entries`: one `{parent_key, citation_key, entry}` per paper found, in request order.
+  `citation_key` is the one Zotero wrote into the entry; `entry` is Zotero's BibLaTeX export and
+  can hold local file paths.
+- `missing_parent_keys`: requested keys without a usable entry.
+- `duplicate_citation_keys`: `{citation_key, parent_keys}` for each citation key that several
+  entries share (case-sensitive).
 
 ## MCP Response Contract
 
@@ -1237,6 +1247,10 @@ documentation, plus `generation_id`, `published_at`, `records`, `chunks`, `total
 breakdowns. These are row counts: an attachment Zotero holds but that was never converted
 appears in none of them, so no ratio built from them is a share of the library. This half is
 measured on every call.
+
+It also has `papers`, the distinct non-empty Zotero parent keys in the index, and
+`papers_with_citation_key`, the papers of which at least one record has a non-blank citation key.
+`index-stats` does not report these two.
 
 `annotations` is `null` unless the server was started with `--enable-annotations`. Then it is
 `{available, refreshed_at, annotations, attachments, unavailable_reason}` for the annotation store

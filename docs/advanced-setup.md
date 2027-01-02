@@ -71,9 +71,11 @@ project-scoped `.codex/config.toml` can override the user entry and is not check
 changing the entry, restart Codex.
 
 The generated registration enables the safe default MCP surface. To additionally expose the
-local Better BibTeX export bridge, opt in at registration time with `--enable-bibtex`; its
-endpoint is fixed at server startup and must be a credential-free loopback HTTP URL on Zotero's
-local port. The server itself enforces this boundary; the generated client tool list is only
+local BibLaTeX export bridge, opt in at registration time with `--enable-bibtex`. It enables both
+export routes: by citation key (needs Better BibTeX) and by item key (needs Zotero's local API,
+no plugin; an entry can hold local file paths). Its endpoint (`--bibtex-endpoint`, which sets the
+host and port for both) is fixed at server startup and must be a credential-free loopback HTTP
+URL on Zotero's local port. The server itself enforces this boundary; the generated client tool list is only
 deployment hygiene.
 
 Conversion also records "timeout candidates" -- attachments whose primary extractor exceeded its

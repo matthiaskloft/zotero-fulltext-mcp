@@ -1,0 +1,581 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 310,
+  "title": "Export BibLaTeX by Zotero item key without Better BibTeX",
+  "problem": "Without Better BibTeX, Zotero usually stores no citation key. An assistant can find and read a paper, but it cannot export a reference for it, because export_bibtex_entries_by_key needs a citation key and Better BibTeX. When a citation-key lookup finds nothing because the index holds no citation keys at all, nothing says so, and library_status does not show how many papers have one. The assistant is left guessing, or tells the user the paper is absent.",
+  "non_goals": [
+    "Creating citation keys, or storing generated ones in Zotero or in the index.",
+    "Group libraries (#311): only the user's own library is asked.",
+    "The bibtex-export command (#328 adds item keys there), and index-stats with its --json output.",
+    "Changing bibtex-add or the Better BibTeX export, including its error messages.",
+    "Turning the feature on by default.",
+    "Changing the supported Zotero versions."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "Zotero's BibLaTeX export can write a file field that holds the local paths of a paper's PDFs. What should an export by parent_keys do with it?",
+      "kind": "needs_human",
+      "why_it_matters": "MCP answers otherwise leave local paths out, and an answer may reach a hosted model. The issue says entries are returned as Zotero made them, but only forbids local paths in errors.",
+      "options": [
+        "Return the entry unchanged; the tool description and docs say it can hold local file paths",
+        "Remove the file field from every entry before returning it"
+      ],
+      "recommendation": "Return the entry unchanged: it matches the issue's reason for not rewriting entries and needs no BibLaTeX parser. The description and docs warn about the paths.",
+      "affects": [
+        "export_bibtex_entries_by_key",
+        "AC-3",
+        "AC-19",
+        "AC-20",
+        "AC-22"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "Which address is asked when the export uses item keys?",
+      "kind": "needs_human",
+      "why_it_matters": "The server has only one endpoint option, and it names Better BibTeX.",
+      "options": [
+        "The local API at the host and port of --bibtex-endpoint",
+        "A new endpoint option for the local API"
+      ],
+      "recommendation": "The local API at the host and port of --bibtex-endpoint",
+      "chosen": "The local API at the host and port of --bibtex-endpoint",
+      "source": "issue",
+      "issue_sentence": "With item keys, the local API is asked at the host and port of the server's `--bibtex-endpoint`, since both run on Zotero's own port.",
+      "affects": [
+        "AC-4"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "What happens to an item that Zotero returns without a usable BibLaTeX entry?",
+      "kind": "needs_human",
+      "why_it_matters": "Attachments and notes have item keys too, but no bibliography entry.",
+      "options": [
+        "Its key is listed in missing_parent_keys",
+        "The whole call fails"
+      ],
+      "recommendation": "Its key is listed in missing_parent_keys",
+      "chosen": "Its key is listed in missing_parent_keys",
+      "source": "issue",
+      "issue_sentence": "If Zotero returns an item without a usable BibLaTeX entry (an attachment or note, for example), its key is listed in `missing_parent_keys`.",
+      "affects": [
+        "AC-7"
+      ]
+    },
+    {
+      "id": "D-4",
+      "point": "When is the lookup hint set?",
+      "kind": "needs_human",
+      "why_it_matters": "A hint on every miss would mislead in a library that does use citation keys.",
+      "options": [
+        "Only when nothing matched and the index holds no citation keys at all",
+        "On every lookup without a match"
+      ],
+      "recommendation": "Only when nothing matched and the index holds no citation keys at all",
+      "chosen": "Only when nothing matched and the index holds no citation keys at all",
+      "source": "issue",
+      "issue_sentence": "It is set only when nothing matched and the index holds no citation keys at all; otherwise it is null.",
+      "affects": [
+        "lookup_citation_key",
+        "AC-15",
+        "AC-17"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "What does the hint say when the export tool is not enabled?",
+      "kind": "needs_human",
+      "why_it_matters": "The assistant must not be sent to a tool the server does not offer.",
+      "options": [
+        "Name parent_keys together with the flag that the export needs",
+        "Name only DOI lookup"
+      ],
+      "recommendation": "Name parent_keys together with the flag that the export needs",
+      "chosen": "Name parent_keys together with the flag that the export needs",
+      "source": "issue",
+      "issue_sentence": "If the server runs without `--enable-bibtex`, the hint names `parent_keys` together with the flag that the export needs.",
+      "affects": [
+        "lookup_citation_key",
+        "AC-16"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "How are the limit of 50 and repeated item keys counted?",
+      "kind": "needs_human",
+      "why_it_matters": "It decides whether 51 keys with one repeat are accepted.",
+      "options": [
+        "Count before duplicates are dropped",
+        "Count after duplicates are dropped"
+      ],
+      "recommendation": "Count before duplicates are dropped",
+      "chosen": "Count before duplicates are dropped",
+      "source": "issue",
+      "issue_sentence": "At most 50 item keys per call, counted before duplicates are dropped.",
+      "affects": [
+        "export_bibtex_entries_by_key",
+        "AC-2",
+        "AC-5"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "How are failures of the local API reported, other than Zotero closed and API off?",
+      "kind": "needs_human",
+      "why_it_matters": "A timeout reported as Zotero closed would send the user to the wrong fix.",
+      "options": [
+        "integration_unavailable with its own message that there was no usable answer; response_too_large over the size limit",
+        "One shared message for every failure"
+      ],
+      "recommendation": "integration_unavailable with its own message that there was no usable answer; response_too_large over the size limit",
+      "chosen": "integration_unavailable with its own message that there was no usable answer; response_too_large over the size limit",
+      "source": "issue",
+      "issue_sentence": "Any other failure of the local API (timeout, HTTP error, unreadable answer) is `integration_unavailable` with its own message that there was no usable answer.",
+      "affects": [
+        "AC-12",
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-8",
+      "point": "How does one tool publish one output schema for two answer shapes?",
+      "kind": "needs_human",
+      "why_it_matters": "Today's published schema requires citation_keys, translator, entry and provenance. Either option changes what clients can rely on for the citation_keys export, which the issue says stays as it is.",
+      "options": [
+        "One response type with only provenance required: the schema gets looser, the content of a citation_keys answer stays the same",
+        "A union of two strict types: the MCP SDK wraps every answer in a result field, so a citation_keys answer changes too"
+      ],
+      "recommendation": "One response type with only provenance required. Each answer leaves out the fields of the other shape instead of sending null, so today's answer is unchanged. The protocol test that expects four required fields is updated.",
+      "affects": [
+        "export_bibtex_entries_by_key",
+        "AC-3",
+        "AC-14"
+      ]
+    },
+    {
+      "id": "D-9",
+      "point": "Names of the fields inside entries and duplicate_citation_keys.",
+      "kind": "decided",
+      "choice": "entries: parent_key, citation_key, entry. duplicate_citation_keys: citation_key, parent_keys. Both lists and missing_parent_keys are always present, empty when there is nothing to report.",
+      "reason": "standards/outputs/agent.md asks for the same names as sibling tools: parent_key, citation_key and parent_keys are the names in search and lookup, and entry is the name in today's export.",
+      "affects": [
+        "AC-3",
+        "AC-8"
+      ]
+    },
+    {
+      "id": "D-10",
+      "point": "Which item keys are malformed, and which error covers an empty or too long list?",
+      "kind": "decided",
+      "choice": "A key must have the shape is_item_key already checks, after surrounding spaces are removed. A malformed key, a value that is not a list, an empty list and more than 50 keys all answer invalid_parent_keys. Null counts as not given; an empty list counts as given.",
+      "reason": "It mirrors invalid_citation_keys, which covers the same cases for citation keys today. Other key inputs of this server are trimmed as well.",
+      "affects": [
+        "AC-1",
+        "AC-2"
+      ]
+    },
+    {
+      "id": "D-11",
+      "point": "Where do the library_status counts go, and what counts as a paper?",
+      "kind": "decided",
+      "choice": "Both counts are fields of the index part. A paper is a distinct non-empty Zotero parent key. It has a citation key when at least one of its records has one that is not blank. The lookup hint uses the same test for a citation key. The counts are computed apart from index_statistics, and the library-status command is unchanged.",
+      "reason": "The issue asks to count papers in the index, and the index part describes what was indexed. index-stats prints everything index_statistics returns, and its output must not change.",
+      "affects": [
+        "library_status",
+        "AC-17",
+        "AC-18",
+        "AC-21"
+      ]
+    },
+    {
+      "id": "D-12",
+      "point": "How are the citation key and the entry taken from Zotero's answer?",
+      "kind": "decided",
+      "choice": "The citation key is the text between the opening brace of the entry and the first comma. An entry without one is not usable. Two keys are duplicates when they are equal including case. Blank space around the entry is reduced to one final line break; nothing else in it changes.",
+      "reason": "The issue defines the citation key as the one Zotero writes into the entry. Case-sensitive comparison matches lookup_citation_key, and the final line break matches today's export.",
+      "affects": [
+        "AC-3",
+        "AC-7",
+        "AC-8",
+        "AC-9"
+      ]
+    },
+    {
+      "id": "D-13",
+      "point": "Which default criteria for documentation read by a person apply?",
+      "kind": "decided",
+      "choice": "The documentation is plain Markdown read on GitHub. The points on window widths, colour schemes, controls and hostile data do not apply to it.",
+      "reason": "standards/outputs/human_rendered.md covers them for generated pages; this change adds only hand-written prose and one code sample.",
+      "affects": [
+        "AC-22",
+        "AC-23"
+      ]
+    }
+  ],
+  "interface": [
+    {
+      "kind": "mcp_tool",
+      "name": "export_bibtex_entries_by_key",
+      "signature": "(citation_keys: list[str] | null = null, parent_keys: list[str] | null = null), exactly one given; parent_keys 1-50 item keys. citation_keys answer: {citation_keys, translator, entry, provenance}. parent_keys answer: {entries: [{parent_key, citation_key, entry}], missing_parent_keys: [str], duplicate_citation_keys: [{citation_key, parent_keys: [str]}], provenance: {content_trust, source_kind}}. Published output schema: only provenance required. New errors: invalid_export_keys, invalid_parent_keys; also integration_unavailable, response_too_large.",
+      "change": "changed"
+    },
+    {
+      "kind": "mcp_tool",
+      "name": "lookup_citation_key",
+      "signature": "(citation_key: str); the answer gains hint: str | null, always present. All other fields are unchanged.",
+      "change": "changed"
+    },
+    {
+      "kind": "mcp_tool",
+      "name": "library_status",
+      "signature": "(); the index part of the answer gains papers: int and papers_with_citation_key: int. All other fields are unchanged.",
+      "change": "changed"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "item key export",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Structured answer of export_bibtex_entries_by_key to parent_keys, received over MCP."
+    },
+    {
+      "name": "citation key export",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Structured answer of export_bibtex_entries_by_key to citation_keys, as today."
+    },
+    {
+      "name": "export errors",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Error texts of export_bibtex_entries_by_key, each starting with its error code."
+    },
+    {
+      "name": "lookup hint",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "The hint field in the answer of lookup_citation_key."
+    },
+    {
+      "name": "status counts",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "papers and papers_with_citation_key in the index part of library_status."
+    },
+    {
+      "name": "tool guidance",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Tool descriptions, input schema, server instructions and guide texts about the export."
+    },
+    {
+      "name": "documentation",
+      "consumed_by": [
+        "human_rendered",
+        "published"
+      ],
+      "detail": "README.md, CHANGELOG.md and docs/*.md, read as GitHub Markdown in the public repository."
+    }
+  ],
+  "change_level": {
+    "rung": 4,
+    "justification": "The local API request and the citation key counts need new functions in existing modules that mcp_contract.py calls, and the tools gain an optional parameter and new fields. Extending the Better BibTeX export function or index_statistics would give them a second job or change the output of index-stats."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "Calling export_bibtex_entries_by_key over MCP with both citation_keys and parent_keys, or with neither, returns an error with code invalid_export_keys that names both parameters and says to pass exactly one. No request is sent.",
+      "verified_by": "test",
+      "output": "export errors"
+    },
+    {
+      "id": "AC-2",
+      "statement": "An empty parent_keys list, a value that is not a list, a malformed item key, or 51 keys with one of them repeated returns an error with code invalid_parent_keys. The error states the limit of 50 and the shape of an item key (eight characters, as returned by search in parent_key), and no request is sent.",
+      "verified_by": "test",
+      "output": "export errors"
+    },
+    {
+      "id": "AC-3",
+      "statement": "An agent that passes parent_keys over MCP receives exactly the fields entries, missing_parent_keys, duplicate_citation_keys and provenance. entries holds one item per paper found, with its parent_key, the citation_key used in the entry, and the BibLaTeX entry as Zotero made it. provenance equals the object in the citation_keys answer. The answer matches the published output schema.",
+      "verified_by": "test",
+      "output": "item key export",
+      "check_with_example": "Export by parent_keys of three papers over MCP from a fake local API: one is missing and two share a citation key; print the full answer."
+    },
+    {
+      "id": "AC-4",
+      "statement": "An export by parent_keys sends one GET request to /api/users/0/items at the host and port of --bibtex-endpoint. Its query holds the item keys separated by commas in itemKey, format=json and include=biblatex, and its timeout is 30 seconds.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-5",
+      "statement": "The items in entries and the keys in missing_parent_keys follow the order of the request, whatever order Zotero answers in, and an item key passed twice appears once.",
+      "verified_by": "test",
+      "output": "item key export"
+    },
+    {
+      "id": "AC-6",
+      "statement": "Item keys that Zotero does not return are listed in missing_parent_keys while the other entries are still returned. If none is found, the answer has empty entries and is not an error.",
+      "verified_by": "test",
+      "output": "item key export"
+    },
+    {
+      "id": "AC-7",
+      "statement": "An item that Zotero returns with an empty or absent BibLaTeX entry, or an entry without a citation key, is listed in missing_parent_keys and not in entries.",
+      "verified_by": "test",
+      "output": "item key export"
+    },
+    {
+      "id": "AC-8",
+      "statement": "When two or more entries have the same citation key, duplicate_citation_keys names that key once with the item keys concerned, and all entries are returned with the key unchanged. Keys that differ only in case are not reported.",
+      "verified_by": "test",
+      "output": "item key export"
+    },
+    {
+      "id": "AC-9",
+      "statement": "An entry with markup and escape characters, several lines, non-ASCII text, a 500-letter word, a link, a command, and text inside a field that looks like the start of another entry reaches the MCP client literally, with the citation key of the real entry.",
+      "verified_by": "test",
+      "output": "item key export"
+    },
+    {
+      "id": "AC-10",
+      "statement": "When the connection is refused, the export by parent_keys returns integration_unavailable with a message that Zotero is not running and should be started. The message contains no local path and no endpoint address.",
+      "verified_by": "test",
+      "output": "export errors",
+      "check_with_example": "Print the three integration_unavailable errors of an export by parent_keys side by side: connection refused, local API off (HTTP 403), and HTTP 500."
+    },
+    {
+      "id": "AC-11",
+      "statement": "When Zotero answers HTTP 403, the export by parent_keys returns integration_unavailable with a message that the local API is off and names the setting to turn on: Settings > Advanced > 'Allow other applications on this computer to communicate with Zotero'. The message contains no local path.",
+      "verified_by": "test",
+      "output": "export errors"
+    },
+    {
+      "id": "AC-12",
+      "statement": "A timeout, any other HTTP status (404 and a redirect included), invalid JSON, an answer that is not a list of items with keys, and an incomplete list each return integration_unavailable with a message that Zotero's local API gave no usable answer and to try again. The message differs from those for Zotero closed and API off and repeats nothing from the answer.",
+      "verified_by": "test",
+      "output": "export errors"
+    },
+    {
+      "id": "AC-13",
+      "statement": "When the local API's answer is larger than 500,000 bytes, the export by parent_keys returns response_too_large with the advice to ask for fewer keys, without reading the whole answer into memory.",
+      "verified_by": "test",
+      "output": "export errors"
+    },
+    {
+      "id": "AC-14",
+      "statement": "An export by citation_keys sends the same Better BibTeX request as before (address, method and JSON body), and its structured answer over MCP holds exactly citation_keys, translator, entry and provenance.",
+      "verified_by": "test",
+      "output": "citation key export"
+    },
+    {
+      "id": "AC-15",
+      "statement": "On a server with the export enabled, lookup_citation_key without a match in an index that holds no citation keys returns a hint that says the index holds none and names two alternatives: export_bibtex_entries_by_key with parent_keys, and lookup_identifier with a DOI.",
+      "verified_by": "test",
+      "output": "lookup hint",
+      "check_with_example": "Print the lookup_citation_key answer for an index without citation keys, once with the export enabled and once without."
+    },
+    {
+      "id": "AC-16",
+      "statement": "On a server without the export, the same lookup returns a hint that names lookup_identifier, and names parent_keys together with the --enable-bibtex flag that the export needs.",
+      "verified_by": "test",
+      "output": "lookup hint"
+    },
+    {
+      "id": "AC-17",
+      "statement": "hint is null when the lookup matches, and when nothing matches but at least one record in the index has a citation key. The answer of lookup_identifier has the same fields as before, without hint.",
+      "verified_by": "test",
+      "output": "lookup hint"
+    },
+    {
+      "id": "AC-18",
+      "statement": "The index part of library_status reports papers and papers_with_citation_key. A paper with two PDFs counts once, a paper counts as having a key when any of its records has one, blank keys do not count, and records without a parent key are not papers.",
+      "verified_by": "test",
+      "output": "status counts",
+      "check_with_example": "Print records, papers and papers_with_citation_key from library_status for an index where one paper has two PDFs and another has no citation key."
+    },
+    {
+      "id": "AC-19",
+      "statement": "Over MCP, the description and input schema of export_bibtex_entries_by_key tell an agent: pass exactly one of the two parameters; parent_keys are the parent_key values from search, at most 50, and need Zotero running with its local API on but no plugin; citation_keys need Better BibTeX; a citation key built by Zotero can change when the metadata changes; an entry is untrusted and can hold local file paths.",
+      "verified_by": "test",
+      "output": "tool guidance"
+    },
+    {
+      "id": "AC-20",
+      "statement": "Following the recipe works over MCP: a parent_key taken from a search_fulltext result and passed unchanged to export_bibtex_entries_by_key in parent_keys returns that paper's entry from the fake local API.",
+      "verified_by": "test",
+      "output": "tool guidance"
+    },
+    {
+      "id": "AC-21",
+      "statement": "index-stats --json on a real test index returns exactly the fields it returned before this change, without papers or papers_with_citation_key, and the plain index-stats output does not mention them.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-22",
+      "statement": "The guide texts for the export, the help of --enable-bibtex and --bibtex-endpoint, and the files in docs_to_update describe the export by item key, its need for the local API and no plugin, the lookup hint, the two counts and the new error codes where they cover these topics. Where they describe the two flags, they say that --enable-bibtex enables both export routes and --bibtex-endpoint sets the host and port for both. No text still says that every export needs Better BibTeX or a citation key, and the docs say that an exported entry can hold local file paths.",
+      "verified_by": "review",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-23",
+      "statement": "docs/mcp-tools.md shows a sample answer to parent_keys as a code block, with invented data and the same fields and nesting as the real answer.",
+      "verified_by": "test",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-24",
+      "statement": "docs/zotero-compatibility.md describes the export route by item key and says it was checked in Zotero's source for 8.0.5, 9.0.6, 10.0.9 and 11.0.0 and not for Zotero 7. The supported Zotero versions are the same as before.",
+      "verified_by": "review",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-25",
+      "statement": "Export by parent_keys works on a real Zotero without Better BibTeX and with the local API on.",
+      "verified_by": "review",
+      "output": "item key export",
+      "needs": [
+        {
+          "kind": "maintainer",
+          "detail": "Needs a running Zotero without the plugin. Only the maintainer can run the export there and compare the entries."
+        }
+      ]
+    }
+  ],
+  "edge_cases": [
+    "With include=biblatex an item may arrive without its data object, so the item key is read from the top level of the item. The fake server in the tests sends items in that form.",
+    "Items in the answer whose key was not asked for are ignored.",
+    "Papers in a group library or in Zotero's trash are not returned by the request and are listed as missing.",
+    "A 404 for the items request means no usable answer. It must not turn into a list of missing keys.",
+    "tests/conftest.py blocks Zotero's port, and the endpoint check accepts no other port. Tests record the requested address and forward the request to a fake server on a free port.",
+    "Tool descriptions, server instructions and every guide text must stay within the existing limit of 2048 characters for all flag combinations. The citing and status guides and the library_status description are already long, so shorten text where needed.",
+    "An index whose citation keys are all blank, or an index without records, counts as holding no citation keys.",
+    "The existing tests for the export's output schema and for the full answer of a lookup without a match are updated to the new fields."
+  ],
+  "affected_files": [
+    {
+      "path": "src/zotero_pdf_text/mcp_contract.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/zotero_local_api.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/bibtex.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/fts.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/mcp_server.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_bibtex_parent_keys.py",
+      "change": "new"
+    },
+    {
+      "path": "tests/test_citation_key_lookup.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_identifier_lookup.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_mcp_protocol.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_mcp_server.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_zotero_local_api.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_bibtex.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_fts.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "README.md",
+      "change": "modified"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/advanced-setup.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/architecture.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/mcp-tools.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/data-dictionary.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/operations.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/troubleshooting.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/zotero-compatibility.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "med",
+    "reason": "The change adds a second answer shape to a tool that clients already use and loosens its output schema. A mistake could change today's export or report papers as missing when Zotero gave no usable answer. It only reads, and no stored data or index format changes."
+  },
+  "size": "L",
+  "docs_to_update": [
+    "README.md",
+    "CHANGELOG.md",
+    "docs/advanced-setup.md",
+    "docs/architecture.md",
+    "docs/mcp-tools.md",
+    "docs/data-dictionary.md",
+    "docs/operations.md",
+    "docs/troubleshooting.md",
+    "docs/zotero-compatibility.md"
+  ]
+}

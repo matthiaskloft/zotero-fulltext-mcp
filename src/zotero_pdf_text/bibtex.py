@@ -82,6 +82,46 @@ def export_bibtex_entries(
     return BibtexExport(citation_keys=keys, translator=translator, entry=entry.strip() + "\n", endpoint=endpoint)
 
 
+@dataclass
+class ItemKeyExport:
+    entries: list[dict[str, str]]  # parent_key, citation_key, entry
+    missing_parent_keys: list[str]
+    duplicate_citation_keys: list[dict[str, Any]]  # citation_key, parent_keys
+
+
+def export_biblatex_by_item_keys(
+    item_keys: list[str], *, endpoint: str = DEFAULT_BBT_ENDPOINT, max_response_bytes: int
+) -> ItemKeyExport:
+    """Export the items' BibLaTeX entries as Zotero makes them, without Better BibTeX.
+
+    Asks the local API at the scheme, host and port of `endpoint`. Entries and missing keys follow
+    the order of `item_keys`, repeated keys counting once; an item without an entry that has a
+    citation key is missing. Raises the `zotero_local_api.LocalApiUnavailable` errors of
+    `zotero_local_api.biblatex_entries`.
+    """
+    keys = list(dict.fromkeys(item_keys))
+    found = zotero_local_api.biblatex_entries(
+        keys, zotero_local_api.endpoint_beside(endpoint), max_response_bytes=max_response_bytes
+    )
+    export = ItemKeyExport([], [], [])
+    parents_by_citation_key: dict[str, list[str]] = {}
+    for key in keys:
+        entry = found.get(key, "").strip()
+        match = re.match(r"@\w+\s*\{([^,\n]+),", entry)
+        citation_key = match.group(1).strip() if match else ""
+        if not citation_key:
+            export.missing_parent_keys.append(key)
+            continue
+        export.entries.append({"parent_key": key, "citation_key": citation_key, "entry": entry + "\n"})
+        parents_by_citation_key.setdefault(citation_key, []).append(key)
+    export.duplicate_citation_keys.extend(
+        {"citation_key": citation_key, "parent_keys": parents}
+        for citation_key, parents in parents_by_citation_key.items()
+        if len(parents) > 1
+    )
+    return export
+
+
 def append_bibtex_entries(
     citation_keys: list[str],
     references_bib: Path,

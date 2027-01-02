@@ -787,7 +787,9 @@ denominator of anything `index-stats` prints.
 
 LLMs should use the `citation_key` from full-text search results in LaTeX, then
 export the exact Better BibTeX entry when the key needs to be added to a
-project bibliography.
+project bibliography. Without Better BibTeX, most records have no citation key: the MCP tool
+`export_bibtex_entries_by_key` then takes the search results' `parent_key` values as
+`parent_keys` (see [MCP tools](mcp-tools.md)). The CLI commands below need Better BibTeX.
 
 Check that Zotero and Better BibTeX are reachable:
 
@@ -826,14 +828,18 @@ This mode does not require a Zotero config. It exposes only bounded, read-only s
 retrieval, and item context. Zotero process launch is the explicit `ensure-zotero` CLI command,
 or the opt-in `start_zotero` MCP tool (`--enable-zotero-launch`).
 
-Better BibTeX export is off by default. Enable it only for a local installation:
+The BibLaTeX export tool is off by default. `--enable-bibtex` enables both of its routes: by
+citation key (Better BibTeX) and by item key (Zotero's local API, no plugin; an entry can hold
+local file paths). Enable it only for a local installation:
 
 ```powershell
 & $python -m zotero_pdf_text.mcp_server --db $data\index\zotero_text_index.sqlite --enable-bibtex
 ```
 
-The optional endpoint accepts credential-free `http` loopback URLs on port 23119 only. MCP results
-omit local source and Markdown paths and label converted content as `untrusted_source`.
+The optional `--bibtex-endpoint` accepts credential-free `http` loopback URLs on port 23119 only
+and sets the host and port for both export routes. MCP results omit local source and Markdown
+paths (a Zotero-made entry from an item-key export can hold local file paths) and label converted
+content as `untrusted_source`.
 
 The index is an offline snapshot and may lag behind live Zotero. Start searches with concise
 `all_terms` queries; broaden with `any_terms` only when needed, and use `phrase` for exact wording.

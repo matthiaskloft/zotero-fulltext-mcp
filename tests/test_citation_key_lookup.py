@@ -1,3 +1,5 @@
+import asyncio
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -111,8 +113,13 @@ class LookupCitationKeyToolTests(unittest.TestCase):
                 "ambiguous": False,
                 "truncated": False,
                 "records": [],
+                "hint": None,
             },
         )
+
+    # GH-310 AC-17
+    def test_a_match_has_no_hint(self):
+        self.assertIsNone(self.lookup(citation_key="smith2024")["hint"])
 
     def test_duplicate_citation_key_across_parents_is_explicit(self):
         result = self.lookup(citation_key="dupKey2020")
@@ -169,6 +176,53 @@ class LookupCitationKeyToolTests(unittest.TestCase):
         second = self.read(attachment_key=record["attachment_key"], chunk_index=first["next_chunk_index"])
         self.assertEqual(second["previous_chunk_index"], 0)
         self.assertNotEqual(second["text"], first["text"])
+
+
+@unittest.skipUnless(importlib.util.find_spec("mcp"), "requires the optional MCP extra")
+class LookupHintProtocolTests(unittest.TestCase):
+    """The hint as an agent receives it, from an index without citation keys."""
+
+    def _hint(self, records: list[dict[str, object]], **flags: bool) -> object:
+        from mcp import Client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jsonl = root / "index.jsonl"
+            jsonl.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+            stage_and_publish(root, write_jsonl_from_existing(jsonl), command="test")
+            server = create_server(root / "index.sqlite", **flags)
+
+            async def call():
+                async with Client(server, mode="legacy") as client:
+                    return await client.call_tool("lookup_citation_key", {"citation_key": "nobody1999"})
+
+            result = asyncio.run(call())
+        self.assertFalse(result.is_error)
+        self.assertIn("hint", result.structured_content)
+        return result.structured_content["hint"]
+
+    # GH-310 AC-15
+    def test_hint_names_both_alternatives_when_the_export_is_enabled(self):
+        for citation_key in ("", "  "):
+            hint = self._hint([_record("PARENTAA", "ATTACHA1", citation_key, "Text.")], enable_bibtex=True)
+            for part in ("no citation keys", "export_bibtex_entries_by_key", "parent_keys", "lookup_identifier", "DOI"):
+                self.assertIn(part, hint)
+
+    # GH-310 AC-16
+    def test_hint_names_the_flag_instead_of_the_missing_tool(self):
+        hint = self._hint([_record("PARENTAA", "ATTACHA1", "", "Text.")])
+
+        for part in ("no citation keys", "lookup_identifier", "parent_keys", "--enable-bibtex"):
+            self.assertIn(part, hint)
+        self.assertNotIn("export_bibtex_entries_by_key", hint)
+
+    # GH-310 AC-17
+    def test_hint_is_null_when_some_record_has_a_citation_key(self):
+        records = [
+            _record("PARENTAA", "ATTACHA1", "", "Text."),
+            _record("PARENTBB", "ATTACHB1", "smith2024", "Text."),
+        ]
+        self.assertIsNone(self._hint(records, enable_bibtex=True))
 
 
 if __name__ == "__main__":

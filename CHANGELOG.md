@@ -7,6 +7,12 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- `export_bibtex_entries_by_key` takes `parent_keys` (the `parent_key` values from search) and
+  returns Zotero's own BibLaTeX entries through the local API, without Better BibTeX. An entry
+  can hold local file paths. New error codes: `invalid_export_keys`, `invalid_parent_keys`. Its
+  published output schema now requires only `provenance` (#310).
+- `lookup_citation_key` answers have `hint`, set when the index holds no citation keys, and
+  `library_status` reports `index.papers` and `index.papers_with_citation_key` (#310).
 - PDFs that Zotero stores in its own `storage` folder are indexed where they are, read-only,
   next to linked ones; no plugin is needed. Only the personal library's stored PDFs are used
   (#289).

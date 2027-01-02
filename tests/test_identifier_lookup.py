@@ -168,6 +168,11 @@ class LookupIdentifierToolTests(unittest.TestCase):
 
     def test_found_doi_reports_type_normalized_value_and_records(self):
         result = self.lookup(identifier="https://doi.org/10.1000/ABC.123")
+        # GH-310 AC-17
+        self.assertEqual(
+            set(result),
+            {"identifier", "identifier_type", "normalized", "found", "parent_keys", "ambiguous", "truncated", "records"},
+        )
         self.assertEqual(result["identifier"], "https://doi.org/10.1000/ABC.123")
         self.assertEqual((result["identifier_type"], result["normalized"]), ("doi", "10.1000/abc.123"))
         self.assertTrue(result["found"])

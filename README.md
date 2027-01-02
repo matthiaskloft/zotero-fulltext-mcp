@@ -21,8 +21,9 @@ available through an MCP server for clients such as Claude Code and Codex.
 - **Read the passages behind an answer**, search within one paper, and retrieve papers by
   their Better BibTeX citation keys, DOIs or ISBNs. Source locators let your assistant check that a cited
   passage has not changed.
-- **Export BibTeX/BibLaTeX references** for the papers you use, with the optional Better BibTeX
-  integration enabled and Zotero running.
+- **Export BibTeX/BibLaTeX references** for the papers you use, with the export enabled and
+  Zotero running: by Zotero item key through Zotero's local API, with no plugin, or by citation
+  key with Better BibTeX.
 - **Add papers by DOI and attach PDFs** through explicit CLI commands, using Zotero's PDF
   lookup, a direct PDF URL, or a local file with the recommended ZotMoov setup.
 - **Keep a readable Markdown library** with extracted images, add new PDFs to the
@@ -64,8 +65,8 @@ and exporting citations. Linked and stored PDFs are indexed side by side.
    Settings → Advanced → Files and Folders. This lets Zotero resolve relative attachment paths;
    ZotMoov's destination setting controls where new files go. For existing stored PDFs,
    back up your library first, then use ZotMoov's **Move Selected to Directory** action.
-3. **Install [Better BibTeX](https://retorque.re/zotero-better-bibtex/installation/)** for citation
-   keys and BibTeX/BibLaTeX export.
+3. **Install [Better BibTeX](https://retorque.re/zotero-better-bibtex/installation/)** for stable
+   citation keys and BibTeX/BibLaTeX export by citation key.
 4. **Turn on Zotero's local API**: Settings → Advanced → "Allow other applications on this
    computer to communicate with Zotero". The duplicate and existing-PDF checks then read live
    from Zotero without a plugin. On Zotero 10, also run `zotero-local-api authorize` once: it
@@ -291,7 +292,10 @@ config, and index paths already filled in:
   for this server if present.
 
 Restart your MCP client and check that `zotero-fulltext` connects and its tools are available.
-`--enable-bibtex` adds citation export through Better BibTeX, which requires Zotero running.
+`--enable-bibtex` adds citation export, which requires Zotero running. By item key (the
+`parent_key` of a search result) it needs only Zotero's local API, no plugin; by citation key it
+needs Better BibTeX. An entry exported by item key can hold local file paths, which your
+assistant then sees. `--bibtex-endpoint` sets the host and port for both routes.
 Omit that flag for search and reading alone. Add `--enable-zotero-launch` to let your
 assistant open Zotero itself (the `start_zotero` tool) instead of asking you to; pass
 `--zotero-exe PATH` if Zotero is not installed in the default location. The debug bridge is
