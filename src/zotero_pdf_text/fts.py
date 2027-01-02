@@ -1563,6 +1563,34 @@ def lookup_citation_key(
     return {"records": records, "truncated": len(rows) > limit, "parent_keys": parent_keys}
 
 
+# A citation key of only ASCII whitespace is blank; SQLite's TRIM strips spaces alone by default.
+_HAS_CITATION_KEY = "TRIM(COALESCE(citation_key, ''), char(9, 10, 11, 12, 13, 32)) != ''"
+
+
+def holds_citation_keys(db_path: Path) -> bool:
+    """Whether any record in the index has a citation key that is not blank."""
+    with contextlib.closing(connect_readonly(db_path)) as con:
+        return con.execute(f"SELECT 1 FROM metadata WHERE {_HAS_CITATION_KEY} LIMIT 1").fetchone() is not None
+
+
+def paper_citation_key_counts(db_path: Path) -> tuple[int, int]:
+    """Return ``(papers, papers_with_citation_key)`` for the index.
+
+    A paper is a distinct non-empty Zotero parent key; it has a citation key when any of its
+    records has one that is not blank.
+    """
+    with contextlib.closing(connect_readonly(db_path)) as con:
+        papers, with_key = con.execute(
+            f"""
+            SELECT COUNT(DISTINCT zotero_parent_key),
+                   COUNT(DISTINCT CASE WHEN {_HAS_CITATION_KEY} THEN zotero_parent_key END)
+            FROM metadata
+            WHERE zotero_parent_key != ''
+            """
+        ).fetchone()
+    return int(papers), int(with_key)
+
+
 IdentifierType = Literal["doi", "isbn"]
 MAX_IDENTIFIER_CHARS = 256
 

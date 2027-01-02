@@ -1060,7 +1060,7 @@ def build_parser() -> argparse.ArgumentParser:
     install_mcp.add_argument("--server-name", default="zotero-fulltext", help="MCP server name to register.")
     install_mcp.add_argument("--config", type=Path, default=None, help="Path to project config JSON. Default: resolved for this machine.")
     install_mcp.add_argument("--db", type=Path, default=None, help="SQLite FTS database path. Default: <output_root>/index/zotero_text_index.sqlite.")
-    install_mcp.add_argument("--enable-bibtex", action="store_true", help="Enable the optional local Better BibTeX MCP integration.")
+    install_mcp.add_argument("--enable-bibtex", action="store_true", help="Enable the optional local BibLaTeX export MCP tool: by item key (Zotero's local API, no plugin) and by citation key (Better BibTeX).")
     install_mcp.add_argument(
         "--enable-retry-timeout",
         action="store_true",
@@ -1088,7 +1088,10 @@ def build_parser() -> argparse.ArgumentParser:
     install_mcp.add_argument(
         "--bibtex-endpoint",
         default=None,
-        help="Optional local Better BibTeX endpoint to pass at server startup; requires --enable-bibtex.",
+        help=(
+            "Optional local Better BibTeX endpoint to pass at server startup; its host and port also "
+            "serve the item-key export. Requires --enable-bibtex."
+        ),
     )
     install_mcp.add_argument(
         "--apply",

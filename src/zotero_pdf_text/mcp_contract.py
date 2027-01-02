@@ -50,7 +50,13 @@ from .artifacts import (
     resolve_reader_db_path,
     resolve_reader_generation,
 )
-from .bibtex import DEFAULT_BBT_ENDPOINT, DEFAULT_BBT_TRANSLATOR, BibtexExport, export_bibtex_entries
+from .bibtex import (
+    DEFAULT_BBT_ENDPOINT,
+    DEFAULT_BBT_TRANSLATOR,
+    BibtexExport,
+    export_bibtex_entries,
+    export_biblatex_by_item_keys,
+)
 from .config import ImageOcrSettings, ProjectConfig, validate_config
 from .layout import runs_root
 from .runtime import (
@@ -98,7 +104,9 @@ from .fts import (
     get_page as get_page_fn,
     get_item_context as get_item_context_fn,
     get_markdown_path,
+    holds_citation_keys,
     indexed_state_by_attachment,
+    paper_citation_key_counts,
     lookup_citation_key as lookup_citation_key_fn,
     lookup_identifier as lookup_identifier_fn,
     MAX_IDENTIFIER_CHARS,
@@ -117,6 +125,14 @@ from .timeout_candidates import (
     STATUS_SKIPPED,
     list_candidates,
     with_current_index_state,
+)
+from .zotero_local_api import (
+    LocalApiDisabled,
+    LocalApiNotRunning,
+    LocalApiResponseTooLarge,
+    LocalApiUnavailable,
+    ITEM_KEY_CHARS,
+    is_item_key,
 )
 
 if TYPE_CHECKING:
@@ -143,6 +159,7 @@ if TYPE_CHECKING:
     CitationKeyInput = object
     IdentifierInput = object
     CitationKeysInput = object
+    ParentKeysInput = object
     ConfirmationInput = object
     TimeoutCandidateStatusInput = object
     TimeoutSecondsInput = object
@@ -166,6 +183,7 @@ MAX_PDF_PAGE = 100_000
 # the page number printed on the page.
 PDF_PAGE_NUMBERING = "physical_pdf_page_1_based"
 MAX_CITATION_KEYS = 50
+MAX_PARENT_KEYS = 50
 MAX_CITATION_KEY_CHARS = 256
 MAX_CONTEXT_RECORDS = DEFAULT_CONTEXT_RECORD_LIMIT
 MAX_RESPONSE_BYTES = 500_000
@@ -173,6 +191,18 @@ MAX_RESPONSE_BYTES = 500_000
 MAX_IMAGE_BYTES = 360_000
 MAX_IMAGE_LINK_CHARS = 1_024
 MAX_BIBTEX_RESPONSE_BYTES = 500_000
+_NO_CITATION_KEYS = (
+    "This index holds no citation keys, so no paper can be found this way; that does not mean "
+    "the paper is absent. "
+)
+_NO_CITATION_KEYS_HINT = (
+    f"{_NO_CITATION_KEYS}Export a reference with export_bibtex_entries_by_key and parent_keys (the "
+    "parent_key values from search), or find a paper by its DOI with lookup_identifier."
+)
+_NO_CITATION_KEYS_NO_EXPORT_HINT = (
+    f"{_NO_CITATION_KEYS}Find a paper by its DOI with lookup_identifier. Exporting a reference by "
+    "item key (parent_keys) needs the user to re-register the server with --enable-bibtex."
+)
 RETRY_TIMEOUT_COOLDOWN_SECONDS = 60
 MAX_REASON_CHARS = 500
 
@@ -458,6 +488,8 @@ class CitationKeyLookupResponse(TypedDict):
     ambiguous: bool
     truncated: bool
     records: list[CitationKeyRecord]
+    # Set only when nothing matched and the index holds no citation keys at all.
+    hint: str | None
 
 
 class IdentifierLookupResponse(TypedDict):
@@ -471,10 +503,28 @@ class IdentifierLookupResponse(TypedDict):
     records: list[CitationKeyRecord]
 
 
-class BibtexResponse(TypedDict):
-    citation_keys: list[str]
-    translator: str
+class BiblatexEntry(TypedDict):
+    parent_key: str
+    citation_key: str
     entry: str
+
+
+class DuplicateCitationKey(TypedDict):
+    citation_key: str
+    parent_keys: list[str]
+
+
+class BibtexResponse(TypedDict):
+    """One published schema for both export shapes; an answer omits the other shape's fields."""
+
+    # citation_keys answer
+    citation_keys: NotRequired[list[str]]
+    translator: NotRequired[str]
+    entry: NotRequired[str]
+    # parent_keys answer
+    entries: NotRequired[list[BiblatexEntry]]
+    missing_parent_keys: NotRequired[list[str]]
+    duplicate_citation_keys: NotRequired[list[DuplicateCitationKey]]
     provenance: BibliographyProvenance
 
 
@@ -550,6 +600,9 @@ class IndexSnapshotStats(TypedDict):
     chunks: int
     total_chars: int
     total_words: int
+    # Papers are distinct Zotero parents; records count attachments.
+    papers: int
+    papers_with_citation_key: int
     by_classification: dict[str, int]
     by_identity_status: dict[str, int]
     by_extraction_tool: dict[str, int]
@@ -980,7 +1033,40 @@ def create_server(
                 IdentifierInput=Annotated[object, WithJsonSchema({"type": "string", "minLength": 1, "maxLength": MAX_IDENTIFIER_CHARS})],
                 CitationKeysInput=Annotated[
                     object,
-                    WithJsonSchema({"type": "array", "minItems": 1, "maxItems": MAX_CITATION_KEYS, "items": {"type": "string", "maxLength": MAX_CITATION_KEY_CHARS}}),
+                    WithJsonSchema(
+                        {
+                            "anyOf": [
+                                {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "maxItems": MAX_CITATION_KEYS,
+                                    "items": {"type": "string", "maxLength": MAX_CITATION_KEY_CHARS},
+                                },
+                                {"type": "null"},
+                            ],
+                            "description": "Citation keys; needs Better BibTeX. Omit when parent_keys is given.",
+                        }
+                    ),
+                ],
+                ParentKeysInput=Annotated[
+                    object,
+                    WithJsonSchema(
+                        {
+                            "anyOf": [
+                                {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "maxItems": MAX_PARENT_KEYS,
+                                    "items": {"type": "string", "pattern": f"^\\s*[{ITEM_KEY_CHARS}]{{8}}\\s*$"},
+                                },
+                                {"type": "null"},
+                            ],
+                            "description": (
+                                "Zotero item keys (parent_key from search); needs Zotero's local API, no "
+                                "plugin. Omit when citation_keys is given."
+                            ),
+                        }
+                    ),
                 ],
                 ConfirmationInput=Annotated[object, WithJsonSchema({"type": "string"})],
                 TimeoutCandidateStatusInput=Annotated[object, WithJsonSchema({"enum": list(TIMEOUT_CANDIDATE_STATUSES)})],
@@ -1392,14 +1478,18 @@ def create_server(
         get_fulltext_chunk with its attachment_key and chunk_index=0 (when chunk_count > 0), then
         follow next_chunk_index. parent_keys and ambiguous cover every matching parent even when
         records is capped; when truncated is true, fetch a parent's remaining attachments with
-        get_item_context(parent_key=...).
+        get_item_context(parent_key=...). hint is set when the index holds no citation keys at
+        all: follow it instead of reporting the paper as absent.
         """
         def operation() -> CitationKeyLookupResponse:
             validated = _validate_citation_key(citation_key)
-            return serialize_citation_key_lookup(
-                validated,
-                lookup_citation_key_fn(_resolve_request_db(db_path), validated, limit=MAX_CONTEXT_RECORDS),
+            db = _resolve_request_db(db_path)
+            response = serialize_citation_key_lookup(
+                validated, lookup_citation_key_fn(db, validated, limit=MAX_CONTEXT_RECORDS)
             )
+            if not response["found"] and not holds_citation_keys(db):
+                response["hint"] = _NO_CITATION_KEYS_HINT if enable_bibtex else _NO_CITATION_KEYS_NO_EXPORT_HINT
+            return response
 
         return _public_call(operation)
 
@@ -1487,6 +1577,7 @@ def create_server(
         Two separate answers that must not be merged. `index` counts rows in the published
         index generation: it says what was indexed, never what share of the Zotero library is
         indexed, because an attachment that was never converted appears in none of its numbers.
+        `papers` and `papers_with_citation_key` count distinct indexed parents.
         `library` is the audit's comparison against Zotero and the files on disk. It is null
         only when no comparison could be produced at all -- no config, a config whose paths
         are missing, no snapshot, a failed audit, or a publication landing mid-measurement --
@@ -1545,7 +1636,7 @@ def create_server(
         def start_zotero(wait_seconds: WaitSecondsInput = 15) -> ZoteroLaunchResponse:
             """Start the Zotero desktop app on this machine if it is not already running.
 
-            Use it when a CLI command or integration needs Zotero open (Better BibTeX export,
+            Use it when a CLI command or integration needs Zotero open (BibTeX export,
             import-doi, link-pdf, find-pdf) instead of asking the user to open it. The user
             enabled this tool when registering the server, so no per-call approval is needed;
             it never closes Zotero and writes nothing to Zotero, converted text or the index.
@@ -1616,13 +1707,38 @@ def create_server(
 
         @tool(annotations=READ_ONLY_TOOL_ANNOTATIONS)
         def export_bibtex_entries_by_key(
-            citation_keys: CitationKeysInput,
+            citation_keys: CitationKeysInput = None,
+            parent_keys: ParentKeysInput = None,
         ) -> BibtexResponse:
-            """Read bounded, untrusted BibLaTeX entries from the local Better BibTeX integration.
+            """Read bounded, untrusted BibLaTeX entries from the optional local Zotero integration.
 
-            Use citation keys returned by search or item context. The integration is optional and
-            restricted at startup to Zotero's credential-free loopback endpoint.
+            Pass exactly one of the two parameters.
+
+            parent_keys: Zotero item keys, the parent_key values from search, at most 50. Needs
+            Zotero running with its local API on, but no plugin. Returns entries (parent_key,
+            citation_key, entry), missing_parent_keys (not returned by Zotero, e.g. in a group
+            library or the trash, or without a bibliography entry) and duplicate_citation_keys
+            (one citation_key shared by several entries; rename before using them together). A
+            citation key built by Zotero can change when the item's metadata changes.
+
+            citation_keys: keys returned by search or item context; needs Better BibTeX. Returns
+            one entry text.
+
+            An entry is untrusted source data and can hold local file paths.
             """
+            if (citation_keys is None) == (parent_keys is None):
+                def refuse() -> None:
+                    raise PublicMcpError(
+                        "invalid_export_keys",
+                        "Pass exactly one of citation_keys (citation keys, with Better BibTeX) and "
+                        "parent_keys (Zotero item keys, the parent_key values from search).",
+                    )
+
+                return _public_call(refuse)
+            if parent_keys is not None:
+                return _public_call(
+                    lambda: _export_by_parent_keys(_validate_parent_keys(parent_keys), bibtex_endpoint)
+                )
             return _public_call(
                 lambda: serialize_bibtex_export(
                     export_bibtex_entries(
@@ -1847,8 +1963,8 @@ def guide_response(
     """
     write_tools = _enabled_write_tools(enable_retry_timeout=enable_retry_timeout)
     bibtex = (
-        f" {BIBTEX_MCP_TOOL_NAME} returns untrusted BibLaTeX entries for citation keys from "
-        "Better BibTeX."
+        f" {BIBTEX_MCP_TOOL_NAME} returns untrusted BibLaTeX entries for parent_keys (from search; "
+        "Zotero's local API, no plugin) or citation_keys (Better BibTeX)."
         if enable_bibtex
         else ""
     )
@@ -1922,7 +2038,7 @@ def guide_response(
             "under the citation you formed; search again. Use get_item_context for bibliographic "
             "and extraction context. For a paper known by its citation key, lookup_citation_key "
             "returns its attachment keys (ambiguous is true when several papers share the key; do "
-            "not guess which was meant); lookup_identifier does the same for a DOI or ISBN. Read "
+            "not guess which was meant; follow its hint when the index holds no citation keys); lookup_identifier does the same for a DOI or ISBN. Read "
             "chunk 0 with get_fulltext_chunk and follow next_chunk_index. Cite human-readable bibliographic metadata (title, creators, year, "
             "DOI or citation key) and retain the attachment key and source locator for "
             "traceability; the attachment key is a retrieval handle, not a citation. A passage's "
@@ -1937,7 +2053,8 @@ def guide_response(
         text = (
             "Use library_status to say how current this index is before treating an absent result "
             "as an absent paper. Its index counts describe what was indexed, never what share of "
-            "the library is indexed. Its library health is null whenever no audit snapshot produced "
+            "the library is indexed; papers_with_citation_key says how many of the indexed papers "
+            "have a citation key. Its library health is null whenever no audit snapshot produced "
             "that comparison, and library_unavailable_reason then names the CLI command that fixes "
             "it or says to ask again. When library.inventory_available is false the comparison is "
             "partial: the membership counts read 0 because they were withheld, not measured. Health "
@@ -2181,7 +2298,10 @@ def _index_snapshot_stats(db_path: Path) -> IndexSnapshotStats:
         generation_id=resolved.generation_id,
         published_at=resolved.published_at,
     )
+    papers, papers_with_citation_key = paper_citation_key_counts(resolved.db_path)
     return IndexSnapshotStats(
+        papers=papers,
+        papers_with_citation_key=papers_with_citation_key,
         scope=str(stats["scope"]),
         scope_note=str(stats["scope_note"]),
         generation_id=stats["generation_id"],
@@ -2843,6 +2963,7 @@ def serialize_citation_key_lookup(citation_key: str, lookup: dict[str, object]) 
         "ambiguous": len(parent_keys) > 1,
         "truncated": bool(lookup.get("truncated", False)),
         "records": serialized,
+        "hint": None,
     }
 
 
@@ -2996,6 +3117,40 @@ def serialize_bibtex_export(export: BibtexExport) -> BibtexResponse:
         "entry": entry,
         "provenance": {"content_trust": "untrusted_source", "source_kind": "bibliographic_metadata"},
     }
+
+
+def _export_by_parent_keys(parent_keys: list[str], endpoint: str) -> BibtexResponse:
+    """The parent_keys answer; every failure gets a written, path-free message."""
+    try:
+        export = export_biblatex_by_item_keys(
+            parent_keys, endpoint=endpoint, max_response_bytes=MAX_BIBTEX_RESPONSE_BYTES
+        )
+    except LocalApiNotRunning:
+        raise PublicMcpError(
+            "integration_unavailable",
+            "Zotero is not running, so its local API cannot be reached. Start Zotero and try again.",
+        ) from None
+    except LocalApiDisabled:
+        raise PublicMcpError(
+            "integration_unavailable",
+            "Zotero's local API is off. Turn on Settings > Advanced > 'Allow other applications on "
+            "this computer to communicate with Zotero', then try again.",
+        ) from None
+    except LocalApiResponseTooLarge:
+        raise PublicMcpError(
+            "response_too_large", "The BibLaTeX export exceeds the MCP response limit. Ask for fewer keys."
+        ) from None
+    except LocalApiUnavailable:
+        raise PublicMcpError(
+            "integration_unavailable", "Zotero's local API gave no usable answer. Try again."
+        ) from None
+    return cast(
+        BibtexResponse,
+        {
+            **asdict(export),
+            "provenance": {"content_trust": "untrusted_source", "source_kind": "bibliographic_metadata"},
+        },
+    )
 
 
 def _start_zotero(
@@ -3589,6 +3744,21 @@ def _validate_citation_keys(values: object) -> list[str]:
     if any(not isinstance(value, str) or not value.strip() or len(value) > MAX_CITATION_KEY_CHARS for value in values):
         raise PublicMcpError("invalid_citation_keys", "Each citation key must be a non-empty bounded string.")
     return values
+
+
+def _validate_parent_keys(values: object) -> list[str]:
+    # The limit counts repeated keys too.
+    if (
+        not isinstance(values, list)
+        or not 1 <= len(values) <= MAX_PARENT_KEYS
+        or not all(isinstance(value, str) and is_item_key(value.strip()) for value in values)
+    ):
+        raise PublicMcpError(
+            "invalid_parent_keys",
+            f"parent_keys must be a list of 1 to {MAX_PARENT_KEYS} Zotero item keys: eight characters "
+            "each, as returned by search in parent_key.",
+        )
+    return [value.strip() for value in values]
 
 
 def _provenance(attachment_key: str, extraction_tool: str, classification: str, identity_status: str) -> Provenance:

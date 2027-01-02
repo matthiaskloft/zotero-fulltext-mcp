@@ -486,10 +486,25 @@ before `image_ocr.num_ctx` existed. With the default (16384), `glm-ocr:q8_0` sho
 
 ## Better BibTeX Export Fails
 
-`bibtex-export`, `bibtex-add`, and `export_bibtex_entries_by_key` require
+`bibtex-export`, `bibtex-add`, and `export_bibtex_entries_by_key` with `citation_keys` require
 Zotero with Better BibTeX running locally.
 
-Check:
+`export_bibtex_entries_by_key` with `parent_keys` needs no plugin, only Zotero running with its
+local API on. Its errors:
+
+- `integration_unavailable`, "Zotero is not running": start Zotero.
+- `integration_unavailable`, "local API is off": turn on Settings > Advanced > "Allow other
+  applications on this computer to communicate with Zotero".
+- `integration_unavailable`, "no usable answer": Zotero timed out or answered unexpectedly; try
+  again.
+- `response_too_large`: ask for fewer keys.
+- A key in `missing_parent_keys`: the item is in a group library or the trash, no longer exists,
+  or has no bibliography entry.
+
+If `lookup_citation_key` finds nothing and its `hint` says the index holds no citation keys,
+export by `parent_keys` or look the paper up by DOI.
+
+Check Better BibTeX:
 
 ```powershell
 & $python -m zotero_pdf_text ensure-zotero

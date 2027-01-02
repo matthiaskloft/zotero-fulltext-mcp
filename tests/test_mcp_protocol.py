@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +12,9 @@ from unittest.mock import patch
 import jsonschema
 from mcp import Client
 
+from zotero_pdf_text.artifacts import stage_and_publish, write_jsonl_from_existing
 from zotero_pdf_text.bibtex import BibtexExport
+from test_citation_key_lookup import _record
 from test_mcp_server import _build_index
 from zotero_pdf_text.mcp_contract import create_server
 
@@ -170,9 +174,9 @@ class McpProtocolTests(unittest.TestCase):
                 },
             )
             self.assertEqual(tools["export_bibtex_entries_by_key"].output_schema["type"], "object")
+            # GH-310 AC-3: one schema serves both answer shapes.
             self.assertEqual(
-                set(tools["export_bibtex_entries_by_key"].output_schema["required"]),
-                {"citation_keys", "translator", "entry", "provenance"},
+                set(tools["export_bibtex_entries_by_key"].output_schema["required"]), {"provenance"}
             )
 
             exported = BibtexExport(["smith2024"], "Better BibLaTeX", "@article{smith2024}", "private endpoint")
@@ -195,6 +199,58 @@ class McpProtocolTests(unittest.TestCase):
             self.assertTrue(unavailable_integration.is_error)
             self.assertIn("integration_unavailable: ", unavailable_integration.content[0].text)
             self.assertNotIn("private endpoint", unavailable_integration.content[0].text)
+
+    # GH-310 AC-14
+    def test_citation_key_export_sends_the_same_request_and_answers_the_same_fields(self):
+        sent = []
+
+        def fake_open(request, timeout):
+            sent.append((request.get_method(), request.full_url, json.loads(request.data)))
+            return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1, "result": "@article{smith2024,}"}).encode())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _, sqlite_path, _ = _build_index(Path(tmp))
+            server = create_server(sqlite_path, enable_bibtex=True)
+            with patch("zotero_pdf_text.zotero_local_api.open_local", fake_open):
+                result = self._call(server, "export_bibtex_entries_by_key", {"citation_keys": ["smith2024"]})
+
+        self.assertEqual(
+            sent,
+            [
+                (
+                    "POST",
+                    "http://127.0.0.1:23119/better-bibtex/json-rpc",
+                    {"jsonrpc": "2.0", "method": "item.export", "params": [["smith2024"], "Better BibLaTeX"], "id": 1},
+                )
+            ],
+        )
+        self.assertEqual(
+            result.structured_content,
+            {
+                "citation_keys": ["smith2024"],
+                "translator": "Better BibLaTeX",
+                "entry": "@article{smith2024,}\n",
+                "provenance": {"content_trust": "untrusted_source", "source_kind": "bibliographic_metadata"},
+            },
+        )
+
+    # GH-310 AC-18
+    def test_library_status_counts_papers_and_those_with_a_citation_key(self):
+        records = [
+            _record("PARENTAA", "ATTACHA1", "", "Text."),
+            _record("PARENTAA", "ATTACHA2", "smith2024", "Text."),
+            _record("PARENTBB", "ATTACHB1", "  ", "Text."),
+            _record("", "ATTACHC1", "loose2024", "Text."),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jsonl = root / "index.jsonl"
+            jsonl.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+            stage_and_publish(root, write_jsonl_from_existing(jsonl), command="test")
+            result = self._call(create_server(root / "index.sqlite"), "library_status", {})
+
+        index = result.structured_content["index"]
+        self.assertEqual((index["records"], index["papers"], index["papers_with_citation_key"]), (4, 2, 1))
 
     @staticmethod
     def _call(server, name: str, arguments: dict[str, object]):

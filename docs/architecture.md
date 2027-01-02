@@ -78,7 +78,8 @@ and `--overlap-chars`.
 4. LLM tools use Zotero MCP for live Zotero metadata and the full-text sidecar
    for bounded text retrieval.
 5. Better BibTeX supplies authoritative BibTeX/BibLaTeX entries by
-   `citation_key` through its local JSON-RPC endpoint.
+   `citation_key` through its local JSON-RPC endpoint. Without that plugin, the MCP export takes
+   Zotero item keys and returns Zotero's own BibLaTeX export through the local API.
 6. `find-orphan-parents` (explicit opt-in, not part of `dry-run`) re-scans a prior dry-run's
    `orphan_pdf` rows by PDF content instead of filename: it extracts early-page text from each
    orphan and scores it with the same `classify_identity` engine against Zotero items that have no
@@ -126,9 +127,11 @@ and `--overlap-chars`.
   a `chunk_link` to the indexed passage, computed per request.
 - Full-text CLI: maintenance and operational commands, including Zotero process startup and
   image OCR, remain explicit local workflows.
-- Better BibTeX CLI/MCP bridge: the CLI returns or appends full `.bib` entries by citation key.
-  The MCP export bridge is disabled by default and, when explicitly enabled, can only call the
-  configured credential-free loopback endpoint on Zotero's local port.
+- BibTeX CLI/MCP bridge: the CLI returns or appends full `.bib` entries by citation key through
+  Better BibTeX. The MCP export bridge is disabled by default and, when explicitly enabled
+  (`--enable-bibtex`), exports by citation key (Better BibTeX) or by item key (Zotero's local
+  API, no plugin). It only calls the credential-free loopback host and port of
+  `--bibtex-endpoint` on Zotero's local port. An item-key entry can hold local file paths.
 - Ingestion queue: dry-run dedupe for LLM literature-search imports.
 - Zotero write CLI: approval-gated write plans for creating items, linking local PDFs, updating
   exact-key metadata, triggering Zotero identifier/PDF lookup, or moving exact keys to trash. It

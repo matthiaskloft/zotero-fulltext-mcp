@@ -1956,6 +1956,34 @@ class IndexStatsCliTests(unittest.TestCase):
         self.assertIn("index-stats", stderr)
 
 
+class IndexStatsFieldTests(unittest.TestCase):
+    # GH-310 AC-21
+    def test_index_stats_does_not_report_the_paper_counts(self):
+        from test_citation_key_lookup import _build
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = _build(Path(tmp))
+            outputs = []
+            for extra in (["--json"], []):
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    self.assertEqual(main(["index-stats", "--db", str(db), *extra]), 0)
+                outputs.append(stdout.getvalue())
+
+        self.assertEqual(
+            set(json.loads(outputs[0])),
+            {
+                "scope", "scope_note", "generation_id", "published_at", "records", "chunks", "total_chars",
+                "total_words", "by_classification", "by_identity_status", "by_extraction_tool", "by_has_math",
+                "by_extraction_quality", "schema_current", "zotero_metadata_populated", "stemmed_search",
+                "search_normalization", "section_roles", "chunks_by_section_role", "records_with_references",
+                "records_with_low_confidence_sections", "abstract_search",
+            },
+        )
+        self.assertNotIn("papers", outputs[1].lower())
+        self.assertNotIn("citation", outputs[1].lower())
+
+
 class LibraryStatusCliTests(unittest.TestCase):
     """`library-status` is the summary form of `audit-library`, exposed by rank 9.
 

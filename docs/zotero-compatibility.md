@@ -100,7 +100,8 @@ ZotMoov 1.2.32 (declares Zotero 7 to 10.\*) and Better BibTeX 9.0.77 (declares Z
 ### Better BibTeX
 
 Better BibTeX is installed by the user. The `bibtex-*` commands and the
-`export_bibtex_entries_by_key` MCP tool use its JSON-RPC (`api.ready`, `item.export`). The
+`export_bibtex_entries_by_key` MCP tool with `citation_keys` use its JSON-RPC (`api.ready`,
+`item.export`). The
 releases picked per Zotero major are the newest whose manifest declares that major; there is no
 Better BibTeX 8.x or 10.x line.
 
@@ -123,6 +124,13 @@ item, and honours a key set there. It ignores a `Citation Key:` line in Extra. O
 the field therefore holds the same key Better BibTeX exports, and an Extra line no longer pins one.
 Where Better BibTeX 7 keeps keys on Zotero 7 was not checked. What users should do instead is in
 [Troubleshooting](troubleshooting.md#a-key-set-in-extra-is-not-used).
+
+### BibLaTeX export by item key
+
+`export_bibtex_entries_by_key` with `parent_keys` needs no plugin. It sends one
+`GET /api/users/0/items?itemKey=…&format=json&include=biblatex` to Zotero's local API, which runs
+Zotero's own BibLaTeX translator. This was checked in Zotero's source for 8.0.5, 9.0.6, 10.0.9
+and 11.0.0, not for Zotero 7. It is not live-tested.
 
 ## Runtime detection
 

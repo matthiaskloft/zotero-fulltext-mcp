@@ -160,6 +160,11 @@ The safe default server exposes:
 
   Keep each passage's `source_locator.chunk_sha256` and pass it back when re-reading that chunk
   to cite it, so a replaced passage answers `stale_locator`.
+
+  The answer always has `hint`. It is `null` except when nothing matched and the index holds no
+  citation keys at all (common without Better BibTeX). It then says so and points to
+  `lookup_identifier` with a DOI and to exporting by item key (`parent_keys`); without
+  `--enable-bibtex` it names that flag instead of the export tool.
 - `lookup_identifier(identifier)` — the same lookup for a DOI or ISBN stored in the index. The
   type is detected: a DOI may be bare, `doi:`/`DOI `/`info:doi/`-prefixed or a `doi.org` link
   (with or without scheme or `www.`, `%2F` decoded) and is compared case-insensitively; an ISBN
@@ -167,7 +172,7 @@ The safe default server exposes:
   `(pbk.)`, and must have a valid check digit. Both forms of one book match each other, and a
   stored ISBN field listing several ISBNs matches any valid one of them; a stored ISBN with a
   wrong check digit matches nothing. The response has `lookup_citation_key`'s
-  fields (`identifier` in place of `citation_key`) plus `identifier_type` (`doi` or `isbn`) and
+  fields except `hint` (`identifier` in place of `citation_key`) plus `identifier_type` (`doi` or `isbn`) and
   `normalized` (lower-case DOI or ISBN-13). Chapters of one book can share its ISBN, so expect
   `ambiguous: true` there. Only the local index is searched: `found: false` means no indexed
   attachment carries the identifier. Anything that is neither a DOI nor a valid ISBN answers
@@ -199,6 +204,9 @@ The safe default server exposes:
   on disk. Read-only. It takes no arguments: the snapshot is discovered on this side of the
   boundary so no path crosses it, and `--full` re-hashing is deliberately not reachable from
   MCP.
+
+  `index.papers` counts distinct indexed Zotero parent items (`records` counts attachments), and
+  `index.papers_with_citation_key` how many of them have a citation key on any record.
 
   If multiple mapping rows share a Zotero attachment key, the audit matches the indexed source
   and Zotero path. Unresolved cases appear as `mapping_ambiguous` in CLI audit results and in
@@ -233,8 +241,49 @@ The safe default server exposes:
 
 Optional tools:
 
-- `export_bibtex_entries_by_key(citation_keys)` — Better BibTeX/BibLaTeX entries by citation key
-  (available only with `--enable-bibtex`; requires Zotero + Better BibTeX running locally).
+- `export_bibtex_entries_by_key(citation_keys=None, parent_keys=None)` — BibTeX/BibLaTeX
+  entries (available only with `--enable-bibtex`). Pass exactly one parameter:
+  - `citation_keys`: needs Zotero with Better BibTeX running locally. The answer is
+    `{citation_keys, translator, entry, provenance}`, `entry` holding all entries.
+  - `parent_keys`: 1 to 50 Zotero item keys, the `parent_key` values from search, counted before
+    duplicates are dropped. Needs Zotero running with its local API on (Settings > Advanced >
+    "Allow other applications on this computer to communicate with Zotero") and no plugin. The
+    entries are Zotero's own BibLaTeX export, unchanged but for surrounding blank space, so an
+    entry **can hold local file paths** (a `file` field). The citation key Zotero builds can
+    change when the item's metadata changes. Only your own library is asked; group library
+    items and items in the trash come back in `missing_parent_keys`, as do items without a
+    bibliography entry (attachments, notes). Entries that share a citation key are all returned
+    and listed in `duplicate_citation_keys`. The host and port of `--bibtex-endpoint` are used.
+
+  A sample answer to `parent_keys` (invented data):
+
+  ```json
+  {
+    "entries": [
+      {
+        "parent_key": "ABCD2345",
+        "citation_key": "smith_invented_2024",
+        "entry": "@article{smith_invented_2024,\n  title = {An Invented Title}\n}\n"
+      },
+      {
+        "parent_key": "EFGH6789",
+        "citation_key": "smith_invented_2024",
+        "entry": "@article{smith_invented_2024,\n  title = {Another Invented Title}\n}\n"
+      }
+    ],
+    "missing_parent_keys": ["JKLM2345"],
+    "duplicate_citation_keys": [
+      {"citation_key": "smith_invented_2024", "parent_keys": ["ABCD2345", "EFGH6789"]}
+    ],
+    "provenance": {"content_trust": "untrusted_source", "source_kind": "bibliographic_metadata"}
+  }
+  ```
+
+  Errors: `invalid_export_keys` (both parameters or neither), `invalid_parent_keys`,
+  `invalid_citation_keys`, `integration_unavailable` (for `parent_keys`, the message tells
+  Zotero not running, local API off and no usable answer apart) and `response_too_large` (ask
+  for fewer keys). The published output schema requires only `provenance`, since each answer
+  leaves out the other shape's fields.
 - `skip_timeout_extraction(attachment_key, reason, confirm="skip_timeout")` — permanently skip the
   primary extractor for one timeout candidate (available only with `--enable-retry-timeout`).
   Writes a persisted skip-list entry; never touches Zotero, Markdown, or the sidecar index.

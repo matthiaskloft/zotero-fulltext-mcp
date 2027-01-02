@@ -58,6 +58,18 @@ class LocalApiItemNotFound(LocalApiUnavailable):
     """The API answered, and the requested item does not exist in the library."""
 
 
+class LocalApiNotRunning(LocalApiUnavailable):
+    """The connection was refused: Zotero is not running."""
+
+
+class LocalApiDisabled(LocalApiUnavailable):
+    """Zotero answered HTTP 403: its local API is turned off."""
+
+
+class LocalApiResponseTooLarge(LocalApiUnavailable):
+    """The answer is larger than the caller's limit."""
+
+
 @dataclass(frozen=True)
 class LocalApiCapabilities:
     """What one `GET /api/` says about the running Zotero.
@@ -226,6 +238,53 @@ def probe(endpoint: str = DEFAULT_LOCAL_API_ENDPOINT, *, timeout: float = 5) -> 
         api_version=headers.get("Zotero-API-Version") or None,
         server_id=server_id, writes_supported=bool(server_id),
     )
+
+
+def biblatex_entries(
+    keys: list[str],
+    endpoint: str = DEFAULT_LOCAL_API_ENDPOINT,
+    *,
+    max_response_bytes: int,
+    timeout: float = 30,
+) -> dict[str, str]:
+    """Zotero's own BibLaTeX export per item key, from one request to the user's own library.
+
+    A key Zotero does not return is absent from the result; a returned item without an export maps
+    to "". Raises `LocalApiNotRunning`, `LocalApiDisabled`, `LocalApiResponseTooLarge`, and
+    `LocalApiUnavailable` for every other failure, an incomplete list included.
+    """
+    params = {"itemKey": ",".join(keys), "format": "json", "include": "biblatex"}
+    request = urllib.request.Request(
+        _url(endpoint, "users/0/items", params),
+        headers={"Accept": "application/json", "Zotero-API-Version": _API_VERSION},
+        method="GET",
+    )
+    try:
+        with open_local(request, timeout) as response:
+            status, headers, body = response.status, response.headers, response.read(max_response_bytes + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            raise LocalApiDisabled(f"Zotero's local API is disabled; {_ENABLE_HINT}") from exc
+        raise LocalApiUnavailable(f"Zotero's local API answered HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
+        if isinstance(getattr(exc, "reason", exc), ConnectionRefusedError):
+            raise LocalApiNotRunning("Zotero's local API refused the connection") from exc
+        raise LocalApiUnavailable("Zotero's local API gave no answer") from exc
+    if status != 200:
+        raise LocalApiUnavailable(f"Zotero's local API answered HTTP {status}")
+    if len(body) > max_response_bytes:
+        raise LocalApiResponseTooLarge("Zotero's local API answer exceeds the size limit")
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise LocalApiUnavailable("Zotero's local API sent invalid JSON") from exc
+    # With include=biblatex an item may come without its data object, so the top-level key counts.
+    if not isinstance(data, list) or not all(isinstance(i, dict) and isinstance(i.get("key"), str) for i in data):
+        raise LocalApiUnavailable("Zotero's local API returned no list of items with keys")
+    total = headers.get("Total-Results")
+    if total is None or not total.isdigit() or int(total) != len(data):
+        raise LocalApiUnavailable("Zotero's local API returned an incomplete list")
+    return {i["key"]: i["biblatex"] if isinstance(i.get("biblatex"), str) else "" for i in data}
 
 
 def _item_data(entry: object) -> dict[str, Any]:
