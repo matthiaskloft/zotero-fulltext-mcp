@@ -1095,6 +1095,11 @@ tool, classification, and identity status. Search and passage results also inclu
 converted Markdown SHA-256: it detects changed content after reconversion or rebuild but is not an
 index-generation identifier or a PDF-page locator.
 
+`get_section` results have one such `source_locator` per part. Its `char_start`/`char_end` address
+exactly the part's text, `truncated` says the part shows less than its stored chunk, and its
+`chunk_sha256`, stored offsets and the part's `pdf_pages` describe that whole stored chunk. There
+is no hash for the combined text. Sections are found at read time, so no rebuild is needed.
+
 `chunk_sha256` is the SHA-256 of one stored chunk's text. It is derived at read time rather than
 stored as a column, so an index built by any version can be verified per chunk without being
 rebuilt; search computes it only for the rows it returns. It is `null` on a preview passage, which
@@ -1102,7 +1107,7 @@ is assembled from several stored chunks and so has no single chunk hash.
 
 Passing either hash back to `get_fulltext_chunk` makes that detection enforceable: the value is
 compared against what the index holds now, and a mismatch answers `stale_locator` instead of
-retrieving the chunk. `chunk_sha256` requires an exact `chunk_index` and is the only hash that
+retrieving the chunk. `get_section` takes `chunk_sha256` and refuses the same way. `chunk_sha256` requires an exact `chunk_index` and is the only hash that
 verifies one: it refuses exactly when the cited passage was replaced, and it takes precedence when
 both are supplied, so the document hash is not additionally enforced.
 

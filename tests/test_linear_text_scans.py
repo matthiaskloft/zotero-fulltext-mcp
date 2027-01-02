@@ -138,6 +138,23 @@ class TimeBudgetTests(unittest.TestCase):
         # About 0.3 s: chunking and indexing 400 KB of text, which the scans no longer dominate.
         self.assertLess(elapsed, 5 * BUDGET_SECONDS)
 
+    # GH-337 AC-10
+    def test_reading_a_section_of_a_book_length_record(self):
+        record = {
+            "zotero_attachment_key": "AAAAAAAA",
+            "markdown_sha256": "0" * 64,
+            "text": "# Book\n\n" + "## H\n\ntext\n\n" * (SIZE // 12) + "# " * (SIZE // 2) + "x",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            jsonl = Path(tmp) / "records.jsonl"
+            jsonl.write_text(json.dumps(record) + "\n", encoding="utf-8")
+            database = Path(tmp) / "index.sqlite"
+            fts.build_fts_index(jsonl, database)
+            self.assert_fast(
+                "get_section",
+                lambda: fts.get_section(database, attachment_key="AAAAAAAA", chunk_index=0, max_chars=12_000),
+            )
+
 
 class SameResultsTests(unittest.TestCase):
     """The linear scans give what the patterns they replace gave (spot checks; see the fuzz notes)."""
