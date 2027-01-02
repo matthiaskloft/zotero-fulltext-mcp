@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import cast
@@ -35,6 +36,7 @@ from .zotero_local_api import DEFAULT_LOCAL_API_ENDPOINT, LocalApiCapabilities
 from .annotations import refresh_annotation_store
 from .artifacts import (
     ArtifactError,
+    GenerationInfo,
     ManagedIndexMissingError,
     _DatabaseMissingError,
     _pointer_repair,
@@ -52,6 +54,8 @@ from .artifacts import (
 from .config import ProjectConfig, load_config, resolve_config_path, validate_config
 from .converter import convert_sample, convert_verified, default_worker_count
 from .fts import (
+    DEFAULT_CHUNK_CHARS,
+    DEFAULT_OVERLAP_CHARS,
     ChunkNotFoundError,
     IndexSchemaUnsupportedError,
     IndexStatistics,
@@ -89,7 +93,9 @@ from .install_health import (
 from .lock import PipelineLockedError, pipeline_write_lock
 from .output_status import output_status
 from . import index_repair, provenance_reconvert
-from .mapper import count_pdf_attachments, run_dry_run
+from .identity import is_within
+from .mapper import _is_pdf_record, _is_unused_stored, count_pdf_attachments, run_dry_run
+from .zotero_profile import build_config, detect_zotero, linked_folder, write_new_config
 from .pdf_probe import PdfProbeUnavailableError
 from .mcp_contract import (
     ANNOTATION_MCP_TOOL_NAMES,
@@ -1106,6 +1112,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Codex config.toml to compare against (read-only). Default: $CODEX_HOME/config.toml or ~/.codex/config.toml.",
     )
+    init = subparsers.add_parser(
+        "init",
+        help="Find Zotero's data directory and write a config into a workspace folder.",
+    )
+    setup = subparsers.add_parser(
+        "setup",
+        help=(
+            "Take a plain Zotero install to a registered MCP server: init, check, convert and publish new "
+            "PDFs, then register Claude Code (without asking; an existing registration is never replaced)."
+        ),
+    )
+    for command in (init, setup):
+        command.add_argument("--workspace", type=Path, default=None, help="Folder for config.json and converted text. Default: ~/ZoteroFullText.")
+        command.add_argument("--zotero-data-dir", type=Path, default=None, help="Zotero data directory (holds zotero.sqlite). Default: read from Zotero's profile.")
+    setup.add_argument("--no-register", action="store_true", help="Print the client registrations instead of registering Claude Code.")
     return parser
 
 
@@ -2071,56 +2092,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "convert-new":
         config = load_config(args.config)
         validate_config(config)
-        index_root = config.output_root / "index"
         try:
-            with pipeline_write_lock(config.output_root, command="convert-new"):
-                # Finish or roll back an interrupted publication before deciding what is new.
-                # Otherwise the items that publication already converted read as missing from
-                # the old generation and are converted a second time.
-                _report_recovery(recover_pending_publication(index_root))
-                current_jsonl = current_generation_jsonl(index_root)
-                legacy_jsonl = index_root / "zotero_text_index.jsonl"
-                if current_jsonl is None and legacy_jsonl.is_file():
-                    print(
-                        "A legacy zotero_text_index.jsonl exists but no managed generation does. "
-                        "Run 'zotero-pdf-text rebuild-index' once to migrate it, then retry.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                print("Running dry-run to regenerate mapping report...")
-                run_dir = run_dry_run(config)
-                mapping_report = run_dir / "mapping_report.csv"
-                indexed_keys = load_indexed_keys(current_jsonl) if current_jsonl is not None else set()
-                print(f"Existing index: {len(indexed_keys)} records")
-                new_rows = _filter_new_mapping_rows(mapping_report, indexed_keys)
-                if not new_rows:
-                    print("No new mapped_verified items detected. Index is up to date.")
-                    return 0
-                print(f"New items to convert: {len(new_rows)}")
-                filtered_report = run_dir / "new_items_mapping_report.csv"
-                _write_filtered_mapping_csv(mapping_report, filtered_report, new_rows)
-                conv_run_dir = convert_verified(
-                    config,
-                    filtered_report,
-                    workers=args.workers,
-                    timeout_seconds=args.timeout_seconds,
-                )
-                print(f"Conversion complete: {conv_run_dir}")
-                new_manifest = conv_run_dir / "manifest.csv"
-                if current_jsonl is None:
-                    writer = write_jsonl_from_conversion_manifest(new_manifest)
-                else:
-                    writer, _new_count = write_jsonl_appending_manifest(current_jsonl, new_manifest)
-                info = stage_and_publish(index_root, writer, command="convert-new")
-        except (PipelineLockedError, SnapshotUnsafeError, SnapshotUnstableError) as exc:
+            converted = _convert_new(config, workers=args.workers, timeout_seconds=args.timeout_seconds)
+        except (PipelineLockedError, SnapshotUnsafeError, SnapshotUnstableError, _LegacyIndexError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         except ArtifactError as exc:
             print(str(exc), file=sys.stderr)
             return 2
-        result = info.summary.to_dict()
-        result["generation_id"] = info.generation_id
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        if converted.info is not None:
+            result = converted.info.summary.to_dict()
+            result["generation_id"] = converted.info.generation_id
+            print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.command == "ocr-images":
         from .image_ocr import CropPlan, ocr_images_for_attachment
@@ -2209,6 +2192,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if orphan_result.ok else 1
     if args.command == "install-mcp":
         return _install_mcp(args)
+    if args.command == "init":
+        return _init(args)
+    if args.command == "setup":
+        return _setup(args)
     parser.error(f"Unknown command: {args.command}")
     return 2
 
@@ -2264,13 +2251,7 @@ def _install_mcp(args: argparse.Namespace) -> int:
             print("--enable-retry-timeout requires --db to be the index governed by the project config.", file=sys.stderr)
             return 2
 
-    # Not resolve(): a POSIX venv's bin/python is a symlink to the base interpreter, whose bin/
-    # has no zotero-fulltext-mcp. The console script lives next to the venv's own interpreter.
-    venv_scripts_dir = Path(os.path.abspath(sys.executable)).parent
-    exe_name = "zotero-fulltext-mcp.exe" if os.name == "nt" else "zotero-fulltext-mcp"
-    server_exe = venv_scripts_dir / exe_name
-    if not server_exe.exists():
-        print(f"Warning: {server_exe} does not exist yet -- install with 'pip install -e .[mcp]' first.", file=sys.stderr)
+    server_exe = _server_executable()
 
     server_name = args.server_name
     server_args = ["--db", str(db_path), "--config", str(config_path)]
@@ -2292,13 +2273,6 @@ def _install_mcp(args: argparse.Namespace) -> int:
             print("--zotero-exe requires --enable-zotero-launch.", file=sys.stderr)
             return 2
         server_args.extend(["--zotero-exe", os.path.abspath(args.zotero_exe)])
-    claude_add_args = ["mcp", "add", "--scope", "user", server_name, str(server_exe), "--", *server_args]
-    claude_cmd = "claude " + " ".join(_shell_quote(a) for a in claude_add_args)
-
-    toml_name = server_name.replace("-", "_")
-    # A bare TOML key may only hold [A-Za-z0-9_-]; any other name (e.g. with ".") must be quoted,
-    # or `[mcp_servers.a.b]` becomes a nested table instead of the server "a.b".
-    toml_key = toml_name if re.fullmatch(r"[A-Za-z0-9_-]+", toml_name) else json.dumps(toml_name)
     enabled_tools = list(DEFAULT_MCP_TOOL_NAMES)
     if args.enable_bibtex:
         enabled_tools.append(BIBTEX_MCP_TOOL_NAME)
@@ -2308,40 +2282,15 @@ def _install_mcp(args: argparse.Namespace) -> int:
         enabled_tools.append(ZOTERO_LAUNCH_MCP_TOOL_NAME)
     if args.enable_annotations:
         enabled_tools.extend(ANNOTATION_MCP_TOOL_NAMES)
-    # Use json.dumps for every embedded string, not Python repr(): repr() renders a backslash
-    # as two characters, but TOML single-quoted (literal) strings treat backslashes literally,
-    # so repr() output silently doubles every backslash in a Windows path once TOML parses it.
-    # json.dumps's backslash/quote escaping matches TOML basic (double-quoted) string escaping.
-    toml_args = ", ".join(json.dumps(arg) for arg in server_args)
-    toml_tools = ", ".join(json.dumps(tool) for tool in enabled_tools)
-    codex_block = (
-        f"[mcp_servers.{toml_key}]\n"
-        f"command = {json.dumps(str(server_exe))}\n"
-        f"args = [{toml_args}]\n"
-        "enabled = true\n"
-        "startup_timeout_sec = 30\n"
-        "tool_timeout_sec = 120\n"
-        f"enabled_tools = [{toml_tools}]"
-    )
+    registration = _build_registration(server_name, server_exe, server_args, enabled_tools)
 
     print(f"Resolved config: {config_path}")
     print(f"Resolved db: {db_path}")
     print(f"Resolved server executable: {server_exe}")
     print()
-    print("# Claude Code registration:")
-    print(claude_cmd)
+    _print_claude_command(registration)
     print()
-    print("# Codex registration -- paste into your config.toml (this command does not edit it for you):")
-    print(codex_block)
-    print()
-    _print_codex_registration_drift(
-        _codex_config_path(args.codex_config),
-        (toml_name, server_name),
-        str(server_exe),
-        server_args,
-        enabled_tools,
-        explicit_path=args.codex_config is not None,
-    )
+    _print_codex_block(registration, args.codex_config)
 
     if args.apply:
         print()
@@ -2353,8 +2302,80 @@ def _install_mcp(args: argparse.Namespace) -> int:
         if claude_exe is None:
             print("'claude' was not found on PATH -- run the printed command manually instead.", file=sys.stderr)
             return 2
-        return _apply_claude_registration(claude_exe, server_name, str(server_exe), server_args, claude_add_args)
+        return _apply_claude_registration(
+            claude_exe, server_name, registration.command, server_args, registration.claude_add_args
+        )
     return 0
+
+
+@dataclass(frozen=True)
+class _Registration:
+    server_name: str
+    command: str
+    server_args: list[str]
+    enabled_tools: list[str]
+
+    @property
+    def claude_add_args(self) -> list[str]:
+        return ["mcp", "add", "--scope", "user", self.server_name, self.command, "--", *self.server_args]
+
+
+def _server_executable() -> Path:
+    # Not resolve(): a POSIX venv's bin/python is a symlink to the base interpreter, whose bin/
+    # has no zotero-fulltext-mcp. The console script lives next to the venv's own interpreter.
+    venv_scripts_dir = Path(os.path.abspath(sys.executable)).parent
+    exe_name = "zotero-fulltext-mcp.exe" if os.name == "nt" else "zotero-fulltext-mcp"
+    server_exe = venv_scripts_dir / exe_name
+    if not server_exe.exists():
+        print(f"Warning: {server_exe} does not exist yet -- install with 'pip install -e .[mcp]' first.", file=sys.stderr)
+    return server_exe
+
+
+def _build_registration(
+    server_name: str, server_exe: Path, server_args: list[str], enabled_tools: list[str]
+) -> _Registration:
+    return _Registration(server_name, str(server_exe), server_args, enabled_tools)
+
+
+def _print_claude_command(registration: _Registration) -> None:
+    print("# Claude Code registration:")
+    print("claude " + " ".join(_shell_quote(a) for a in registration.claude_add_args))
+
+
+def _print_codex_block(registration: _Registration, codex_config: Path | None) -> None:
+    """Print the Codex block and how the existing Codex config differs from it. Writes nothing."""
+    server_name = registration.server_name
+    toml_name = server_name.replace("-", "_")
+    # A bare TOML key may only hold [A-Za-z0-9_-]; any other name (e.g. with ".") must be quoted,
+    # or `[mcp_servers.a.b]` becomes a nested table instead of the server "a.b".
+    toml_key = toml_name if re.fullmatch(r"[A-Za-z0-9_-]+", toml_name) else json.dumps(toml_name)
+    # Use json.dumps for every embedded string, not Python repr(): repr() renders a backslash
+    # as two characters, but TOML single-quoted (literal) strings treat backslashes literally,
+    # so repr() output silently doubles every backslash in a Windows path once TOML parses it.
+    # json.dumps's backslash/quote escaping matches TOML basic (double-quoted) string escaping.
+    toml_args = ", ".join(json.dumps(arg) for arg in registration.server_args)
+    toml_tools = ", ".join(json.dumps(tool) for tool in registration.enabled_tools)
+    codex_block = (
+        f"[mcp_servers.{toml_key}]\n"
+        f"command = {json.dumps(registration.command)}\n"
+        f"args = [{toml_args}]\n"
+        "enabled = true\n"
+        "startup_timeout_sec = 30\n"
+        "tool_timeout_sec = 120\n"
+        f"enabled_tools = [{toml_tools}]"
+    )
+
+    print("# Codex registration -- paste into your config.toml (this command does not edit it for you):")
+    print(codex_block)
+    print()
+    _print_codex_registration_drift(
+        _codex_config_path(codex_config),
+        (toml_name, server_name),
+        registration.command,
+        registration.server_args,
+        registration.enabled_tools,
+        explicit_path=codex_config is not None,
+    )
 
 
 def _codex_config_path(override: Path | None) -> Path:
@@ -2607,6 +2628,482 @@ def _shell_quote(value: str) -> str:
     if value and all(c in _SHELL_SAFE_CHARS for c in value):
         return value
     return f'"{value}"'
+
+
+_SERVER_NAME = "zotero-fulltext"
+
+
+class _LegacyIndexError(RuntimeError):
+    """A pre-generation index exists, so convert-new cannot tell what is already indexed."""
+
+
+@dataclass(frozen=True)
+class _ConvertNewRun:
+    dry_run_dir: Path
+    conversion_run_dir: Path | None = None  # None: there was nothing to convert
+    info: GenerationInfo | None = None
+
+
+def _convert_new(config: ProjectConfig, *, workers: int | None, timeout_seconds: int) -> _ConvertNewRun:
+    """Dry-run, convert the verified PDFs that are not indexed yet, and publish the index."""
+    index_root = config.output_root / "index"
+    with pipeline_write_lock(config.output_root, command="convert-new"):
+        # Finish or roll back an interrupted publication before deciding what is new.
+        # Otherwise the items that publication already converted read as missing from
+        # the old generation and are converted a second time.
+        _report_recovery(recover_pending_publication(index_root))
+        current_jsonl = current_generation_jsonl(index_root)
+        legacy_jsonl = index_root / "zotero_text_index.jsonl"
+        if current_jsonl is None and legacy_jsonl.is_file():
+            raise _LegacyIndexError(
+                "A legacy zotero_text_index.jsonl exists but no managed generation does. "
+                "Run 'zotero-pdf-text rebuild-index' once to migrate it, then retry."
+            )
+        print("Running dry-run to regenerate mapping report...")
+        run_dir = run_dry_run(config)
+        mapping_report = run_dir / "mapping_report.csv"
+        indexed_keys = load_indexed_keys(current_jsonl) if current_jsonl is not None else set()
+        print(f"Existing index: {len(indexed_keys)} records")
+        new_rows = _filter_new_mapping_rows(mapping_report, indexed_keys)
+        if not new_rows:
+            print("No new mapped_verified items detected. Index is up to date.")
+            return _ConvertNewRun(run_dir)
+        print(f"New items to convert: {len(new_rows)}")
+        filtered_report = run_dir / "new_items_mapping_report.csv"
+        _write_filtered_mapping_csv(mapping_report, filtered_report, new_rows)
+        conv_run_dir = convert_verified(
+            config,
+            filtered_report,
+            workers=workers,
+            timeout_seconds=timeout_seconds,
+        )
+        print(f"Conversion complete: {conv_run_dir}")
+        new_manifest = conv_run_dir / "manifest.csv"
+        if current_jsonl is None:
+            writer = write_jsonl_from_conversion_manifest(new_manifest)
+        else:
+            writer, _new_count = write_jsonl_appending_manifest(current_jsonl, new_manifest)
+        info = stage_and_publish(index_root, writer, command="convert-new")
+    return _ConvertNewRun(run_dir, conv_run_dir, info)
+
+
+class _StepFailed(Exception):
+    """Why ``init`` or a ``setup`` step stopped, and the commands that continue from there."""
+
+    def __init__(self, reason: str, commands: list[str] | None = None) -> None:
+        super().__init__(reason)
+        self.commands = commands
+
+
+def _absolute(path: Path) -> Path:
+    return Path(os.path.abspath(os.path.expanduser(str(path))))
+
+
+def _init_or_setup_command(
+    name: str, workspace: Path, data_directory: str | None, *, no_register: bool = False
+) -> str:
+    parts = ["zotero-pdf-text", name, "--workspace", str(workspace)]
+    if data_directory is not None:
+        parts += ["--zotero-data-dir", data_directory]
+    if no_register:
+        parts.append("--no-register")
+    return " ".join(_shell_quote(part) for part in parts)
+
+
+def _print_step_failure(failure: _StepFailed, resume: str, *, step: str | None = None) -> None:
+    sys.stdout.flush()
+    if step is not None:
+        print(f"setup failed at step: {step}", file=sys.stderr)
+    print(failure, file=sys.stderr)
+    print("\nTo continue, run:", file=sys.stderr)
+    for command in failure.commands or [resume]:
+        print(f"  {command}", file=sys.stderr)
+
+
+def _prepare_config(args: argparse.Namespace, workspace: Path) -> Path:
+    """Keep a loadable ``<workspace>/config.json`` or write one from Zotero's profile."""
+    config_path = workspace / "config.json"
+    named = os.environ.get("ZOTERO_PDF_TEXT_CONFIG")
+    if named and _normalized_path(os.path.abspath(named)) != _normalized_path(str(config_path)):
+        print(
+            f"Note: ZOTERO_PDF_TEXT_CONFIG names {named}; {args.command} uses {config_path} instead. "
+            "Commands run without --config still use the former."
+        )
+    if config_path.exists():
+        _keep_config(args, workspace, config_path)
+        return config_path
+
+    chosen = _absolute(args.zotero_data_dir) if args.zotero_data_dir is not None else None
+    detection = detect_zotero()
+    for problem in detection.problems:
+        print(f"Warning: {problem}")
+    if chosen is None and len(detection.data_directories) == 1:
+        chosen = detection.data_directories[0]
+    elif chosen is None or not (chosen / "zotero.sqlite").is_file():
+        no_register = getattr(args, "no_register", False)
+
+        def command(directory: str) -> str:
+            return _init_or_setup_command(args.command, workspace, directory, no_register=no_register)
+
+        placeholder = command("<folder that holds zotero.sqlite>")
+        if chosen is not None:
+            raise _StepFailed(f"--zotero-data-dir {chosen} holds no zotero.sqlite.", [placeholder])
+        found = "Several Zotero data directories" if detection.data_directories else "No Zotero data directory"
+        lines = [f"{found} found. Folders looked at:"]
+        lines += [
+            f"  {folder.path}: {'holds zotero.sqlite' if folder.has_database else 'no zotero.sqlite'}"
+            for folder in detection.looked_at
+        ] or ["  none"]
+        lines.append("Name the one to use with --zotero-data-dir.")
+        raise _StepFailed(
+            "\n".join(lines), [command(str(path)) for path in detection.data_directories] or [placeholder]
+        )
+    _refuse_workspace_in(args, workspace, chosen)
+    for folder in detection.looked_at:
+        # Said although another folder serves: a disconnected library must not be replaced unnoticed.
+        if not folder.has_database and folder.path != Path.home() / "Zotero":
+            print(
+                f"Warning: a Zotero profile names {folder.path} as its data directory, "
+                "but it holds no zotero.sqlite; it is not used."
+            )
+
+    linked, why_not = linked_folder(detection, chosen)
+    try:
+        write_new_config(config_path, build_config(workspace, chosen, linked))
+    except FileExistsError:
+        if not config_path.exists():  # e.g. the workspace is a file, or the config a dangling link
+            raise _StepFailed(
+                f"Could not write {config_path}: something in the way of it or of the workspace is not "
+                "a usable file or folder."
+            ) from None
+        _keep_config(args, workspace, config_path)
+        return config_path
+    except (OSError, ValueError) as exc:
+        raise _StepFailed(f"Could not write {config_path}: {type(exc).__name__}: {exc}") from None
+    print(f"Zotero data directory: {chosen}")
+    print(f"Linked attachment folder: {linked if linked is not None else f'none ({why_not})'}")
+    print(f"Wrote config: {config_path}")
+    return config_path
+
+
+def _keep_config(args: argparse.Namespace, workspace: Path, config_path: Path) -> None:
+    try:
+        config = load_config(config_path)
+    except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        raise _StepFailed(
+            f"The config {config_path} does not load and was left unchanged: {type(exc).__name__}: {exc}\n"
+            "Correct the file, or move it aside to have a new one written."
+        ) from None
+    _refuse_workspace_in(args, workspace, config.zotero_data_directory)
+    print(f"Kept the existing config: {config_path}")
+    print(f"Zotero data directory: {config.zotero_data_directory}")
+    if args.zotero_data_dir is not None:
+        named = _absolute(args.zotero_data_dir)
+        if os.path.realpath(named) != os.path.realpath(config.zotero_data_directory):
+            print(
+                f"Note: --zotero-data-dir names {named}, but the existing config is used as it is. "
+                "Edit it to change the data directory."
+            )
+
+
+def _refuse_workspace_in(args: argparse.Namespace, workspace: Path, data_directory: Path) -> None:
+    if is_within(Path(os.path.realpath(workspace)), Path(os.path.realpath(data_directory))):
+        command = _init_or_setup_command(
+            args.command,
+            Path.home() / "ZoteroFullText",
+            str(data_directory),
+            no_register=getattr(args, "no_register", False),  # init has no such option
+        )
+        raise _StepFailed(
+            f"The workspace {workspace} is or lies inside the Zotero data directory {data_directory}. "
+            "Nothing is written there; choose another folder with --workspace.",
+            [command],
+        )
+
+
+def _workspace_from(args: argparse.Namespace) -> Path:
+    return _absolute(args.workspace if args.workspace is not None else Path.home() / "ZoteroFullText")
+
+
+def _init(args: argparse.Namespace) -> int:
+    workspace = _workspace_from(args)
+    data_directory = str(_absolute(args.zotero_data_dir)) if args.zotero_data_dir is not None else None
+    try:
+        _prepare_config(args, workspace)
+    except _StepFailed as failure:
+        _print_step_failure(failure, _init_or_setup_command("init", workspace, data_directory))
+        return 2
+    print("\nNext, build the index and register your assistant:")
+    print(f"  {_init_or_setup_command('setup', workspace, None)}")
+    return 0
+
+
+def _setup(args: argparse.Namespace) -> int:
+    workspace = _workspace_from(args)
+    data_directory = str(_absolute(args.zotero_data_dir)) if args.zotero_data_dir is not None else None
+    resume = _init_or_setup_command("setup", workspace, data_directory, no_register=args.no_register)
+    temporary = _in_temporary_uvx_environment(sys.executable)
+    if temporary or importlib.util.find_spec("mcp") is None:
+        problem = (
+            "setup is running from a temporary uvx environment, which uv may delete at any time."
+            if temporary
+            else "setup needs the MCP server, and the mcp extra is not installed."
+        )
+        print(
+            f"{problem}\nNothing was written. Install the server permanently:\n\n"
+            '  uv tool install "zotero-fulltext-mcp[mcp]"\n\n'
+            f"Then run:\n  {resume}",
+            file=sys.stderr,
+        )
+        return 2
+
+    step = "config"
+    try:
+        config_path = _prepare_config(args, workspace)
+        config_option = f"--config {_shell_quote(str(config_path))}"
+
+        step = "check"
+        print("\nChecking the setup...")
+        results = run_setup_checks(config_path)
+        failed = [f"{result.name}: {result.detail}" for result in results if result.required and not result.ok]
+        if failed:
+            raise _StepFailed("\n".join(failed))
+        for result in results:
+            if result.name == "zotero_version" and not result.ok:
+                print(f"Warning: {result.detail}")
+        print(f"Setup checks passed. Details: zotero-pdf-text check-setup {config_option}")
+
+        step = "conversion"
+        print("\nConverting new PDFs...", flush=True)
+        config = load_config(config_path)
+        try:
+            run = _convert_new(config, workers=None, timeout_seconds=600)
+        except Exception as exc:  # any failure is reported as a step, never as a traceback
+            reason = _name_config_in_repairs(str(exc), config_path)
+            explained = (PipelineLockedError, ArtifactError, _LegacyIndexError, SnapshotUnsafeError, SnapshotUnstableError)
+            if not isinstance(exc, explained):
+                reason = f"{type(exc).__name__}: {reason}"
+            raise _StepFailed(reason) from None
+
+        step = "summary"
+        indexed = _print_setup_summary(config, run)
+        if not indexed:
+            return 1
+
+        step = "registration"
+        _register_from_setup(config, config_path, register=not args.no_register)
+    except _StepFailed as failure:
+        _print_step_failure(failure, resume, step=step)
+        return 2
+    except Exception as exc:  # as above
+        reason = _name_config_in_repairs(f"{type(exc).__name__}: {exc}", workspace / "config.json")
+        _print_step_failure(_StepFailed(reason), resume, step=step)
+        return 2
+    return 0
+
+
+def _name_config_in_repairs(reason: str, config_path: Path) -> str:
+    """Make the index code's ``rebuild-index`` repairs runnable: name the config, fill in the sizes."""
+
+    def command(match: re.Match[str]) -> str:
+        options = (
+            match[1]
+            .replace("<copy of index.jsonl>", '"<copy of index.jsonl>"')
+            .replace("--chunk-chars N", f"--chunk-chars {DEFAULT_CHUNK_CHARS}")
+            .replace("--overlap-chars M", f"--overlap-chars {DEFAULT_OVERLAP_CHARS}")
+        )
+        return f"'zotero-pdf-text rebuild-index --config {_shell_quote(str(config_path))}{options}'"
+
+    return re.sub(r"'zotero-pdf-text rebuild-index([^']*)'", command, reason)
+
+
+def _print_setup_summary(config: ProjectConfig, run: _ConvertNewRun) -> int:
+    """Print how many PDFs are indexed and why the others are not; return the indexed count."""
+    jsonl = current_generation_jsonl(config.output_root / "index")
+    records: list[dict] = []
+    if jsonl is not None:
+        with jsonl.open("r", encoding="utf-8") as handle:
+            records = [json.loads(line) for line in handle if line.strip()]
+    indexed = {str(record.get("zotero_attachment_key", "")): str(record.get("source_path", "")) for record in records}
+    left_out = _left_out_pdfs(run, indexed)
+    print()
+    if indexed:
+        print(f"PDFs indexed: {len(indexed)}")
+    else:
+        print("No PDF could be indexed, so no client was registered.")
+    if left_out:
+        print("Left out:")
+        for reason in _LEFT_OUT_REASONS:
+            if left_out[reason]:
+                print(f"  {reason}: {left_out[reason]}")
+    elif not indexed:
+        print("Zotero lists no PDF attachment, and there is none in a linked folder.")
+    print(f"Full report: {run.dry_run_dir / 'summary.md'}")
+    if run.conversion_run_dir is not None and left_out["conversion failed"]:
+        print(f"Conversion report: {run.conversion_run_dir / 'manifest.csv'}")
+    return len(indexed)
+
+
+_LEFT_OUT_REASONS = (
+    "identity not confirmed",
+    "no matching Zotero item",
+    "file missing or its link unusable",
+    "damaged or empty file",
+    "group library",
+    "conversion failed",
+    "other",
+)
+
+
+def _left_out_pdfs(run: _ConvertNewRun, indexed: dict[str, str]) -> Counter[str]:
+    """Count, once each, the PDF attachments and unclaimed linked-folder PDFs without an index record.
+
+    ``indexed`` maps the indexed attachment keys to their source paths. Reads only this run's
+    reports and its copy of the database.
+    """
+
+    def rows(path: Path) -> list[dict[str, str]]:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            return list(csv.DictReader(handle))
+
+    mapping = [row for row in rows(run.dry_run_dir / "mapping_report.csv") if row["source_kind"] == "source_pdf"]
+    broken = [row for row in rows(run.dry_run_dir / "broken_report.csv") if row["source_kind"] == "source_pdf"]
+    links = {row["zotero_attachment_key"] for row in rows(run.dry_run_dir / "link_report.csv")}
+    failed: set[str] = set()
+    if run.conversion_run_dir is not None:
+        failed = {
+            row["zotero_attachment_key"]
+            for row in rows(run.conversion_run_dir / "manifest.csv")
+            if row["status"] not in {"converted", "skipped_existing"}
+        }
+    broken_keys = {row["zotero_attachment_key"] for row in broken} - {""}
+    broken_paths = {row["source_path"] for row in broken}
+
+    # A filename suggestion does not make the file that item's, unless it was accepted by hand.
+    own: dict[str, list[dict[str, str]]] = {}
+    unclaimed: list[dict[str, str]] = []
+    for row in mapping:
+        suggestion = row["mapping_method"] == "filename_metadata_candidate" and row["classification"] != "mapped_verified"
+        if row["zotero_attachment_key"] and not suggestion:
+            own.setdefault(row["zotero_attachment_key"], []).append(row)
+        else:
+            unclaimed.append(row)
+
+    counts: Counter[str] = Counter()
+    for record in load_attachment_records(run.dry_run_dir / "zotero.sqlite"):
+        if not _is_pdf_record(record):
+            continue
+        key = record.attachment_key
+        found = own.get(key, [])
+        classifications = {row["classification"] for row in found}
+        if _is_unused_stored(record):
+            counts["group library"] += 1
+        elif key in indexed:
+            continue
+        elif key in broken_keys or "error" in classifications or any(row["source_path"] in broken_paths for row in found):
+            counts["damaged or empty file"] += 1
+        elif key in failed:
+            counts["conversion failed"] += 1
+        elif classifications & {"mapped_unverified", "possible_mismatch"}:
+            counts["identity not confirmed"] += 1
+        elif key in links and not found:
+            counts["file missing or its link unusable"] += 1
+        else:
+            counts["other"] += 1
+
+    claimed = {row["source_path"] for found in own.values() for row in found} | set(indexed.values())
+    for row in unclaimed:
+        if row["source_path"] in claimed:
+            continue
+        if row["source_path"] in broken_paths or row["classification"] == "error":
+            counts["damaged or empty file"] += 1
+        elif row["classification"] == "orphan_pdf":
+            counts["no matching Zotero item"] += 1
+        else:
+            counts["identity not confirmed"] += 1
+    # Unreadable files that no item names appear in the broken report only.
+    listed = {row["source_path"] for row in mapping}
+    counts["damaged or empty file"] += len(
+        {row["source_path"] for row in broken if not row["zotero_attachment_key"]} - listed
+    )
+    return +counts
+
+
+def _register_from_setup(config: ProjectConfig, config_path: Path, *, register: bool) -> None:
+    """Add the Claude Code registration if there is none; never change an existing one."""
+    db_path = Path(os.path.abspath(configured_index_path(config)))
+    server_args = ["--db", str(db_path), "--config", str(config_path)]
+    registration = _build_registration(
+        _SERVER_NAME, _server_executable(), server_args, list(DEFAULT_MCP_TOOL_NAMES)
+    )
+    print()
+    _print_codex_block(registration, None)
+    print()
+    claude_exe = shutil.which("claude") if register else None
+    if claude_exe is None:
+        if register:
+            print("'claude' was not found on PATH; register Claude Code with the command below.")
+        _print_claude_command(registration)
+        return
+    try:
+        existing = _read_claude_user_registration(_SERVER_NAME)
+    except (OSError, ValueError) as exc:
+        raise _StepFailed(
+            f"Could not read Claude Code config {_claude_user_config_path()}: {type(exc).__name__}: {exc}\n"
+            "Nothing was changed."
+        ) from None
+    if existing is not None:
+        differences = _claude_entry_differences(existing, registration)
+        if not differences:
+            print(f"Claude Code registration '{_SERVER_NAME}' already points at this index; left unchanged.")
+            return
+        print(f"Claude Code registration '{_SERVER_NAME}' differs and was left unchanged:")
+        for name, registered, expected in differences:
+            print(f"  {name}\n    registered: {registered}\n    expected:   {expected}")
+        print("To replace it, run the command below. It replaces the whole entry, so add optional")
+        print("flags such as --enable-bibtex again.")
+        print(f"  zotero-pdf-text install-mcp --config {_shell_quote(str(config_path))} --apply")
+        return
+    sys.stdout.flush()
+    returncode = _run_claude(claude_exe, registration.claude_add_args)
+    if returncode != 0:
+        sys.stdout.flush()
+        _print_claude_command(registration)
+        raise _StepFailed(
+            f"claude mcp add failed (exit code {returncode}); the index is published. "
+            "The registration command is printed above."
+        )
+    print(f"Registered '{_SERVER_NAME}' with Claude Code. Restart it; verify with: claude mcp get {_SERVER_NAME}")
+
+
+def _claude_entry_differences(entry: dict, registration: _Registration) -> list[tuple[str, str, str]]:
+    """Server command, ``--db`` and ``--config`` that differ; other arguments and env are ignored."""
+    kind = entry.get("type", "stdio")
+    if kind != "stdio":
+        return [("type", str(kind), "stdio")]
+    args = entry.get("args")
+    registered_args = [str(arg) for arg in args] if isinstance(args, list) else []
+    command = entry.get("command")
+    values: list[tuple[str, str | None, str | None]] = [
+        ("command", command if isinstance(command, str) else None, registration.command)
+    ]
+    for option in ("--db", "--config"):
+        values.append((option, _option_value(registered_args, option), _option_value(registration.server_args, option)))
+    return [
+        (name, registered if registered is not None else "(missing)", str(expected))
+        for name, registered, expected in values
+        if registered is None or _normalized_path(registered) != _normalized_path(str(expected))
+    ]
+
+
+def _option_value(args: list[str], option: str) -> str | None:
+    value = None
+    for position, arg in enumerate(args):
+        if arg == option and position + 1 < len(args):
+            value = args[position + 1]
+        elif arg.startswith(f"{option}="):
+            value = arg.partition("=")[2]
+    return value
 
 
 def _print_zotero_status(status: dict[str, object]) -> None:

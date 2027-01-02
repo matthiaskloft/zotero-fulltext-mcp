@@ -32,6 +32,18 @@ def _code_blocks(markdown: str) -> list[tuple[str, str]]:
     return re.findall(r"(?ms)^```(\w*)\n(.*?)^```", markdown)
 
 
+# GH-293 AC-21
+def test_readme_starts_with_the_quick_start_and_keeps_the_plugin_setup_apart() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    titles = re.findall(r"(?m)^## (.+)$", readme)
+    blocks = "".join(block for _, block in _code_blocks(_readme_section("Quick start (plain Zotero)")))
+    install, setup = 'uv tool install "zotero-fulltext-mcp[mcp]"', "zotero-pdf-text setup\n"
+
+    assert titles[0] == "Quick start (plain Zotero)"
+    assert titles.index("Setup with plugins") > 0
+    assert blocks.index(install) < blocks.index(setup)
+
+
 # GH-294 AC-7
 def test_readme_installs_with_uv_tool_first_and_pipx_as_the_alternative() -> None:
     section = _readme_section("Install")

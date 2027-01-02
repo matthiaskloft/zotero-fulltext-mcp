@@ -18,6 +18,20 @@ The venv should live **outside** `$repo` (see README's "Install" section) — a 
 machine-specific absolute path and compiled dependencies, so keeping it inside a repo you might
 sync or re-clone elsewhere just creates dead weight.
 
+## Init And Setup
+
+```console
+zotero-pdf-text init [--workspace DIR] [--zotero-data-dir DIR]
+zotero-pdf-text setup [--workspace DIR] [--zotero-data-dir DIR] [--no-register]
+```
+
+`init` writes `<workspace>/config.json` (default workspace `~/ZoteroFullText`) from Zotero's
+profile, and keeps an existing one. `setup` does that, then the setup check and `convert-new`, and
+registers Claude Code without asking; it never replaces an existing registration. Run it again
+after a failed step, or to convert new PDFs. If none or several Zotero data directories are found,
+name one with `--zotero-data-dir`. Details:
+[what `init` and `setup` do](advanced-setup.md#what-init-and-setup-do).
+
 ## Setup Check
 
 ```powershell
@@ -248,8 +262,8 @@ If either command (or the machine) dies mid-publication, the next write command 
 deterministically from the publish journal: it either completes the interrupted publication of
 the already-validated generation or rolls it back, and readers meanwhile keep resolving the
 previous complete generation. It does so before reading the current index, so its own result
-builds on the recovered generation; `rebuild-index`, `update-index` and `convert-new` print
-`Recovered: ...` to stderr when they acted. Nothing needs manual recovery.
+builds on the recovered generation; `rebuild-index`, `update-index`, `convert-new` and `setup`
+print `Recovered: ...` to stderr when they acted. Nothing needs manual recovery.
 
 ### One-time migration from the legacy layout
 
@@ -1055,7 +1069,7 @@ plain `rebuild-index` (or a re-run of `ocr-images`) restores the pointer.
 
 If `converted_text` is a single index shared across more than one machine (e.g. via a synced
 cloud folder), every command that writes under it (`convert-sample`, `convert-verified`,
-`convert-new`, `verify-unverified`, `apply-verification`, `rebuild-index`, `update-index`,
+`convert-new`, `setup`, `verify-unverified`, `apply-verification`, `rebuild-index`, `update-index`,
 `retry-timeout`, `ocr-images`, `find-orphan-parents`,
 `orphan-candidate`, `apply-provenance-reconvert`, `apply-index-repair`) takes the same lock file
 (`config.output_root\.pipeline.lock`) before starting and releases it on exit. The lock is

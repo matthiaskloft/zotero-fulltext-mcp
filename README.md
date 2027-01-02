@@ -11,6 +11,39 @@ Search and read the full text of your Zotero papers from an AI assistant. This p
 converts your PDFs, stored by Zotero or linked, to Markdown and builds a local search index,
 available through an MCP server for clients such as Claude Code and Codex.
 
+## Quick start (plain Zotero)
+
+A Zotero install without plugins is enough for the PDFs Zotero stores itself. You need
+**Python 3.11 or later**, [uv](https://docs.astral.sh/uv/) and an MCP client such as Claude Code.
+
+```console
+uv tool install "zotero-fulltext-mcp[mcp]"
+zotero-pdf-text setup
+```
+
+`setup` does the rest:
+
+1. Reads Zotero's profile (never writes to it) to find your data directory, and writes
+   `config.json` into the workspace `~/ZoteroFullText`.
+2. Checks the setup, converts your PDFs into `~/ZoteroFullText/converted_text` and builds the
+   search index. The first run can take a while.
+3. Shows how many PDFs were indexed, why the others were left out, and where the full report is.
+4. Registers the server with Claude Code as `zotero-fulltext`, **without asking first**, and
+   prints the block to paste into Codex's `config.toml`. It does not edit the Codex config. Without
+   the `claude` command, or with `--no-register`, it only prints the registrations.
+
+Restart your assistant and ask about your papers.
+
+`setup` can be run again at any time: it keeps your config, converts only new PDFs, and never
+replaces an existing registration (it shows what differs and how to replace it). If Zotero's
+profile names no usable data directory, or several, nothing is written; name the folder that holds
+`zotero.sqlite` with `--zotero-data-dir`. `--workspace` chooses another workspace folder; pass it
+on later runs too. `zotero-pdf-text init` takes the same two options and only writes the config.
+`setup` exits with 1 if no PDF could be indexed, and 2 if a step failed; it then names the step and
+the command to continue.
+
+The sections from [Install](#install) on describe the same steps one by one.
+
 ## What you can do
 
 - **Search across your papers' full text** and narrow results by author, title, citation key,
@@ -39,7 +72,7 @@ The MCP server never writes to Zotero, and tools that change converted text are 
 > [changelog](CHANGELOG.md) before upgrading. Converted text and the index can be rebuilt from
 > your PDFs.
 
-## Recommended Zotero setup
+## Setup with plugins
 
 Supported Zotero releases: 7.0 through 10.0.9; see the
 [compatibility matrix](docs/zotero-compatibility.md) for what is schema-verified and live-tested.
@@ -180,6 +213,9 @@ The examples pin the version documented by this checkout. For reproducible insta
 testing with `uv`, see [Developer setup](docs/dev-test-setup.md).
 
 ## Configure
+
+This and the next two sections are the step-by-step way; [`setup`](#quick-start-plain-zotero)
+does them in one command. `zotero-pdf-text init` writes the config below for you.
 
 Create a workspace folder for this project's data and save a `config.json` there.
 Start with the paths below, or use the [full example](config.example.json). Three are required;

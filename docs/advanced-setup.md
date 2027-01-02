@@ -5,6 +5,31 @@ The examples below use `$python` for the installed environment's Python interpre
 replace example config paths with your own absolute path. After a uv tool or pipx install,
 `zotero-pdf-text <command>` replaces `& $python -m zotero_pdf_text <command>`.
 
+## What `init` and `setup` do
+
+Both take `--workspace DIR` (default `~/ZoteroFullText`) and `--zotero-data-dir DIR`. They use only
+`<workspace>/config.json`: `ZOTERO_PDF_TEXT_CONFIG`, `config.<hostname>.json` and a `config.json`
+in the current folder are not looked up (a set variable that names another file is mentioned).
+An existing config is kept byte for byte; one that does not load is reported and left alone.
+
+For a new config they read `profiles.ini` and `prefs.js` in Zotero's profile folder, without
+writing there. A profile with a custom data directory counts only that folder, even when it is
+unusable; otherwise `~/Zotero` is meant. If none or several folders with `zotero.sqlite` result,
+nothing is written: the output lists them and the command with `--zotero-data-dir`.
+`linked_attachments` is written only when the chosen directory's profiles name one existing Linked
+Attachment Base Directory. A workspace inside the data directory is refused.
+
+`setup` then runs the setup check, converts and publishes new PDFs (as `convert-new` does, with its
+default workers and timeout), prints a summary and registers the server last. `--no-register`
+(`setup` only) prints the registrations instead. It adds the user-scope Claude Code entry
+`zotero-fulltext` **without asking** when there is none, with no optional flags. An existing entry
+is never changed: if its server command, `--db` or `--config` differ, both values and the
+`install-mcp --apply` command that would replace it are shown. Codex's config is never edited.
+`setup` refuses a temporary `uvx` environment and an install without the `mcp` extra.
+
+Exit codes: `init` 0 or 2. `setup` 0 when the index is ready, 1 when no PDF could be indexed (the
+client is not registered), 2 when it refused or a step failed; running it again is safe.
+
 ## Configure
 
 From a checkout, copy the [template](../config.example.json) to your private workspace and fill in your own absolute paths:

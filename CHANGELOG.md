@@ -7,6 +7,10 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- `zotero-pdf-text init` writes a config from Zotero's profile into `~/ZoteroFullText`, and
+  `zotero-pdf-text setup` goes on to check it, convert the PDFs, build the index and register
+  Claude Code (only when no `zotero-fulltext` registration exists; an existing one is never
+  replaced). The README starts with this quick start (#293).
 - `export_bibtex_entries_by_key` takes `parent_keys` (the `parent_key` values from search) and
   returns Zotero's own BibLaTeX entries through the local API, without Better BibTeX. An entry
   can hold local file paths. New error codes: `invalid_export_keys`, `invalid_parent_keys`. Its
