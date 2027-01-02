@@ -171,3 +171,5 @@ detector gaps continue in [#246](https://github.com/matthiaskloft/zotero-fulltex
   (PR #331). The command-line side continues in #328. (track:onboarding)
 - #289 Z7: index PDFs in Zotero's own storage folder, read-only, with coverage reporting (PR #326).
   (track:zotero)
+- #336 S8, index build part: build time grows in proportion to text length, with the same chunks
+  (PR #340). The rest continues in #260. (track:retrieval)
