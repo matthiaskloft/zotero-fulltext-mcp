@@ -116,6 +116,7 @@ bridge. Z7 (#289, Zotero track) comes first: papers that never reach the index c
   registers the client; needs Z7.
 - #310 O3: citation keys and BibTeX export without Better BibTeX, through Zotero's local API
   export; key lookup and export find nothing on a plain install today.
+- #328 `bibtex-export` by Zotero item key: the command-line side of O3, split from it; needs #310.
 
 ## Zotero compatibility and evidence `track:zotero`
 
