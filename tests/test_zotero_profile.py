@@ -158,6 +158,19 @@ class InitDetectionTests(HomeCase):
         self.assertNotIn(f"{self.home / 'Zotero'}: ", output)
         self.assertIn("--zotero-data-dir", output)
 
+    # GH-293 AC-2
+    def test_init_names_an_unusable_custom_directory_when_another_profile_gives_one(self):
+        default = Library(self.home / "Zotero").data
+        missing = self.root / "disconnected drive"
+        self.profile(self.custom(missing), {})
+
+        code, output = self.run_cli("init")
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.written()["zotero_data_directory"], str(default))
+        self.assertIn(f"Warning: a Zotero profile names {missing}", output)
+        self.assertIn("holds no zotero.sqlite", output)
+
     # GH-293 AC-3
     def test_init_writes_nothing_when_there_is_no_data_directory(self):
         code, output = self.run_cli("init")

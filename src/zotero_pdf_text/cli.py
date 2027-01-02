@@ -54,6 +54,8 @@ from .artifacts import (
 from .config import ProjectConfig, load_config, resolve_config_path, validate_config
 from .converter import convert_sample, convert_verified, default_worker_count
 from .fts import (
+    DEFAULT_CHUNK_CHARS,
+    DEFAULT_OVERLAP_CHARS,
     ChunkNotFoundError,
     IndexSchemaUnsupportedError,
     IndexStatistics,
@@ -2757,6 +2759,13 @@ def _prepare_config(args: argparse.Namespace, workspace: Path) -> Path:
             "\n".join(lines), [command(str(path)) for path in detection.data_directories] or [placeholder]
         )
     _refuse_workspace_in(args, workspace, chosen)
+    for folder in detection.looked_at:
+        # Said although another folder serves: a disconnected library must not be replaced unnoticed.
+        if not folder.has_database and folder.path != Path.home() / "Zotero":
+            print(
+                f"Warning: a Zotero profile names {folder.path} as its data directory, "
+                "but it holds no zotero.sqlite; it is not used."
+            )
 
     linked, why_not = linked_folder(detection, chosen)
     try:
@@ -2870,10 +2879,7 @@ def _setup(args: argparse.Namespace) -> int:
         try:
             run = _convert_new(config, workers=None, timeout_seconds=600)
         except Exception as exc:  # any failure is reported as a step, never as a traceback
-            # Messages from the index code name rebuild-index without the config.
-            reason = str(exc).replace(
-                "'zotero-pdf-text rebuild-index'", f"'zotero-pdf-text rebuild-index {config_option}'"
-            )
+            reason = _name_config_in_repairs(str(exc), config_path)
             explained = (PipelineLockedError, ArtifactError, _LegacyIndexError, SnapshotUnsafeError, SnapshotUnstableError)
             if not isinstance(exc, explained):
                 reason = f"{type(exc).__name__}: {reason}"
@@ -2890,9 +2896,25 @@ def _setup(args: argparse.Namespace) -> int:
         _print_step_failure(failure, resume, step=step)
         return 2
     except Exception as exc:  # as above
-        _print_step_failure(_StepFailed(f"{type(exc).__name__}: {exc}"), resume, step=step)
+        reason = _name_config_in_repairs(f"{type(exc).__name__}: {exc}", workspace / "config.json")
+        _print_step_failure(_StepFailed(reason), resume, step=step)
         return 2
     return 0
+
+
+def _name_config_in_repairs(reason: str, config_path: Path) -> str:
+    """Make the index code's ``rebuild-index`` repairs runnable: name the config, fill in the sizes."""
+
+    def command(match: re.Match[str]) -> str:
+        options = (
+            match[1]
+            .replace("<copy of index.jsonl>", '"<copy of index.jsonl>"')
+            .replace("--chunk-chars N", f"--chunk-chars {DEFAULT_CHUNK_CHARS}")
+            .replace("--overlap-chars M", f"--overlap-chars {DEFAULT_OVERLAP_CHARS}")
+        )
+        return f"'zotero-pdf-text rebuild-index --config {_shell_quote(str(config_path))}{options}'"
+
+    return re.sub(r"'zotero-pdf-text rebuild-index([^']*)'", command, reason)
 
 
 def _print_setup_summary(config: ProjectConfig, run: _ConvertNewRun) -> int:

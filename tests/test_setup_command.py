@@ -432,6 +432,29 @@ class SetupOutputTests(SetupCase):
             else:
                 self.assertEqual(args.config, self.workspace / "config.json", command)
 
+    # GH-293 AC-20
+    def test_index_repair_commands_printed_by_setup_parse_and_name_the_config(self):
+        self.workspace = self.root / "work space"
+        self.library("STORED01")
+        options = ("--workspace", str(self.workspace), "--zotero-data-dir", str(self.data), "--no-register")
+        self.setup_cli(*options)
+        pointer = self.workspace / "converted_text" / "index" / "current.json"
+        damaged = {
+            "damaged pointer": "{broken",
+            "missing version folder": json.dumps({"current_generation": "20000101T000000Z-00000000"}),
+        }
+        for name, content in damaged.items():
+            with self.subTest(name):
+                pointer.write_text(content, encoding="utf-8")
+
+                output = self.setup_cli(*options, expect=2)
+
+                self.assertIn("setup failed at step: conversion\n", output)
+                (line,) = [line for line in output.splitlines() if "zotero-pdf-text rebuild-index" in line]
+                command = shlex.split(line[line.index("zotero-pdf-text rebuild-index"):].split("'")[0])
+                args = build_parser().parse_args(command[1:])
+                self.assertEqual(args.config, self.workspace / "config.json")
+
     # GH-293 AC-23
     def test_init_and_setup_leave_zotero_folders_untouched(self):
         self.data = self.root / "data"
