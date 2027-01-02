@@ -1,0 +1,541 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 308,
+  "title": "Keep the MCP server connected when the index is damaged and name the cause and repair",
+  "problem": "When the published index is damaged, the MCP server exits at startup and the client shows only CONNECTION_CLOSED, so neither the user nor an agent learns what is wrong or how to repair it. The case seen twice: `index/current.json` names an existing version folder that holds `index.jsonl` and `artifact_manifest.json`, but no `index.sqlite`, because a sync client transferred the small files and not the large database. The server then reports an invalid pointer, although the pointer is valid. Other damage (malformed pointer, missing version, unsupported schema, a file that is not a database) also closes the connection. For an invalid pointer the named repair, a plain `rebuild-index`, fails. A missing `current.json` is already handled: the server starts and each tool call names the remedy. The documentation does not warn against keeping the index in a synced folder.",
+  "non_goals": [
+    "No automatic rebuild: errors name the repair command and never run it.",
+    "No new config setting for the index location; `--db` already allows a separate one.",
+    "No change to the index layout, the pointer format, or how an index is built and published.",
+    "No change to the messages of CLI commands that read the index (`check-setup`, `search-fts` and others), also where they misname the cause or the repair; that is a follow-up issue. The one exception is a pointer that is not UTF-8 (D-11)."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "Which error code does a tool call answer when only the database file is missing?",
+      "kind": "needs_human",
+      "why_it_matters": "Clients and agents branch on the code; today the state is reported as an invalid pointer.",
+      "options": [
+        "Reuse `database_unavailable` with a message of its own",
+        "Keep `index_pointer_invalid`",
+        "Add a new code"
+      ],
+      "recommendation": "Reuse `database_unavailable` with a message of its own",
+      "chosen": "Reuse `database_unavailable` with a message of its own",
+      "source": "issue",
+      "issue_sentence": "A missing database file answers with the existing code `database_unavailable` and a message of its own.",
+      "affects": [
+        "search_fulltext",
+        "AC-2",
+        "AC-3"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "Does the server report an index problem on stderr at startup?",
+      "kind": "needs_human",
+      "why_it_matters": "A server started by hand would otherwise look healthy although every search fails.",
+      "options": [
+        "Yes, one line for every index problem, including no published index",
+        "Only for a damaged index",
+        "No"
+      ],
+      "recommendation": "Yes, one line for every index problem, including no published index",
+      "chosen": "Yes, one line for every index problem, including no published index",
+      "source": "issue",
+      "issue_sentence": "At startup the server also writes one line to stderr for every index problem, including when no index is published, so that a server started by hand does not look healthy.",
+      "affects": [
+        "zotero-fulltext-mcp",
+        "AC-12",
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "Which repair does the error for an invalid pointer name?",
+      "kind": "needs_human",
+      "why_it_matters": "A plain `rebuild-index` reads its source and chunk sizes through the pointer and fails.",
+      "options": [
+        "`rebuild-index --from-jsonl` with both chunk sizes",
+        "Move the pointer away, then a plain `rebuild-index`",
+        "Change `rebuild-index` so that the plain form works"
+      ],
+      "recommendation": "`rebuild-index --from-jsonl` with both chunk sizes",
+      "chosen": "`rebuild-index --from-jsonl` with both chunk sizes",
+      "source": "issue",
+      "issue_sentence": "For an invalid pointer (malformed, or naming a missing version) the error names this repair: `rebuild-index --from-jsonl <copy of index.jsonl> --chunk-chars N --overlap-chars M`.",
+      "affects": [
+        "search_fulltext",
+        "AC-4",
+        "AC-11",
+        "AC-17"
+      ]
+    },
+    {
+      "id": "D-4",
+      "point": "What does `library_status` answer for a damaged index?",
+      "kind": "needs_human",
+      "why_it_matters": "It is the tool an agent calls to find out whether an index exists, and its code differs from that of `search_fulltext`.",
+      "options": [
+        "Keep `index_not_published`, with the cause and repair of `search_fulltext`",
+        "Use the same code and message as `search_fulltext`",
+        "No change"
+      ],
+      "recommendation": "Keep `index_not_published`, with the cause and repair of `search_fulltext`",
+      "chosen": "Keep `index_not_published`, with the cause and repair of `search_fulltext`",
+      "source": "issue",
+      "issue_sentence": "`library_status` keeps its code `index_not_published` for a damaged index, and its message gives the same cause and repair as `search_fulltext`.",
+      "affects": [
+        "library_status",
+        "AC-9"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "Does the documentation state the limits of the local-index recipe?",
+      "kind": "needs_human",
+      "why_it_matters": "With a separate `--db`, some features stop or look in another folder without an obvious reason.",
+      "options": [
+        "State the limits below the recipe",
+        "Show the recipe only"
+      ],
+      "recommendation": "State the limits below the recipe",
+      "chosen": "State the limits below the recipe",
+      "source": "issue",
+      "issue_sentence": "The documentation states the limits of the local-index recipe below it: the server refuses to start with `--enable-retry-timeout`, the candidate lists and the annotation store are looked up beside the local index, and the recipe must be run again after the synced text data changes.",
+      "affects": [
+        "AC-19"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "Are the CLI messages that misname the cause or the repair aligned now?",
+      "kind": "needs_human",
+      "why_it_matters": "The CLI and the server will describe the same damage differently until this is done.",
+      "options": [
+        "Leave them for a follow-up issue",
+        "Align them in this change"
+      ],
+      "recommendation": "Leave them for a follow-up issue",
+      "chosen": "Leave them for a follow-up issue",
+      "source": "issue",
+      "issue_sentence": "The messages of the CLI commands that read the index (`check-setup`, `search-fts` and others) are left for a follow-up issue, also where they misname the cause or the repair.",
+      "affects": [
+        "AC-22"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "What does the error say when the named version folder exists without `index.sqlite` and its `index.jsonl` or a readable `artifact_manifest.json` is missing too?",
+      "kind": "needs_human",
+      "why_it_matters": "The issue covers only a folder where nothing but the database is missing. Here a plain `rebuild-index` fails, so the message for that case would name a repair that does not work.",
+      "options": [
+        "Keep `index_pointer_invalid`; say the version may be incomplete; name the `--from-jsonl` repair",
+        "`database_unavailable` with its own message naming the `--from-jsonl` repair",
+        "`database_unavailable` with the plain `rebuild-index` message"
+      ],
+      "recommendation": "Keep `index_pointer_invalid`; say the version may be incomplete; name the `--from-jsonl` repair",
+      "affects": [
+        "search_fulltext",
+        "AC-5"
+      ]
+    },
+    {
+      "id": "D-8",
+      "point": "Format of the stderr line at startup.",
+      "kind": "decided",
+      "choice": "The one-line JSON object of today's startup errors, `{\"ok\": false, \"error\": {\"code\", \"message\"}}`, with the code and message a `search_fulltext` call gives for the same state.",
+      "reason": "The issue asks for one line; reusing the existing format and the same message source keeps startup and tool calls from disagreeing.",
+      "affects": [
+        "zotero-fulltext-mcp",
+        "AC-12"
+      ]
+    },
+    {
+      "id": "D-9",
+      "point": "Codes for an unsupported schema and for a file that is not a SQLite database.",
+      "kind": "needs_human",
+      "why_it_matters": "The issue says `library_status` keeps `index_not_published` for a damaged index and counts these two states as damaged, but today it answers `index_schema_unsupported` for them. An index is published there, only unusable.",
+      "options": [
+        "`library_status` keeps today's `index_schema_unsupported`, as `search_fulltext`",
+        "`library_status` answers `index_not_published` with the message of `search_fulltext`"
+      ],
+      "recommendation": "`library_status` keeps today's `index_schema_unsupported`, as `search_fulltext`",
+      "affects": [
+        "library_status",
+        "AC-24"
+      ]
+    },
+    {
+      "id": "D-10",
+      "point": "A database that passes the schema check but fails while it is read.",
+      "kind": "decided",
+      "choice": "Keep the code `index_unavailable` and add to its message that the index should be rebuilt with `rebuild-index` if the error persists.",
+      "reason": "The issue asks that every index error says how to repair it; this message names no repair today. `If it persists`, because a short lock gives the same error.",
+      "affects": [
+        "AC-7"
+      ]
+    },
+    {
+      "id": "D-11",
+      "point": "A pointer file that is not valid UTF-8.",
+      "kind": "decided",
+      "choice": "`read_current_pointer` treats it as a malformed pointer and raises `CurrentPointerError`, as for invalid JSON. CLI commands share this function, so for such a pointer they now report it as they already do for invalid JSON; all other CLI output stays the same.",
+      "reason": "Today the decoding error escapes the pointer handling, so the server would answer `invalid_input` and the named repair would fail. The issue covers every malformed pointer.",
+      "affects": [
+        "AC-4",
+        "AC-11"
+      ]
+    },
+    {
+      "id": "D-12",
+      "point": "How the lookup tells a missing database from an invalid pointer.",
+      "kind": "decided",
+      "choice": "A private subclass of `CurrentPointerError`, raised with today's text when only the database file is missing. The startup check and the tools take code and message from one shared place.",
+      "reason": "Existing `except CurrentPointerError` and `except ArtifactError` handlers and the CLI texts stay as they are.",
+      "affects": [
+        "AC-3",
+        "AC-22"
+      ]
+    },
+    {
+      "id": "D-13",
+      "point": "Output standards that do not apply to the documentation.",
+      "kind": "decided",
+      "choice": "No criteria for window widths, colour schemes, controls or hostile data in the documentation pages.",
+      "reason": "`standards/outputs/human_rendered.md` has these for pages with their own layout or data; these are static Markdown pages shown by GitHub.",
+      "affects": [
+        "AC-20"
+      ]
+    },
+    {
+      "id": "D-14",
+      "point": "Code of `search_fulltext` for an unsupported schema and for a file that is not a SQLite database.",
+      "kind": "decided",
+      "choice": "Both keep `index_schema_unsupported` and its current message.",
+      "reason": "The tool already answers this way, and the message names the cause and `rebuild-index`, whose plain form repairs both states.",
+      "affects": [
+        "AC-2",
+        "AC-6"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tool errors",
+      "consumed_by": [
+        "agent"
+      ],
+      "detail": "Error results of the MCP tools that read the index, received over the MCP protocol as `code: message` text."
+    },
+    {
+      "name": "startup line",
+      "consumed_by": [
+        "human_rendered"
+      ],
+      "detail": "One line on the server's stderr, read in a terminal or a client's server log."
+    },
+    {
+      "name": "documentation",
+      "consumed_by": [
+        "human_rendered",
+        "published"
+      ],
+      "detail": "Markdown pages in the public repository, rendered by GitHub."
+    }
+  ],
+  "bug": {
+    "current": "With a missing database file, a pointer that is malformed or names a missing version, an unsupported schema or a file that is not a database, the server prints an error and exits with code 1, and the client sees only a closed connection. A missing database file is reported as an invalid pointer.",
+    "expected": "The server starts and stays connected in every index state. Tool calls that need the index answer with an error that names the cause and a repair that works, and after the repair the same server process returns results.",
+    "unchanged": [
+      "With no `current.json`, the server starts and `search_fulltext` answers `database_unavailable` with its current message; `library_status` keeps its current message for that state.",
+      "Wrong command line options, an unreadable config, and a `--db` that does not match the config with `--enable-retry-timeout` stop the server at startup with the same codes.",
+      "With a healthy index, results and stdout are unchanged.",
+      "Output and exit codes of the CLI commands that read the index, except for a pointer that is not UTF-8, which they now report as they already do for invalid JSON (D-11).",
+      "The candidate lists and the annotation tools still answer without a readable index, with the index-derived fields unknown.",
+      "An invalid pointer never falls back to another database or to the previous version."
+    ]
+  },
+  "interface": [
+    {
+      "kind": "cli",
+      "name": "zotero-fulltext-mcp",
+      "signature": "Same options. An index problem no longer ends startup: the server writes one line to stderr, `{\"ok\": false, \"error\": {\"code\": ..., \"message\": ...}}`, and serves. Exits for option and config errors are unchanged.",
+      "change": "changed"
+    },
+    {
+      "kind": "mcp_tool",
+      "name": "search_fulltext",
+      "signature": "Same arguments and results. Index errors, shared by every tool that resolves the index: `database_unavailable` (not published, or the database file is missing, each with its own message); `index_pointer_invalid` (malformed pointer, or a missing or incomplete version); `index_schema_unsupported`; `index_unavailable` (message now names `rebuild-index`).",
+      "change": "changed"
+    },
+    {
+      "kind": "mcp_tool",
+      "name": "library_status",
+      "signature": "Same arguments and results. `index_not_published` for a missing database file or an invalid pointer carries the message text that `search_fulltext` gives for the same state. An unsupported schema and a file that is not a SQLite database answer `index_schema_unsupported` with the message of `search_fulltext`, as today.",
+      "change": "changed"
+    }
+  ],
+  "change_level": {
+    "rung": 3,
+    "justification": "Changing function bodies alone is not enough: the lookup needs a private error subclass to tell a missing database from an invalid pointer, and the startup check and the tools need one shared helper for code and message."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "Started as a subprocess over stdio, the server completes `initialize` and `tools/list` in each of these index states: database file missing, pointer names a missing version, malformed pointer, unsupported schema, `index.sqlite` is not a SQLite database.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-2",
+      "statement": "In each state of AC-1, an agent calling `search_fulltext` over stdio receives a tool error, not a closed connection, and a following `guide` call in the same session succeeds. The codes are, in the order of AC-1: `database_unavailable`, `index_pointer_invalid`, `index_pointer_invalid`, `index_schema_unsupported`, `index_schema_unsupported`.",
+      "verified_by": "test",
+      "output": "tool errors"
+    },
+    {
+      "id": "AC-3",
+      "statement": "When the pointer is valid and the version folder holds `index.jsonl` and a readable `artifact_manifest.json` but no `index.sqlite`, the `search_fulltext` error the agent receives says that the database file of the published index is missing and names `rebuild-index`. It does not call the pointer invalid and differs from the message for an unpublished index.",
+      "verified_by": "test",
+      "output": "tool errors",
+      "check_with_example": "The error for an index whose version folder lost only index.sqlite, next to the error when no index is published."
+    },
+    {
+      "id": "AC-4",
+      "statement": "For a malformed pointer (invalid JSON, not UTF-8, or no valid version id) and for a pointer naming a missing version, the `search_fulltext` error the agent receives says that the index pointer is invalid or the version it names is missing, and contains `rebuild-index --from-jsonl <copy of index.jsonl> --chunk-chars N --overlap-chars M`.",
+      "verified_by": "test",
+      "output": "tool errors",
+      "check_with_example": "The errors for a pointer with invalid JSON and for a pointer that names a missing version."
+    },
+    {
+      "id": "AC-5",
+      "statement": "When the named version folder exists without `index.sqlite` and its `index.jsonl` is missing or its `artifact_manifest.json` is missing or unreadable, `search_fulltext` answers `index_pointer_invalid`; the message says the version may be incomplete and names the same repair command as AC-4.",
+      "verified_by": "test",
+      "output": "tool errors"
+    },
+    {
+      "id": "AC-6",
+      "statement": "For an unsupported schema and for a file that is not a SQLite database, the `search_fulltext` error says that the database is not a supported full-text index and names `rebuild-index`.",
+      "verified_by": "test",
+      "output": "tool errors"
+    },
+    {
+      "id": "AC-7",
+      "statement": "When the database passes the schema check but a query on it fails with a SQLite error, `search_fulltext` answers `index_unavailable` with a message that names `rebuild-index`.",
+      "verified_by": "test",
+      "output": "tool errors"
+    },
+    {
+      "id": "AC-8",
+      "statement": "In every state of AC-1, AC-5 and AC-7, neither the tool errors the client receives from `search_fulltext` and `library_status` nor the startup line contains the index folder's path or any value from the pointer, also when the pointer holds markup, several lines, a 500-letter word, non-ASCII text, `$(ls)` or a path.",
+      "verified_by": "test",
+      "output": "tool errors"
+    },
+    {
+      "id": "AC-9",
+      "statement": "For a missing database file and for an invalid pointer, an agent calling `library_status` receives the code `index_not_published` with exactly the message text that `search_fulltext` gives for the same state.",
+      "verified_by": "test",
+      "output": "tool errors"
+    },
+    {
+      "id": "AC-10",
+      "statement": "While one stdio session stays open on an index with a missing database file, running the plain `rebuild-index` named by the error makes the next `search_fulltext` call in that session return results. The same holds for an unsupported schema and for a file that is not a SQLite database.",
+      "verified_by": "test",
+      "output": "tool errors"
+    },
+    {
+      "id": "AC-11",
+      "statement": "While one stdio session stays open on an index with a malformed pointer, running `rebuild-index --from-jsonl` with a copy of `index.jsonl` and both chunk sizes makes the next `search_fulltext` call in that session return results. The same holds for a pointer that is not UTF-8 and for one naming a missing version.",
+      "verified_by": "test",
+      "output": "tool errors"
+    },
+    {
+      "id": "AC-12",
+      "statement": "At startup with an unpublished index, and in each state of AC-1, the server's stderr shows exactly one line about the index: a JSON object in the format of today's startup errors, with the code and message `search_fulltext` gives for that state. Nothing but protocol messages appears on stdout.",
+      "verified_by": "test",
+      "output": "startup line",
+      "check_with_example": "The stderr line of a server started on an index without its database file and of one started with no published index."
+    },
+    {
+      "id": "AC-13",
+      "statement": "At startup with a healthy index, the server writes no index line to stderr.",
+      "verified_by": "test",
+      "output": "startup line"
+    },
+    {
+      "id": "AC-14",
+      "statement": "Wrong command line options still stop the server before it serves, also when the index is damaged: an unknown option, `--enable-retry-timeout` without `--config`, and `--bibtex-endpoint` without `--enable-bibtex`.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-15",
+      "statement": "An unreadable or invalid config still stops the server at startup with `config_unavailable`, also when the index is damaged.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-16",
+      "statement": "The documented local-index recipe works as written: after `rebuild-index --output-root <local folder> --from-jsonl <synced index.jsonl>`, a server started with `--db <local folder>/index/zotero_text_index.sqlite` and the usual `--config` returns `search_fulltext` results, although the index under the config's `output_root` has no database file.",
+      "verified_by": "test",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-17",
+      "statement": "`docs/troubleshooting.md` covers a closed connection (older versions) and an index error caused by a missing database file, with the plain `rebuild-index` repair. For an invalid pointer it says to copy `index.jsonl` out of the version folder first, gives the `--from-jsonl` command with both chunk sizes, and states the defaults 1500 and 150. It no longer says that index damage stops the server or that a plain `rebuild-index` repairs an invalid pointer.",
+      "verified_by": "review",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-18",
+      "statement": "`docs/architecture.md` says not to keep the index in a synced folder, gives the reason (a sync client can transfer the small files without the large database, and rebuilding inside the synced folder moves the problem to the other computer), and shows the two commands of AC-16.",
+      "verified_by": "review",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-19",
+      "statement": "Directly below the recipe, `docs/architecture.md` states its limits: the server refuses to start with `--enable-retry-timeout`; the candidate lists and the annotation store are looked up beside the local index; the recipe must be run again after the synced text data changes.",
+      "verified_by": "review",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-20",
+      "statement": "On GitHub, the added documentation shows the commands as code blocks or inline code, with placeholders such as `<local folder>` visible literally.",
+      "verified_by": "review",
+      "output": "documentation",
+      "needs": [
+        {
+          "kind": "maintainer",
+          "detail": "Look at the two changed sections as GitHub renders them; no renderer is available in the factory run."
+        }
+      ]
+    },
+    {
+      "id": "AC-21",
+      "statement": "The other documentation agrees with the change: `README.md` and `docs/operations.md` no longer suggest syncing the search index without the warning and a link to the recipe, `docs/data-dictionary.md` describes the `library_status` error for a damaged index, and `docs/dev-test-setup.md` no longer says that the server refuses a damaged index at startup.",
+      "verified_by": "review",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-22",
+      "statement": "For a missing database file, `search-fts` and `check-setup` print the same index message as before the change.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-23",
+      "statement": "All added text passes the repository's publication check, `tests/test_no_personal_data.py`.",
+      "verified_by": "test",
+      "output": "documentation"
+    },
+    {
+      "id": "AC-24",
+      "statement": "For an unsupported schema and for a file that is not a SQLite database, an agent calling `library_status` over the protocol receives the code `index_schema_unsupported` with exactly the message text that `search_fulltext` gives for the same state.",
+      "verified_by": "test",
+      "output": "tool errors"
+    }
+  ],
+  "edge_cases": [
+    "`sys.stderr` is `None` (started without a console): the startup line is skipped, and it must not fall back to stdout, which carries the protocol.",
+    "Any unexpected exception in the startup index check is reported as an index problem and does not stop the server.",
+    "The index breaks after a healthy start: the next tool call answers the same error as after a damaged start.",
+    "`--enable-retry-timeout` with a matching config and a damaged index: the server starts.",
+    "A pointer whose JSON is valid but is not an object, or whose version id is a path, an empty text or a number.",
+    "A version in the legacy `generations` folder that lost only its database file is treated like one in `versions`.",
+    "`index.sqlite` is an empty file or a folder.",
+    "Tests build small invented indexes in temporary folders and use no real library or config."
+  ],
+  "affected_files": [
+    {
+      "path": "src/zotero_pdf_text/mcp_server.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/mcp_contract.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/artifacts.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_mcp_server.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_mcp_stdio.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_mcp_protocol.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_artifacts.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_schema_compat.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_check_setup.py",
+      "change": "modified"
+    },
+    {
+      "path": "README.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/architecture.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/troubleshooting.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/operations.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/data-dictionary.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/dev-test-setup.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/mcp-tools.md",
+      "change": "modified"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "med",
+    "reason": "Startup behaviour and the code for a missing database file change for every MCP client, and a wrong repair text would mislead users. No stored data or file format changes."
+  },
+  "size": "M",
+  "docs_to_update": [
+    "README.md",
+    "docs/architecture.md",
+    "docs/troubleshooting.md",
+    "docs/operations.md",
+    "docs/data-dictionary.md",
+    "docs/dev-test-setup.md",
+    "docs/mcp-tools.md",
+    "CHANGELOG.md"
+  ]
+}

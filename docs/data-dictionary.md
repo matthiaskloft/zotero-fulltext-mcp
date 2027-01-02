@@ -1280,6 +1280,9 @@ The tool takes no arguments. The mapping snapshot is discovered server-side so n
 crosses the boundary in either direction, and `--full` re-hashing is deliberately unreachable
 from MCP — it re-hashes every source PDF, which is a cost a user types a command for. When no
 index generation is published the call answers `index_not_published` and names `rebuild-index`.
+A damaged index also answers `index_not_published` when its database file is missing or its
+pointer is invalid, with the same cause and repair as the message of `search_fulltext`. An
+unsupported schema, or a file that is not a SQLite database, answers `index_schema_unsupported`.
 
 ## Zotero Write Plan
 

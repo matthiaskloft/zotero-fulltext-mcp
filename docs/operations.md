@@ -152,6 +152,8 @@ explains them:
   title, with links relative to the catalog, so they open the right file on any machine the
   folder is synced to.
 - `index/` holds the search index: `current.json` names the live folder in `index/versions/`.
+  Do not rely on a sync client to copy it; see
+  [Keep The Search Index Out Of Synced Folders](architecture.md#keep-the-search-index-out-of-synced-folders).
 - `runs/` holds one folder per command run, named `<date>_<time>_<command>` (for example
   `2026-10-10_141500_dry-run`): mapping snapshots, conversion manifests, and the Markdown of
   papers not written to `library/`. A repair plan and its conversion share one folder,
@@ -1050,7 +1052,9 @@ Cloud-sync folders do not provide distributed transactions: lock-file propagatio
 nominate **one designated writer machine** for a synced output tree and run write commands only
 there. Let sync finish before searching on another machine: a sync service may transfer
 `current.json` before the generation files it references. Atomic publication protects readers
-on the writer's filesystem; it does not make a multi-file cloud transfer atomic.
+on the writer's filesystem; it does not make a multi-file cloud transfer atomic. A transfer can
+also leave out the large database for good, so do not rely on a synced search index: see
+[Keep The Search Index Out Of Synced Folders](architecture.md#keep-the-search-index-out-of-synced-folders).
 
 If a command refuses to start with a message naming another host, pid, and start time, check that
 the other machine isn't actually mid-run before doing anything. A stale or corrupt lock is never

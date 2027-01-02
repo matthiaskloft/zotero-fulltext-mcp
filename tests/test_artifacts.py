@@ -14,6 +14,7 @@ from zotero_pdf_text.artifacts import (
     IndexPaths,
     ManagedIndexMissingError,
     StalePublicationBaseError,
+    _DatabaseMissingError,
     chunking_params_from_current,
     current_generation_jsonl,
     is_valid_generation_id,
@@ -286,6 +287,37 @@ class StagePublishResolveTests(unittest.TestCase):
             )
             with self.assertRaises(CurrentPointerError):
                 resolve_reader_db_path(index_root / "zotero_text_index.sqlite")
+
+    # GH-308 AC-3, AC-5
+    def test_only_a_missing_database_is_told_apart_from_an_invalid_pointer(self):
+        for dirname in ("versions", "generations"):
+            with self.subTest(dirname=dirname), tempfile.TemporaryDirectory() as tmp:
+                index_root = Path(tmp)
+                db = index_root / "zotero_text_index.sqlite"
+                info = _stage_from_records(index_root, [_record("A1", "Body text.")])
+                publish_generation(index_root, info.generation_id)
+                (index_root / "versions").rename(index_root / dirname)
+                version = index_root / dirname / info.generation_id
+
+                (version / GENERATION_DB_FILENAME).unlink()
+                with self.assertRaises(_DatabaseMissingError):
+                    resolve_reader_db_path(db)
+                (version / GENERATION_DB_FILENAME).mkdir()
+                with self.assertRaises(_DatabaseMissingError):
+                    resolve_reader_db_path(db)
+
+                (version / GENERATION_JSONL_FILENAME).unlink()
+                with self.assertRaises(CurrentPointerError) as ctx:
+                    resolve_reader_db_path(db)
+                self.assertIs(type(ctx.exception), CurrentPointerError)
+
+    # GH-308 AC-4
+    def test_pointer_that_is_not_utf8_is_a_malformed_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index_root = Path(tmp)
+            (index_root / "current.json").write_bytes(b"\xff\xfe\x00")
+            with self.assertRaisesRegex(CurrentPointerError, "not valid JSON"):
+                read_current_pointer(index_root)
 
     def test_pointer_naming_missing_generation_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

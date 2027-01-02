@@ -1484,6 +1484,27 @@ class SearchCliTests(unittest.TestCase):
         self.assertEqual(payload["results"][0]["chunk_sha256"], "deadbeef")
         self.assertEqual(payload["results"][0]["matched_fields"], ["title"])
 
+    # GH-308 AC-22
+    def test_search_fts_keeps_its_message_for_a_missing_database_file(self):
+        from test_mcp_server import _build_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _, sqlite_path, _ = _build_index(Path(tmp))
+            pointer = json.loads((sqlite_path.parent / "current.json").read_text(encoding="utf-8"))
+            generation_id = pointer["current_generation"]
+            (sqlite_path.parent / "versions" / generation_id / "index.sqlite").unlink()
+
+            errors = io.StringIO()
+            with redirect_stderr(errors):
+                exit_code = main(["search-fts", "--db", str(sqlite_path), "--query", "topic"])
+
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(
+            errors.getvalue(),
+            f"current.json names generation '{generation_id}' but its database file is missing. "
+            "Re-publish with 'zotero-pdf-text rebuild-index'.\n",
+        )
+
     def test_get_fulltext_reports_out_of_range_chunk_index_as_a_clean_error(self):
         with patch(
             "zotero_pdf_text.cli.get_fulltext",
