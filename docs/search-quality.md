@@ -227,6 +227,20 @@ per scored configuration (label, channel, mode) and series (each top-k and each 
 same metrics as the overall tables. When no question has judged evidence, the passage metric
 sections and paired comparisons are left out.
 
+A budget counts the returned text plus any ancestor or expansion text (`--expand 1` returns each
+hit with its neighbouring chunks as extra locators and charges their tokens). It stops at the first
+passage that does not fit; a result is never cut to size, so a chunk larger than the budget
+returns nothing and shows up as zero recall rather than silently truncated evidence.
+`--tokenizer regex` (default, deterministic, pinned as version 1) counts word runs and punctuation;
+`--tokenizer tiktoken:<encoding>` uses that model tokenizer if installed.
+
+The first live configuration is the baseline. Every other one gets a **paired comparison** on the
+questions judged in both: mean difference of nDCG and span recall per series with a 95% bootstrap
+interval over questions (fixed seed, 2000 resamples), wins, losses, and the ids of the regressed
+questions. An interval that includes zero is no evidence of a gain; inspect the listed regressions
+(exact identifiers, equations, tables, missing qualifiers) before promoting any default, and base
+the decision on the `heldout` split.
+
 ### Chunk integrity
 
 Every run with `--chunking` or `--sweep` also reports what each chunker does to the text, read from
@@ -261,20 +275,6 @@ Block results per chunker, over all papers. Each share is `count / n`, without a
   row of it, or, for a figure, its full image reference.
 
 There are no thresholds for adopting a chunker.
-
-A budget counts the returned text plus any ancestor or expansion text (`--expand 1` returns each
-hit with its neighbouring chunks as extra locators and charges their tokens). It stops at the first
-passage that does not fit; a result is never cut to size, so a chunk larger than the budget
-returns nothing and shows up as zero recall rather than silently truncated evidence.
-`--tokenizer regex` (default, deterministic, pinned as version 1) counts word runs and punctuation;
-`--tokenizer tiktoken:<encoding>` uses that model tokenizer if installed.
-
-The first live configuration is the baseline. Every other one gets a **paired comparison** on the
-questions judged in both: mean difference of nDCG and span recall per series with a 95% bootstrap
-interval over questions (fixed seed, 2000 resamples), wins, losses, and the ids of the regressed
-questions. An interval that includes zero is no evidence of a gain; inspect the listed regressions
-(exact identifiers, equations, tables, missing qualifiers) before promoting any default, and base
-the decision on the `heldout` split.
 
 ### Channels
 
