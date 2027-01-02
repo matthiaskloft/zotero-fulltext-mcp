@@ -1,0 +1,25 @@
+[
+  {
+    "zotero_attachment_key": "INTG0001",
+    "citation_key": "harbor2021",
+    "title": "Invented tides of a paper harbor",
+    "text": "# Harbor readings\n\nThe invented gauges were read once a day for a week.\n\nTable 1. Water height at each invented gauge.\n\n| gauge | height | note |\n| --- | --- | --- |\n| north | 12 | calm |\n| south | 15 | windy |\n| east | 11 | calm |\n| west | 18 | stormy |\n\nThe mean height follows from the readings.\n\n$$\\bar{h} = \\frac{1}{n} \\sum_{i=1}^{n} h_i$$\n\nHigher readings came with more wind.\n\n![bar chart](figures/harbor-bars.png)\n\nFigure 1. Heights by gauge, drawn from invented numbers.\n",
+    "blocks": [
+      {"kind": "caption", "quote": "Table 1. Water height at each invented gauge.", "for": "gauges"},
+      {"kind": "table", "id": "gauges", "quote": "| gauge | height | note |\n| --- | --- | --- |\n| north | 12 | calm |\n| south | 15 | windy |\n| east | 11 | calm |\n| west | 18 | stormy |"},
+      {"kind": "equation", "quote": "$$\\bar{h} = \\frac{1}{n} \\sum_{i=1}^{n} h_i$$"},
+      {"kind": "figure", "id": "bars", "quote": "![bar chart](figures/harbor-bars.png)"},
+      {"kind": "caption", "quote": "Figure 1. Heights by gauge, drawn from invented numbers.", "for": "bars"}
+    ]
+  },
+  {
+    "zotero_attachment_key": "INTG0002",
+    "citation_key": "orchard2019",
+    "title": "Counting pears in an imaginary orchard",
+    "text": "# Orchard counts\n\nEvery invented tree was counted twice.\n\n| row | pears |\n|---|---|\n| first | 40 |\n| second | 38 |\n\nTable 2. Pears per row.\n",
+    "blocks": [
+      {"kind": "table", "id": "pears", "quote": "| row | pears |\n|---|---|\n| first | 40 |\n| second | 38 |"},
+      {"kind": "caption", "quote": "Table 2. Pears per row.", "for": "pears"}
+    ]
+  }
+]

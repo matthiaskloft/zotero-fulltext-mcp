@@ -7,6 +7,10 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- The passage benchmark reports per chunker whether text is lost or repeated and whether
+  hand-labelled tables, equations and captions stay together (`blocks` on `--corpus` records), and
+  its Markdown shows the passage metrics per question type. Type headings print the type as code.
+  Development-side only (#338).
 - `zotero-pdf-text init` writes a config from Zotero's profile into `~/ZoteroFullText`, and
   `zotero-pdf-text setup` goes on to check it, convert the PDFs, build the index and register
   Claude Code (only when no `zotero-fulltext` registration exists; an existing one is never

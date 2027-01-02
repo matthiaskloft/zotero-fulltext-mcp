@@ -179,6 +179,31 @@ class FixtureRunTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in change["regressed"]], ["q08"])
         self.assertEqual((change["regressed"][0]["baseline_rank"], change["regressed"][0]["rank"]), (1, 2))
 
+    # GH-338 AC-22
+    def test_type_headings_print_the_type_as_code(self):
+        types = {
+            "<b>a</b> & \\*b*": "`<b>a</b> & \\*b*`",
+            "@no--such--user": "`@no--such--user`",
+            "www.example.com": "`www.example.com`",
+            "$(ls)": "`$(ls)`",
+            "`a` and ``b`` inside `": "``` `a` and ``b`` inside ` ```",
+            "first line\n\n# second line": "`first line # second line`",
+            "x" * 500: f"`{'x' * 500}`",
+            "Größe": "`Größe`",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            questions = _question_file(
+                Path(tmp) / "x.questions.json",
+                [
+                    {"id": f"q{i}", "query": "shrinkage", "type": qtype, "expected": [{"attachment_key": "A"}]}
+                    for i, qtype in enumerate(types)
+                ],
+            )
+            out = _run(["--questions", str(questions), "--db", str(self.db)])
+        headings = [line for line in out.splitlines() if line.startswith("## Type: ")]
+        self.assertEqual(headings, [f"## Type: {types[t]}" for t in sorted(types)])
+        self.assertNotIn("\n# second line", out)
+
     def test_a_recall_change_at_a_cutoff_is_reported_even_when_rank_and_found_are_equal(self):
         two = [{"attachment_key": "X"}, {"attachment_key": "Y"}]
         question = retrieval.Question(id="q1", query="x", type="t", search_mode=None, expected=tuple(two))

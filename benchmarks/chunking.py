@@ -374,6 +374,23 @@ def chunk_document(text: str, spec: ChunkSpec, tokenizer: Tokenizer) -> list[tup
 # --- corpus -------------------------------------------------------------------------------------
 
 
+BLOCK_KINDS = ("table", "equation", "figure", "caption")
+_BLOCK_FIELDS = frozenset({"kind", "quote", "occurrence", "id", "for"})
+
+
+@dataclass(frozen=True)
+class Block:
+    """A hand-labelled block: its range in the record text, without whitespace at the ends.
+
+    ``target`` is set on a caption: the index, in the same record's blocks, of its table or figure.
+    """
+
+    kind: str
+    start: int
+    end: int
+    target: int | None = None
+
+
 @dataclass(frozen=True)
 class CorpusDoc:
     attachment_key: str
@@ -381,6 +398,68 @@ class CorpusDoc:
     text: str
     title: str = ""
     creators: str = ""
+    blocks: tuple[Block, ...] = ()
+
+
+def _parse_blocks(record: dict, position: int) -> tuple[Block, ...]:
+    """The record's ``blocks`` labels. Messages give positions only, never text from the file."""
+    if "blocks" not in record:
+        return ()
+    raw, text = record["blocks"], record["text"]
+    if not isinstance(raw, list):
+        raise SystemExit(f"Corpus record #{position}: \"blocks\" must be a list of objects.")
+    blocks: list[Block] = []
+    ids: dict[str, int] = {}
+    captions: list[tuple[int, object]] = []
+    for number, entry in enumerate(raw, start=1):
+
+        def wrong(message: str, number: int = number) -> SystemExit:
+            return SystemExit(f"Corpus record #{position}, block #{number}: {message}.")
+
+        if not isinstance(entry, dict):
+            raise wrong("the entry must be an object with \"kind\" and \"quote\"")
+        if not set(entry) <= _BLOCK_FIELDS:
+            raise wrong(f"unknown field; allowed are {', '.join(sorted(_BLOCK_FIELDS))}")
+        kind = entry.get("kind")
+        if kind not in BLOCK_KINDS:
+            raise wrong(f"unknown \"kind\"; allowed are {', '.join(BLOCK_KINDS)}")
+        quote = entry.get("quote")
+        if not isinstance(quote, str) or not quote.strip():
+            raise wrong("\"quote\" must be a non-empty string copied from the record's text")
+        found = [m.start() for m in re.finditer(f"(?={re.escape(quote)})", text)]
+        if not found:
+            raise wrong("the quote was not found; copy it exactly from the record's text")
+        occurrence = entry.get("occurrence")
+        if occurrence is None:
+            if len(found) > 1:
+                raise wrong(f"the quote occurs {len(found)} times; add \"occurrence\"")
+            occurrence = 1
+        elif type(occurrence) is not int or not 1 <= occurrence <= len(found):
+            raise wrong(f"\"occurrence\" must be an integer from 1 to {len(found)}")
+        if "id" in entry:
+            block_id = entry["id"]
+            if not isinstance(block_id, str) or not block_id.strip():
+                raise wrong("\"id\" must be a non-empty string")
+            if block_id in ids:
+                raise wrong("\"id\" is already used in this record; give each block its own")
+            ids[block_id] = len(blocks)
+        if kind == "caption":
+            if "for" not in entry:
+                raise wrong("a caption needs \"for\" with the \"id\" of its table or figure")
+            captions.append((len(blocks), entry["for"]))
+        elif "for" in entry:
+            raise wrong("\"for\" is allowed only on a caption; remove it")
+        start = found[occurrence - 1] + len(quote) - len(quote.lstrip())
+        blocks.append(Block(kind, start, found[occurrence - 1] + len(quote.rstrip())))
+    for index, wanted in captions:
+        target = ids.get(wanted) if isinstance(wanted, str) else None
+        if target is None or blocks[target].kind not in ("table", "figure"):
+            raise SystemExit(
+                f"Corpus record #{position}, block #{index + 1}: "
+                "\"for\" must be the \"id\" of a table or figure of the same record."
+            )
+        blocks[index] = Block("caption", blocks[index].start, blocks[index].end, target)
+    return tuple(blocks)
 
 
 def load_corpus(path: Path) -> dict[str, CorpusDoc]:
@@ -405,6 +484,7 @@ def load_corpus(path: Path) -> dict[str, CorpusDoc]:
         docs[key] = CorpusDoc(
             key, str(record.get("citation_key") or ""), record["text"],
             str(record.get("title") or ""), str(record.get("creators") or ""),
+            _parse_blocks(record, position),
         )
     return docs
 

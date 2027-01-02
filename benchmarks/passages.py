@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import sqlite3
 import statistics
 import time
@@ -29,6 +30,7 @@ from chunking import (
     CorpusDoc,
     ExperimentSummary,
     Tokenizer,
+    iter_chunks,
     open_experiment,
     percentile,
 )
@@ -648,6 +650,109 @@ def compare_passage(
     return rows
 
 
+# --- chunk integrity ----------------------------------------------------------------------------
+
+
+def _row_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Trimmed ranges of a table's rows: its non-blank lines without the ``| --- |`` line."""
+    rows = []
+    for match in re.finditer(r"[^\n]+", text[start:end]):
+        line = match.group()
+        if line.strip():
+            lo = start + match.start() + len(line) - len(line.lstrip())
+            rows.append((lo, lo + len(line.strip())))
+    if len(rows) > 1:
+        second = text[rows[1][0] : rows[1][1]]
+        if set(second) <= set("|-: ") and "|" in second and "-" in second:
+            del rows[1]
+    return rows
+
+
+def _holds(chunks: list[tuple[int, int]], *ranges: tuple[int, int]) -> bool:
+    """Whether one chunk holds every one of ``ranges`` completely."""
+    return any(all(s <= lo and hi <= e for lo, hi in ranges) for s, e in chunks)
+
+
+def _chunk_integrity(summary: ExperimentSummary, docs: dict[str, CorpusDoc]) -> dict[str, object]:
+    """What the chunks stored in one experimental index lose, repeat or cut apart.
+
+    A chunk whose stored offsets do not name its stored text counts for no coverage and keeps no
+    block. Papers are named by their position in the corpus file only.
+    """
+    papers = []
+    tables = {"n": 0, "whole": 0, "split_between_rows": 0, "cut_inside_row": 0}
+    equations = {"n": 0, "whole": 0}
+    captions = {"n": 0, "kept": 0}
+    con = open_experiment(summary.path)
+    try:
+        for position, (key, doc) in enumerate(docs.items(), start=1):
+            rows = list(iter_chunks(con, key))
+            chunks: list[tuple[int, int]] = []
+            hashes = 0
+            depth_change = [0] * (len(doc.text) + 1)
+            for row in rows:
+                start, end = row["start_char"], row["end_char"]
+                if not 0 <= start < end <= len(doc.text):
+                    continue
+                source = doc.text[start:end]
+                hashes += row["chunk_sha256"] == chunk_sha256(source)
+                if row["text"] == source:
+                    chunks.append((start, end))
+                    depth_change[start] += 1
+                    depth_change[end] -= 1
+            depth = total = covered = duplicated = 0
+            for char, change in zip(doc.text, depth_change, strict=False):
+                depth += change
+                if not char.isspace():
+                    total += 1
+                    covered += depth >= 1
+                    duplicated += depth >= 2
+            papers.append(
+                {
+                    "paper": position,
+                    "chunks": len(rows),
+                    "covered": round(covered / total, 3) if total else None,
+                    "duplicated": round(duplicated / total, 3) if total else None,
+                    "missing_chars": total - covered,
+                    "offsets_match": len(chunks),
+                    "hashes_match": hashes,
+                }
+            )
+            for block in doc.blocks:
+                span = (block.start, block.end)
+                if block.kind == "table":
+                    tables["n"] += 1
+                    if _holds(chunks, span):
+                        tables["whole"] += 1
+                    elif all(_holds(chunks, r) for r in _row_spans(doc.text, *span)):
+                        tables["split_between_rows"] += 1
+                    else:
+                        tables["cut_inside_row"] += 1
+                elif block.kind == "equation":
+                    equations["n"] += 1
+                    equations["whole"] += _holds(chunks, span)
+                elif block.target is not None:
+                    target = doc.blocks[block.target]
+                    parts = (
+                        _row_spans(doc.text, target.start, target.end)
+                        if target.kind == "table"
+                        else [(target.start, target.end)]
+                    )
+                    captions["n"] += 1
+                    captions["kept"] += any(_holds(chunks, span, part) for part in parts)
+    finally:
+        con.close()
+    groups = {}
+    for name, counts in (("tables", tables), ("equations", equations), ("captions", captions)):
+        shares = {
+            f"{group}_share": round(count / counts["n"], 3) if counts["n"] else None
+            for group, count in counts.items()
+            if group != "n"
+        }
+        groups[name] = {**counts, **shares}
+    return {"label": summary.spec.label, "chunking": summary.spec.to_dict(), "papers": papers, **groups}
+
+
 # --- output -------------------------------------------------------------------------------------
 
 
@@ -655,18 +760,80 @@ def _cell(value: object, digits: int = 3) -> str:
     return "-" if value is None else f"{value:.{digits}f}" if isinstance(value, float) else str(value)
 
 
-def _passage_table(rows: list[tuple[str, str, dict[str, object]]]) -> list[str]:
-    head = ["label", "channel", "n", "nDCG", "spanR", "charR", "prec", "dup", "cited", "locOK", "trap", "qual", "tokens", "hits"]
+def _code_span(text: str) -> str:
+    """``text`` as one single-line Markdown code span, so a renderer shows it literally."""
+    body = re.sub(r"\s+", " ", text) or " "
+    fence = "`" * (1 + max((len(run) for run in re.findall(r"`+", body)), default=0))
+    # A renderer strips one space from each end again; it keeps the fence apart from backticks.
+    pad = " " if body[0] in "` " or body[-1] in "` " else ""
+    return f"{fence}{pad}{body}{pad}{fence}"
+
+
+def _code_cell(text: str) -> str:
+    return _code_span(text).replace("|", "\\|")
+
+
+def _table(head: list[str], rows: list[list[str]]) -> list[str]:
     lines = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * len(head)) + "|"]
-    for label, channel, agg in rows:
-        cells = [
-            label, channel, str(agg["n"]), _cell(agg["ndcg"]), _cell(agg["span_recall"]),
+    return lines + ["| " + " | ".join(cells) + " |" for cells in rows]
+
+
+def _passage_table(lead: list[str], rows: list[tuple[list[str], dict[str, object]]]) -> list[str]:
+    head = [*lead, "n", "nDCG", "spanR", "charR", "prec", "dup", "cited", "locOK", "trap", "qual", "tokens", "hits"]
+    table = []
+    for first, agg in rows:
+        table.append([
+            *first, str(agg["n"]), _cell(agg["ndcg"]), _cell(agg["span_recall"]),
             _cell(agg["char_recall"]), _cell(agg["precision"]), _cell(agg["dup_rate"]),
             _cell(agg["cited_span_recall"]), _cell(agg["locator_validity"]), _cell(agg["trap_rate"]),
             _cell(agg["qualifier_recall"]), _cell(agg["tokens"], 0 if agg["tokens"] is None else 1), _cell(agg["n_hits"], 1),
+        ])
+    return _table(head, table)
+
+
+def _type_sections(live: list[dict], ks: list[int], budgets: list[int]) -> list[str]:
+    """One table per question type with judged questions: each configuration at each series."""
+    series = [("topk", k, f"top-{k}") for k in ks] + [("budget", b, f"budget {b}") for b in budgets]
+    out: list[str] = []
+    for qtype in sorted({t for c in live for t in c["passage"]["by_type"]}):
+        rows = [
+            ([_code_cell(c["label"]), c["channel"], c["mode"], name], c["passage"]["by_type"][qtype][kind][str(value)])
+            for c in live
+            for kind, value, name in series
         ]
-        lines.append("| " + " | ".join(cells) + " |")
-    return lines
+        out += ["", f"## Passage metrics by type: {_code_span(qtype)}", ""]
+        out += _passage_table(["label", "channel", "mode", "series"], rows)
+    return out
+
+
+def _integrity_section(integrity: list[dict]) -> list[str]:
+    def share(group: dict, name: str) -> str:
+        return f"{group[name]} ({_cell(group[f'{name}_share'])})"
+
+    blocks = []
+    for entry in integrity:
+        tables, equations, captions = entry["tables"], entry["equations"], entry["captions"]
+        blocks.append([
+            _code_cell(entry["label"]),
+            str(tables["n"]), share(tables, "whole"), share(tables, "split_between_rows"),
+            share(tables, "cut_inside_row"),
+            str(equations["n"]), share(equations, "whole"),
+            str(captions["n"]), share(captions, "kept"),
+        ])
+    out = ["", "## Chunk integrity", ""]
+    out += _table(
+        ["chunker", "tables", "tables whole", "split between rows", "cut inside a row",
+         "equations", "equations whole", "captions", "captions kept"],
+        blocks,
+    )
+    columns = ("paper", "chunks", "covered", "duplicated", "missing_chars", "offsets_match", "hashes_match")
+    for entry in integrity:
+        out += ["", f"### {_code_span(entry['label'])}", ""]
+        out += _table(
+            ["paper", "chunks", "covered", "duplicated", "missing chars", "offsets match", "hashes match"],
+            [[_cell(paper[name]) for name in columns] for paper in entry["papers"]],
+        )
+    return out
 
 
 def render_passage_markdown(report: dict) -> str:
@@ -701,11 +868,16 @@ def render_passage_markdown(report: dict) -> str:
             f"| {c['label']} | {c['channel']} | {p['n']} | "
             + " | ".join(f"{p['recall'][str(k)]:.3f}" for k in report["k"]) + f" | {p['mrr']:.3f} |"
         )
+    # Without judged evidence there are no passage metrics to tabulate or compare.
+    judged = report["judged_questions"]
     for series_kind, values in (("topk", report["k"]), ("budget", report["budgets"])):
-        for v in values:
+        for v in values if judged else ():
             title = f"top-{v} passages" if series_kind == "topk" else f"returned-token budget {v}"
             out += ["", f"## Passage metrics: {title}", ""]
-            out += _passage_table([(c["label"], c["channel"], c["passage"][series_kind][str(v)]) for c in live])
+            out += _passage_table(
+                ["label", "channel"],
+                [([c["label"], c["channel"]], c["passage"][series_kind][str(v)]) for c in live],
+            )
     for c in live:
         splits = c["passage"]["by_split"]
         if len(splits) > 1:
@@ -716,7 +888,8 @@ def render_passage_markdown(report: dict) -> str:
     for c in live:
         if c["invalid_queries"]:
             out += ["", f"invalid_queries ({c['label']}, {c['channel']}): " + ", ".join(c["invalid_queries"])]
-    for ch in report["changes"]:
+    out += _type_sections(live, report["k"], report["budgets"])
+    for ch in report["changes"] if judged else ():
         out += ["", f"## Paired change vs baseline: {ch['baseline']} -> {ch['against']}", "",
                 "| series | metric | n | mean diff | 95% CI | wins | losses | regressed |", "|---|---|---|---|---|---|---|---|"]
         for r in ch["rows"]:
@@ -725,4 +898,6 @@ def render_passage_markdown(report: dict) -> str:
                 f"| {r['series']} | {r['metric']} | {r['n']} | {r['mean_diff']:+.3f} | {ci} | {r['wins']} | "
                 f"{r['losses']} | {', '.join(r['regressed']) or '-'} |"
             )
+    if "integrity" in report:
+        out += _integrity_section(report["integrity"])
     return "\n".join(out) + "\n"
