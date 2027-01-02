@@ -46,10 +46,9 @@ invalidate locators; older extractions need reconversion for measured pages. See
    inserted spaces, dropped real hyphens) are the first E3 candidates.
 2. **S1a — retrieval evidence:** owner-reviewed judgments, broader agent trials and budget/overlap
    sweeps on frozen, hashed Markdown. The harness and initial measurements already exist.
-3. **Z7 — stored PDFs in place:** index the PDFs in Zotero's own storage folder, read-only, with
-   per-attachment coverage reporting, so a fresh Zotero install works without moving files.
-   A better ranker cannot help with papers that never reach the index. Z7 opens the
-   onboarding track (O1, O3): a plain Zotero install should reach a working server in a few commands.
+3. **O1 — plain-Zotero quick start (#293):** `setup` takes a plain Zotero install to a registered
+   server in one command. Stored PDFs (Z7) and export without a plugin (O3) are done, so the
+   manual config and the chain of commands are the last hurdle for a new user.
 
 Chunker prototypes can proceed now on frozen Markdown. Promote production extraction/chunking
 defaults only after reviewed extraction evidence and downstream held-out retrieval checks.
@@ -110,13 +109,12 @@ token budgets.
 ## Setup and onboarding `track:onboarding`
 
 Install and first run for a plain Zotero install without ZotMoov, Better BibTeX or the debug
-bridge. Z7 (#289, Zotero track) comes first: papers that never reach the index cannot be found.
+bridge. Stored PDFs are indexed (Z7) and export by item key needs no plugin (O3); the one-command
+setup is what remains.
 
 - #293 O1: `init` detects the Zotero data directory and one command checks, converts, indexes and
-  registers the client; needs Z7.
-- #310 O3: citation keys and BibTeX export without Better BibTeX, through Zotero's local API
-  export; key lookup and export find nothing on a plain install today.
-- #328 `bibtex-export` by Zotero item key: the command-line side of O3, split from it; needs #310.
+  registers the client.
+- #328 `bibtex-export` by Zotero item key: the command-line side of O3.
 
 ## Zotero compatibility and evidence `track:zotero`
 
@@ -124,9 +122,7 @@ Tested Zotero integration and source-linked annotation evidence. The
 [support matrix](docs/zotero-compatibility.md) records what is verified. Search normalization
 stays distinct from transcription repair (E3).
 
-- #289 Z7: index PDFs in Zotero's own storage folder, read-only, with coverage reporting; unblocks
-  onboarding.
-- #311 Z8: stored PDFs in group libraries, where linked files are not supported; needs Z7.
+- #311 Z8: stored PDFs in group libraries, where linked files are not supported.
 - #319 Check support for Zotero 11.0: a new major, so it starts the grace period for the majors it
   pushes out of the read and write windows.
 - #318 Check support for Zotero 10.0.11.

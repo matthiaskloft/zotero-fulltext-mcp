@@ -167,3 +167,7 @@ detector gaps continue in [#246](https://github.com/matthiaskloft/zotero-fulltex
 ## 2027-01
 
 - #294 O2: one-command install from PyPI (PR #324). (track:onboarding)
+- #310 O3: BibLaTeX export by Zotero item key through Zotero's local API, without Better BibTeX
+  (PR #331). The command-line side continues in #328. (track:onboarding)
+- #289 Z7: index PDFs in Zotero's own storage folder, read-only, with coverage reporting (PR #326).
+  (track:zotero)
