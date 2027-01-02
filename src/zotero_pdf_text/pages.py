@@ -124,7 +124,6 @@ def page_range(page_map: PageMap, start_char: int, end_char: int) -> tuple[int, 
     """Return the first and last physical page that ``[start_char, end_char)`` touches."""
     if not page_map or end_char <= start_char:
         return None
-    starts = [start for _page, start, _end in page_map]
-    first = max(bisect.bisect_right(starts, start_char) - 1, 0)
-    last = max(bisect.bisect_right(starts, end_char - 1) - 1, 0)
+    first = max(bisect.bisect_right(page_map, start_char, key=lambda entry: entry[1]) - 1, 0)
+    last = max(bisect.bisect_right(page_map, end_char - 1, key=lambda entry: entry[1]) - 1, 0)
     return page_map[first][0], page_map[last][0]

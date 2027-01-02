@@ -24,6 +24,7 @@ body text has an empty confidence.
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -64,6 +65,7 @@ _NUMBERING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?|[ivxlc]+\.|[a-z]\.)\s+", re.I)
 # heading but is not document structure. fts uses the same pattern.
 FALLBACK_PAGE_MARKER_RE = re.compile(r"## Page \d+")
 _PARAGRAPH_BREAK_RE = re.compile(r"\n[ \t]*\n")
+_NON_SPACE_RE = re.compile(r"\S")
 # An entry number: [12], 12. or 12), or a citation label such as [Ant1]; possibly bold ("**12.**"),
 # after a list bullet or a blockquote marker.
 _ENTRY_NUMBER = r"(?:\[\d{1,4}\]|\[[A-Z][A-Za-z+]{0,7}\d{0,4}[a-z]?\]|\d{1,4}[.)])"
@@ -87,11 +89,15 @@ _AUTHOR_START_RE = re.compile(
 # Where one entry follows another inside a paragraph: after a sentence end, an author with
 # initials (Surname, I. | Surname IJ, | I. Surname). Full first names are left out: prose sentences
 # open the same way ("However, Smith ...").
-_INLINE_AUTHOR_RE = re.compile(
+_INLINE_SURNAME_RE = re.compile(
     rf"(?<=[.)\]]) (?=[{_UPPER}][\w'’\-]+(?: [\w'’\-]+)?,\s*[{_UPPER}]\s?\."
-    rf"|[{_UPPER}][\w'’\-]+ [{_UPPER}]{{1,3}}\.?(?:,| and | & )"
-    rf"|(?:[{_UPPER}]\.\s*-?)+\s?[{_UPPER}][\w'’\-]+)"
+    rf"|[{_UPPER}][\w'’\-]+ [{_UPPER}]{{1,3}}\.?(?:,| and | & ))"
 )
+# The I. Surname form is found a whole chain of initials at a time (see _inline_author_starts):
+# a lookahead would read the rest of a long chain again from every initial in it. The possessive
+# quantifiers change no match, as a surname can never start at anything they give back.
+_INITIALS_CHAIN_RE = re.compile(rf"(?:[{_UPPER}]\.\s*+-?+)++(\s?[{_UPPER}][\w'’\-]+)?")
+_INLINE_INITIAL_RE = re.compile(rf"(?<=[.)\]]) (?=[{_UPPER}]\.)")
 _DOI_RE = re.compile(r"10\.\d{4,9}/|\bdoi:|doi\.org", re.I)
 _PAGE_RANGE_RE = re.compile(r"\d+\s?[-–—]\s?\d+|\bpp?\.\s?\d")
 # A reference the author patterns miss (an institution as author, a Chicago-style entry): a
@@ -192,6 +198,17 @@ def _entry_cue(paragraph: str) -> str:
     return cue if _YEAR_RE.search(text) else ""
 
 
+def _inline_author_starts(text: str) -> list[int]:
+    """Offsets where an author with initials follows a sentence end inside a paragraph."""
+    starts = {match.end() for match in _INLINE_SURNAME_RE.finditer(text)}
+    for chain in _INITIALS_CHAIN_RE.finditer(text):
+        # With a surname after the chain, every initial in it that follows a sentence end counts.
+        if chain[1] is not None:
+            inside = _INLINE_INITIAL_RE.finditer(text, max(chain.start() - 1, 0), chain.end())
+            starts.update(match.end() for match in inside)
+    return sorted(starts)
+
+
 def _run_on_entries(paragraph: str) -> int:
     """Entries in one paragraph that runs a list together (line breaks lost in extraction), else 0.
 
@@ -199,8 +216,11 @@ def _run_on_entries(paragraph: str) -> int:
     year and a page range or DOI (prose sentences opening with a name carry a year too), at no
     more than 600 characters each on average.
     """
-    text = re.sub(r"<[^>]*>", "", paragraph).strip()
-    starts = [0] + [m.start() + 1 for m in _INLINE_AUTHOR_RE.finditer(text)]
+    # Tags are removed up to the last ">" only: no "<" after it closes, and the pattern would read
+    # on to the end from each of them.
+    tagged = paragraph.rfind(">") + 1
+    text = (re.sub(r"<[^>]*>", "", paragraph[:tagged]) + paragraph[tagged:]).strip()
+    starts = [0] + _inline_author_starts(text)
     pieces = [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
     entries = sum(
         1 for piece in pieces
@@ -423,10 +443,13 @@ def _with_entry_runs(text: str, regions: list[Region]) -> list[Region]:
             continue
         # Early in a document only a run next to the heading counts, so only the end is scanned.
         scan_start = region.start if late else max(region.start, end - ADJACENT_SCAN_CHARS)
+        # Read once for all the region's runs: stripping the rest of it per run is quadratic.
+        text_end = region.start + len(text[region.start:end].rstrip())
         for run_start, run_end, entries, considered, cited in _entry_runs(text, scan_start, end):
             if entries < considered * CONTINUATION_ENTRY_SHARE or cited * 2 < entries:
                 continue
-            gap = len(text[run_end:end].strip())
+            after = _NON_SPACE_RE.search(text, run_end, end)
+            gap = text_end - after.start() if after else 0
             if before_list and entries >= MIN_ADJACENT_ENTRIES and gap <= MAX_ADJACENT_GAP_CHARS:
                 # The run joins the headed list and takes its confidence.
                 found.append((Region(run_start, "references", "high"), end))
@@ -559,9 +582,4 @@ def _opens_entry(line: str) -> bool:
 
 
 def region_at(regions: list[Region], offset: int) -> Region:
-    current = regions[0]
-    for region in regions:
-        if region.start > offset:
-            break
-        current = region
-    return current
+    return regions[max(bisect.bisect_right(regions, offset, key=lambda region: region.start) - 1, 0)]

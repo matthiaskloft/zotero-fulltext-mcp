@@ -1,0 +1,240 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 336,
+  "title": "Keep the index build linear on long texts with many lines or headings",
+  "problem": "`rebuild-index` and `update-index` slow down more than proportionally on long texts with very many short lines or headings. Several steps that run per chunk, per heading or per paragraph go through the whole document's headings, regions, pages, sentences or images again, so one unusual paper can hold up the build of the whole index. Build time should grow in proportion to text length, while every stored chunk stays exactly as it is.",
+  "non_goals": [
+    "`ocr-images`; its part of #260 stays open.",
+    "A time limit per paper; that part of #260 stays open.",
+    "Any change to chunk boundaries."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "Which text shapes must the index build handle in linear time? The issue title names many lines or headings, while its proposed behaviour says build time grows in proportion to text length without a limit on the shape.",
+      "kind": "needs_human",
+      "why_it_matters": "The same build steps are also slower than linear for many pages, images, sentences or reference entries, and a few pattern searches for long single paragraphs. This sets the size of the change and what stays open in #260.",
+      "options": [
+        "Many short elements (lines, headings, paragraphs, sentences, pages, images, reference entries) and long single paragraphs",
+        "Only many short elements (lines, headings, paragraphs, sentences, pages, images, reference entries)",
+        "Only many short lines and many headings"
+      ],
+      "recommendation": "Many short elements and long single paragraphs: only this meets 'in proportion to text length', and #260 would keep just `ocr-images` and the time limit, as the issue says.",
+      "affects": [
+        "AC-1",
+        "AC-2",
+        "AC-3",
+        "AC-4",
+        "AC-5",
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "How much may the public texts of this change say about the slow inputs?",
+      "kind": "needs_human",
+      "why_it_matters": "The spec, pull request and changelog are public, and details would help someone build a file that stalls an index build.",
+      "options": [
+        "Name only general text shapes, with no timings or worst-case recipes",
+        "Name the exact inputs and timings, as the previous changelog entry did"
+      ],
+      "recommendation": "Name only general text shapes, with no timings or worst-case recipes",
+      "chosen": "Name only general text shapes, with no timings or worst-case recipes",
+      "source": "issue",
+      "issue_sentence": "The spec, pull request and changelog name only general text shapes, with no timings or worst-case recipes.",
+      "affects": [
+        "AC-12",
+        "AC-14"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "How do the tests decide that growth is linear?",
+      "kind": "decided",
+      "choice": "CPU time of the test process, best of several runs, at three or more sizes, the largest at least 8 times the smallest. Time per character at the largest size must be at most 3 times that at the smallest. Chunk size and overlap are the defaults.",
+      "reason": "The issue asks for tests at several sizes. A ratio does not depend on the machine's speed, CPU time ignores waiting in parallel test runs as the existing scan tests do, and quadratic growth would give a ratio of about 8.",
+      "affects": [
+        "AC-1",
+        "AC-2",
+        "AC-3",
+        "AC-4",
+        "AC-5",
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-4",
+      "point": "What is 'the previous code' in the comparison tests?",
+      "kind": "decided",
+      "choice": "Verbatim copies of every function or pattern the change replaces, taken from the code before the change and kept in the new test file. The comparison runs the whole chunking path with these copies in place of the new ones.",
+      "reason": "The test must run without git history and show the first differing chunk. The existing scan tests keep replaced patterns in the test file in the same way.",
+      "affects": [
+        "AC-5",
+        "AC-6",
+        "AC-7",
+        "AC-8"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "Which files are 'the committed test texts'?",
+      "kind": "decided",
+      "choice": "The `text` of every record in the two corpus files under `tests/fixtures/retrieval` and the text the real extractor produces from `tests/fixtures/ocr_corpus/corpus.pdf`.",
+      "reason": "These are the document texts committed as test fixtures; the other tests build their texts in code, which the generated texts cover.",
+      "affects": [
+        "AC-6"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "How do the tests show that the growth check notices each slow step, and not only the slowest one?",
+      "kind": "decided",
+      "choice": "The previous version of every slower-than-linear step the change replaces must fail the growth check on at least one generated text. Where the full index build hides a step's growth, as for page lookup and image blanking, the step is timed alone over all chunks of the document.",
+      "reason": "Database inserts and hashing add a large linear cost to the full build, so a slow step left in could stay under the limit there and its test would pass without proving anything.",
+      "affects": [
+        "AC-5",
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "Who checks that the pull request text keeps to D-2?",
+      "kind": "decided",
+      "choice": "The implementer writes the pull request text and the reported evidence within the limits of D-2, and the maintainer checks it on the pull request.",
+      "reason": "D-2 covers the pull request as well as the changelog, but the pull request text is not a file in the repository that a test or the code reviewer could read.",
+      "affects": [
+        "AC-14"
+      ]
+    }
+  ],
+  "interface": [],
+  "change_level": {
+    "rung": 3,
+    "justification": "Some steps need state carried from chunk to chunk, or positions computed once per document, which a small private helper holds. Changing single function bodies alone would still recompute the document-wide lists for every chunk. No public function, module or dependency is added."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "Chunking (`chunk_document`) passes the growth check of D-3 on each of these generated texts: many short lines, many blank lines, many headings with and without text under them, many short paragraphs, many sentences in one paragraph, and many changes of section role.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-2",
+      "statement": "Section-role detection (`classify_regions`, given the text's headings) passes the growth check of D-3 on generated texts with many headings, many short lines, many reference entries under a reference heading, and many separate groups of reference-like entries without one.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-3",
+      "statement": "The index build (`build_fts_index` on a one-record JSONL file) passes the growth check of D-3 on generated texts with many short lines, many headings, many pages with a page map, and many complete image references.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-4",
+      "statement": "Chunking and section-role detection pass the growth check of D-3 on generated texts made of one long paragraph or one long heading line followed by many short headings, including a long paragraph under a reference heading.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-5",
+      "statement": "The growth check can detect each slow step: for every slower-than-linear step the change replaces, the previous code of that step (D-4) fails the growth check on at least one generated text, at the sizes used for that text in AC-1 to AC-4 and AC-13. The cases include at least one each for chunking, section-role detection, page lookup and image blanking; the last two are timed alone as in AC-13.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-6",
+      "statement": "On every committed test text (D-5), `chunk_document` gives the same list of chunks as the previous code: index, start and end offset, text, text hash (`chunk_sha256`), heading path, section role and section confidence.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-7",
+      "statement": "On at least 500 texts generated from fixed seeds, `chunk_document` gives the same list of chunks as the previous code in all the fields named in AC-6, at the default chunk size and overlap and at two or more small sizes, one of them with overlap 0. The generator mixes headings of all levels, blank and whitespace-only lines, code fences, page markers, reference entries, appendix headings, run-together entries, images, long words and non-ASCII text.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-8",
+      "statement": "For generated records with page maps and image references, an index built with the new code and one built with the previous code hold the same rows in `chunks` (including `page_start` and `page_end`), `pages` and `chunks_fts`.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-9",
+      "statement": "`CHUNKING_STRATEGY` is still `structure-v2`.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-10",
+      "statement": "The index schema made by `_create_schema` and the normalization version stored in the index are not changed, so an index built before this change is read as before without a rebuild.",
+      "verified_by": "review"
+    },
+    {
+      "id": "AC-11",
+      "statement": "The existing tests for chunking, sections, pages, linear text scans and schema compatibility pass without changes to their expectations.",
+      "verified_by": "command",
+      "command": "uv run pytest -q tests/test_fts.py tests/test_sections.py tests/test_pages_and_chunks.py tests/test_linear_text_scans.py tests/test_schema_compat.py"
+    },
+    {
+      "id": "AC-12",
+      "statement": "`CHANGELOG.md` has an entry under `[Unreleased]`, `Fixed`, that says the index build now grows in proportion to text length for the general text shapes covered, that chunks are the same and that no rebuild is needed. It gives no timings, sizes or recipes for slow inputs.",
+      "verified_by": "review"
+    },
+    {
+      "id": "AC-13",
+      "statement": "Page lookup and image blanking, as the index build uses them, each pass the growth check of D-3 when timed alone over all chunks of a generated document: page lookup with many pages, image blanking with many complete image references.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-14",
+      "statement": "The pull request text, including the evidence reported for the criteria, names only general text shapes and whether each check passed or failed. It gives no timings, growth figures, input sizes or recipes for slow inputs.",
+      "verified_by": "review",
+      "needs": [
+        {
+          "kind": "maintainer",
+          "detail": "The pull request text is not a file in the repository, so the maintainer reads it on the pull request."
+        }
+      ]
+    }
+  ],
+  "edge_cases": [
+    "Empty text, text with only whitespace, text without headings, and text whose first heading is at offset 0.",
+    "A run of headings without text between them: the chunk keeps the path of the first section inside it that has text, or of its first heading if none has.",
+    "A role boundary inside a heading's section keeps that heading's path, also when several boundaries fall in the same section.",
+    "Overlapping chunks: the next chunk can start before the previous one ended, so a position carried forward must be able to step back, across a page or image boundary too.",
+    "Long stretches of blank or whitespace-only lines, whose stripped length stays small while the span grows.",
+    "An image reference that crosses a chunk boundary or lies in an overlap is still blanked in every chunk that holds part of it.",
+    "Heading paths are still cut at the same maximum length, with the same text, when a parent heading is very long.",
+    "Steps to check, because they work on document-wide lists or growing slices: in `fts.py` `_sections`, `_heading_path_at`, `_pack_section`, `_split_long` and `_insert_chunk` with `fts_body_text`; in `pages.py` `page_range`; in `sections.py` `region_at`, `_with_entry_runs` and the pattern searches in `_run_on_entries`.",
+    "`fts_body_text`, `image_markup_spans`, `_chunk_text`, `_sections` and `page_range` are used by the benchmarks or existing tests and keep their signatures and results.",
+    "The smallest test size must be large enough that fixed costs do not hide growth, and the new tests together should stay short enough for the normal test run."
+  ],
+  "affected_files": [
+    {
+      "path": "src/zotero_pdf_text/fts.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/sections.py",
+      "change": "modified"
+    },
+    {
+      "path": "src/zotero_pdf_text/pages.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_linear_index_build.py",
+      "change": "new"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "med",
+    "reason": "A mistake could move a chunk boundary or change a role, page or heading path without an error, and stored passage locators would then no longer match after a rebuild. The comparison with the previous code guards against this; Zotero data and source PDFs are not touched."
+  },
+  "size": "L",
+  "docs_to_update": [
+    "CHANGELOG.md"
+  ]
+}
