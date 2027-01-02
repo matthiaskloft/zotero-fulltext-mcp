@@ -28,6 +28,9 @@ SERVER_NAME = "zotero-fulltext"
 HOME = Path.home()
 WORKSPACE = HOME / "ZoteroFullText"
 LOG = Path("/work/zotero.log")
+README = Path("/app/README.md")
+# The image runs the first command on a wheel of the tested source, `run_setup` runs the second.
+README_COMMANDS = ['uv tool install "zotero-fulltext-mcp[mcp]"', "zotero-pdf-text setup"]
 # What a new user's shell has: no variable of this project, and no virtual environment.
 ENV = {"HOME": str(HOME), "LANG": "C.UTF-8", "PATH": f"{HOME / '.local/bin'}:/usr/local/bin:/usr/bin:/bin"}
 
@@ -121,10 +124,14 @@ def add_paper(paper: dict[str, str]) -> None:
 def run_setup() -> str:
     """The README's command: no options, from wherever `uv tool install` put it."""
     wait_until_idle()
-    result = subprocess.run(
-        ["zotero-pdf-text", "setup"], env=ENV, cwd=HOME, text=True, encoding="utf-8",
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300,
-    )
+    try:
+        result = subprocess.run(
+            README_COMMANDS[1].split(), env=ENV, cwd=HOME, text=True, encoding="utf-8",
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300,
+        )
+    except subprocess.TimeoutExpired as error:
+        print((error.stdout or b"").decode("utf-8", "replace"), flush=True)
+        raise SystemExit("FAILED: setup did not finish within 300 seconds; its output is above") from None
     print(result.stdout, flush=True)
     check(result.returncode == 0, f"setup succeeded (exit code {result.returncode})")
     return result.stdout
@@ -138,26 +145,36 @@ def registration() -> dict:
     return entry
 
 
-async def ask(entry: dict, paper: dict[str, str]) -> None:
-    """Start the registered server as a client would, find the paper and read the passage."""
+async def ask(entry: dict, term: str) -> tuple[list[str] | str, str]:
+    """Start the registered server as a client would; return the titles found and the first passage.
+
+    An error answer is returned as text, so that the checks run outside the client's task groups.
+    """
     parameters = StdioServerParameters(command=entry["command"], args=entry["args"], env={**ENV, **entry["env"]}, cwd="/")
     async with stdio_client(parameters) as streams, ClientSession(*streams) as session:
         await session.initialize()
-        found = await session.call_tool("search_fulltext", {"query": paper["term"]})
-        check(not found.is_error, f"the registered server answers a search for '{paper['term']}'")
+        found = await session.call_tool("search_fulltext", {"query": term})
+        if found.is_error:
+            return str(found.content), ""
         hits = found.structured_content["results"]
-        check([hit["title"] for hit in hits] == [paper["title"]], f"it finds only '{paper['title']}'")
+        if not hits:
+            return [], ""
         locator = hits[0]["source_locator"]
         passage = await session.call_tool("get_fulltext_chunk", {
             "attachment_key": hits[0]["attachment_key"], "chunk_index": locator["chunk_index"],
             "chunk_sha256": locator["chunk_sha256"]})
-        check(not passage.is_error and paper["body"] in " ".join(passage.structured_content["text"].split()),
-              "the passage holds the paper's sentence")
+        text = str(passage.content) if passage.is_error else passage.structured_content["text"]
+        return [hit["title"] for hit in hits], " ".join(text.split())
 
 
 def search(entry: dict, papers: tuple[dict[str, str], ...]) -> None:
     for paper in papers:
-        asyncio.run(asyncio.wait_for(ask(entry, paper), timeout=60))
+        try:
+            titles, passage = asyncio.run(asyncio.wait_for(ask(entry, paper["term"]), timeout=60))
+        except TimeoutError:
+            raise SystemExit("FAILED: the registered server did not answer within 60 seconds") from None
+        check(titles == [paper["title"]], f"a search for '{paper['term']}' finds only '{paper['title']}' (got {titles})")
+        check(paper["body"] in passage, "the passage holds the paper's sentence")
 
 
 def files(folder: Path, pattern: str) -> dict[str, tuple[int, str]]:
@@ -166,6 +183,9 @@ def files(folder: Path, pattern: str) -> dict[str, tuple[int, str]]:
 
 
 def quick_start() -> None:
+    block = README.read_text(encoding="utf-8").partition("## Quick start (plain Zotero)")[2].partition("```console\n")[2]
+    commands = block.partition("```")[0].splitlines()
+    check(commands == README_COMMANDS, f"the README's quick start has the tested commands (found {commands})")
     check(not list((HOME / ".zotero").rglob("*.xpi")), "the Zotero profile holds no plugin")
     status = post("/debug-bridge/execute", b"return 1", "text/plain")
     check(status == 404, f"Zotero has no debug-bridge (status {status})")

@@ -89,25 +89,28 @@ own profile and data folder. It saves synthetic papers with stored PDFs through 
 browser connector uses, waits until Zotero is idle, and runs `zotero-pdf-text setup` without
 options. It then reads the registration that the real `claude mcp add` wrote, starts the server
 from that entry alone, searches for each paper and reads the passage. A second `setup`, after one
-more paper was added, must convert only that one and keep the config and the registration.
+more paper was added, must convert only that one and keep the config and the registration. The
+README's command block must match the tested commands.
 
-Three things differ from the README: the package is installed with `uv tool install` from a wheel
-of the checkout instead of PyPI, its dependencies are held at the versions in `uv.lock`, and no
-assistant is started, since that needs an account. The test covers Linux only. To test another
-Claude Code release, change its version and SHA-256 in the Dockerfile together.
+Four things differ from the README: the package is installed with `uv tool install` from a wheel
+of the checkout instead of PyPI; its dependencies are held at the versions in `uv.lock`; `setup`
+runs only once Zotero is idle, while a user who runs it in Zotero's first seconds can be told to
+re-run it; and no assistant is started, since that needs an account. The test covers Linux only.
+To test another Claude Code release, change its version and SHA-256 in the Dockerfile together.
 
 ### GitHub Actions
 
 `.github/workflows/live-zotero.yml` builds the same image on an Ubuntu runner and starts it with
-`--network none`, then does the same with the quick-start image. It runs on relevant pull requests and pushes to `master`, and can also be
-started manually. It needs no Zotero account, token secret or private data: a local bridge token
-is generated inside the container. Startup or missing plugins fail the job before pytest, rather
-than silently skipping live tests. JUnit results and the Zotero startup log are uploaded; the
-profile, token and database are not. The regular three-OS offline suite remains outside Docker
-and explicitly excludes `live_zotero`, `live_zotero_container` and `live_zotero_corpus` tests. Extraction, OCR,
-corpus-quality, mock bridge and configuration-guard tests run on the host whenever they do
-not require Zotero. See [workflow-test-corpus.md](workflow-test-corpus.md) for public PDF
-sources, coverage gaps and user stories with testable acceptance criteria.
+`--network none`, then does the same with the quick-start image. It runs on relevant pull
+requests and pushes to `master`, and can also be started manually. It needs no Zotero account,
+token secret or private data: a local bridge token is generated inside the container. Startup or
+missing plugins fail the job before pytest, rather than silently skipping live tests. JUnit
+results and the Zotero startup log are uploaded; the profile, token and database are not. The
+regular three-OS offline suite remains outside Docker and explicitly excludes `live_zotero`,
+`live_zotero_container` and `live_zotero_corpus` tests. Extraction, OCR, corpus-quality, mock
+bridge and configuration-guard tests run on the host whenever they do not require Zotero. See
+[workflow-test-corpus.md](workflow-test-corpus.md) for public PDF sources, coverage gaps and user
+stories with testable acceptance criteria.
 
 This verifies real Zotero on Linux; native host Zotero tests are disabled. It does not
 measure extraction/search quality on real research papers. For realistic quality assessment,
