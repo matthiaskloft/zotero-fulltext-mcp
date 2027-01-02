@@ -49,6 +49,10 @@ invalidate locators; older extractions need reconversion for measured pages. See
 3. **O1 — plain-Zotero quick start (#293):** `setup` takes a plain Zotero install to a registered
    server in one command. Stored PDFs (Z7) and export without a plugin (O3) are done, so the
    manual config and the chain of commands are the last hurdle for a new user.
+4. **Chunking: section reading and intact blocks (#337, #338, #339, #287):** the part of the
+   chunking work that needs no real library. One call reads the section around a passage, and the
+   benchmark shows whether keeping tables and equations whole works. Changing the production
+   chunker is not part of it; that decision needs S1a.
 
 Chunker prototypes can proceed now on frozen Markdown. Promote production extraction/chunking
 defaults only after reviewed extraction evidence and downstream held-out retrieval checks.
@@ -91,10 +95,17 @@ across lexical and embedding views; derived context keeps its source mappings an
 token budgets.
 
 - #287 Tell agents not to quote from cut-off snippets: small, and prevents wrong citations now.
+- #337 S4a, first part: read the whole section around a passage in one call, so a quote can be
+  checked for conditions and exceptions; needs no rebuild.
+- #338 S1a, first part: benchmark report on whether tables, equations and captions survive
+  chunking; invented texts are enough for it.
+- #339 S4-structure prototype: a benchmark-only chunker that keeps tables and equations whole;
+  needs the report of #338.
 - #107 S1a: reviewed judgments, agent trials and size/overlap sweeps are the evidence every
   default change below needs.
 - #254 S4-latency: p95 of 10-14 s for common-term queries on a real library.
-- #260 S8: index build and `ocr-images` still slower than linear on some long inputs.
+- #260 S8: `ocr-images` is still slower than linear on some long inputs, and a time limit per
+  paper is undecided. The index build part is done (#336).
 - #246 S5: reference-entry search and the rarer reference-list detection gaps; excluding
   bibliographies by default needs a question set built for it.
 - #299 S7: in-library citation graph; needs E4 (#83) or S9 (#302).
