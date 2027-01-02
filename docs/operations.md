@@ -613,7 +613,7 @@ otherwise touches Zotero itself.
 
 ## Duplicate Attachment Cleanup
 
-Use this when a dry run's mapping report shows a Zotero item with 2+ linked PDF attachments and
+Use this when a dry run's mapping report shows a Zotero item with 2+ PDF attachments (linked or stored) and
 you suspect some are redundant copies of the same file (a trailing `2`/`3`/`4` in the filename, or
 a copy fetched from a different source). This command only ever considers **byte-identical**
 duplicates (same SHA-256) — near-identical copies re-extracted from a different mirror/OCR pass,
@@ -942,7 +942,7 @@ After the script runs successfully, refresh derived artifacts:
 ```
 
 (Or simply run `convert-new`, which does exactly this dry-run → convert → update-index sequence
-for newly linked verified PDFs in one step.)
+for new verified PDFs, linked or stored, in one step.)
 
 ### Local API write access (Zotero 10)
 
