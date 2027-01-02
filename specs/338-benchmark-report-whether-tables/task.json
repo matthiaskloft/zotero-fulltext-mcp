@@ -1,0 +1,613 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 338,
+  "title": "Benchmark: report whether tables, equations and captions survive chunking",
+  "problem": "The passage benchmark (`benchmarks/retrieval.py` with `--chunking` or `--sweep`) measures search results only. It does not show whether a chunker loses or repeats text, cuts a table or equation apart, or separates a caption from its table or figure. Two chunkers can score alike while one damages the text a reader gets. Passage results per question type are computed, but only the JSON report shows them.",
+  "non_goals": [
+    "Changes in `src/`.",
+    "Real library data: fixtures, tests and docs use invented texts only.",
+    "Thresholds for adopting a chunker.",
+    "Changing how existing report tables print labels, or any existing JSON field."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "Where do the hand-made block labels live?",
+      "kind": "needs_human",
+      "why_it_matters": "It sets the input format of the benchmark.",
+      "options": [
+        "An optional `blocks` list on the records of the `--corpus` file, quoting the text",
+        "A separate label file"
+      ],
+      "recommendation": "An optional `blocks` list on the records of the `--corpus` file, quoting the text",
+      "chosen": "An optional `blocks` list on the records of the `--corpus` file, quoting the text",
+      "source": "issue",
+      "issue_sentence": "the hand-made block labels are an optional `blocks` list on the records of the benchmark's text file, each quoting its text.",
+      "affects": [
+        "corpus record field `blocks`",
+        "AC-13",
+        "AC-14",
+        "AC-15"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "Does whitespace count as covered, duplicated or missing text?",
+      "kind": "needs_human",
+      "why_it_matters": "Chunks are trimmed, so counting whitespace would show losses in every paper.",
+      "options": [
+        "No",
+        "Yes"
+      ],
+      "recommendation": "No",
+      "chosen": "No",
+      "source": "issue",
+      "issue_sentence": "**Whitespace** does not count as covered, duplicated or missing text.",
+      "affects": [
+        "AC-4",
+        "AC-5"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "Of which tables is 'split only between rows' a share?",
+      "kind": "needs_human",
+      "why_it_matters": "It decides whether the shares add up and compare between chunkers.",
+      "options": [
+        "All labelled tables, in three groups: whole, split only between rows, cut inside a row",
+        "Only the tables not kept whole"
+      ],
+      "recommendation": "All labelled tables, in three groups: whole, split only between rows, cut inside a row",
+      "chosen": "All labelled tables, in three groups: whole, split only between rows, cut inside a row",
+      "source": "issue",
+      "issue_sentence": "Each is a share of all labelled tables.",
+      "affects": [
+        "AC-7"
+      ]
+    },
+    {
+      "id": "D-4",
+      "point": "When does a caption count as kept with its table or figure?",
+      "kind": "needs_human",
+      "why_it_matters": "If the whole table were needed, a table longer than a chunk could never count.",
+      "options": [
+        "One chunk holds the full caption and at least one complete table row, or the figure's image reference",
+        "One chunk holds the full caption and the whole table or figure"
+      ],
+      "recommendation": "One chunk holds the full caption and at least one complete table row, or the figure's image reference",
+      "chosen": "One chunk holds the full caption and at least one complete table row, or the figure's image reference",
+      "source": "issue",
+      "issue_sentence": "**Captions** count as kept when one chunk holds the full caption and at least one complete table row, or the figure's image reference.",
+      "affects": [
+        "AC-11",
+        "AC-12"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "In which runs does the integrity report appear?",
+      "kind": "needs_human",
+      "why_it_matters": "It changes the output of existing commands.",
+      "options": [
+        "Every run with `--chunking` or `--sweep`, in Markdown and JSON, but not for `--db`",
+        "Only with a new option",
+        "Also for `--db` indexes"
+      ],
+      "recommendation": "Every run with `--chunking` or `--sweep`, in Markdown and JSON, but not for `--db`",
+      "chosen": "Every run with `--chunking` or `--sweep`, in Markdown and JSON, but not for `--db`",
+      "source": "issue",
+      "issue_sentence": "in every run with `--chunking` or `--sweep`, in Markdown and JSON, but not for `--db`.",
+      "affects": [
+        "AC-1",
+        "AC-2",
+        "AC-16",
+        "AC-17"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "How does a tiny loss stay visible when shares are rounded?",
+      "kind": "needs_human",
+      "why_it_matters": "A rounded share can read 1.000 although text is missing.",
+      "options": [
+        "Show the number of missing characters next to the rounded shares",
+        "Show shares only"
+      ],
+      "recommendation": "Show the number of missing characters next to the rounded shares",
+      "chosen": "Show the number of missing characters next to the rounded shares",
+      "source": "issue",
+      "issue_sentence": "the number of missing characters is shown next to the rounded shares.",
+      "affects": [
+        "AC-4",
+        "AC-16"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "How do the per-paper rows name a paper?",
+      "kind": "needs_human",
+      "why_it_matters": "Reports are pasted into public pull requests.",
+      "options": [
+        "By its position in the text file",
+        "By its key"
+      ],
+      "recommendation": "By its position in the text file",
+      "chosen": "By its position in the text file",
+      "source": "issue",
+      "issue_sentence": "the per-paper rows name a paper by its position in the text file.",
+      "affects": [
+        "AC-4",
+        "AC-16",
+        "AC-23"
+      ]
+    },
+    {
+      "id": "D-8",
+      "point": "Which fields does a `blocks` entry have?",
+      "kind": "needs_human",
+      "why_it_matters": "It is the format people write by hand.",
+      "options": [
+        "A kind and a quote, optionally an occurrence and an id; a caption names its block's id in `for`",
+        "A kind and a quote only"
+      ],
+      "recommendation": "A kind and a quote, optionally an occurrence and an id; a caption names its block's id in `for`",
+      "chosen": "A kind and a quote, optionally an occurrence and an id; a caption names its block's id in `for`",
+      "source": "issue",
+      "issue_sentence": "a `blocks` entry has a kind and a quote, and optionally an occurrence and an id.",
+      "affects": [
+        "corpus record field `blocks`",
+        "AC-15"
+      ]
+    },
+    {
+      "id": "D-9",
+      "point": "Which lines of a table count as rows?",
+      "kind": "needs_human",
+      "why_it_matters": "It decides which cuts count as cutting a row.",
+      "options": [
+        "Every non-blank line except the `| --- |` line",
+        "Every non-blank line"
+      ],
+      "recommendation": "Every non-blank line except the `| --- |` line",
+      "chosen": "Every non-blank line except the `| --- |` line",
+      "source": "issue",
+      "issue_sentence": "every non-blank line of a table counts as a row, except the `| --- |` line.",
+      "affects": [
+        "AC-7",
+        "AC-9",
+        "AC-11"
+      ]
+    },
+    {
+      "id": "D-10",
+      "point": "Where is the report in the JSON output?",
+      "kind": "needs_human",
+      "why_it_matters": "Existing fields must keep their meaning.",
+      "options": [
+        "A top-level `integrity` list with one entry per chunker",
+        "Inside each configuration"
+      ],
+      "recommendation": "A top-level `integrity` list with one entry per chunker",
+      "chosen": "A top-level `integrity` list with one entry per chunker",
+      "source": "issue",
+      "issue_sentence": "the report is a top-level `integrity` list with one entry per chunker.",
+      "affects": [
+        "passage report JSON field `integrity`",
+        "AC-1",
+        "AC-3"
+      ]
+    },
+    {
+      "id": "D-11",
+      "point": "With overlap, is a table split only between rows if one chunk cuts a row that another chunk holds whole?",
+      "kind": "needs_human",
+      "why_it_matters": "It changes the result of every chunker with overlap.",
+      "options": [
+        "Yes: every row must be complete in some chunk",
+        "No: no chunk may cut a row"
+      ],
+      "recommendation": "Yes: every row must be complete in some chunk",
+      "chosen": "Yes: every row must be complete in some chunk",
+      "source": "issue",
+      "issue_sentence": "a table counts as split only between rows if every row is complete in some chunk, even if another chunk cuts that row.",
+      "affects": [
+        "AC-7",
+        "AC-8"
+      ]
+    },
+    {
+      "id": "D-12",
+      "point": "How are question types printed in headings?",
+      "kind": "needs_human",
+      "why_it_matters": "A type is free text, and GitHub could turn it into a mention or formatting.",
+      "options": [
+        "As code",
+        "As written"
+      ],
+      "recommendation": "As code",
+      "chosen": "As code",
+      "source": "issue",
+      "issue_sentence": "**Question types** in headings are printed as code.",
+      "affects": [
+        "passage report Markdown",
+        "AC-19",
+        "AC-20"
+      ]
+    },
+    {
+      "id": "D-13",
+      "point": "The paper-level report (runs without `--chunking`, `--sweep` or `--passages`) already has headings `## Type: <type>` that print the type as written. Should they print it as code too?",
+      "kind": "needs_human",
+      "why_it_matters": "The issue's sentence on headings has no limit, but its other points are only about passage runs. This changes one more report.",
+      "options": [
+        "Yes, in both reports",
+        "No, only in the new per-type headings"
+      ],
+      "recommendation": "Yes, in both reports: it is a one-line use of the same helper, and both are pasted into pull requests.",
+      "affects": [
+        "paper-level report Markdown",
+        "AC-22"
+      ]
+    },
+    {
+      "id": "D-14",
+      "point": "What exactly do the shares and counts per paper mean?",
+      "kind": "needs_human",
+      "why_it_matters": "The issue does not say whether a chunk whose stored offsets or text do not match the paper still counts as covering text and keeping blocks. This changes the reported numbers.",
+      "options": [
+        "Covered: share of the text in at least one chunk; duplicated: share in two or more. A chunk whose offsets do not match counts for neither, and keeps no block",
+        "The same shares, but a chunk whose offsets do not match still counts by its stored offsets"
+      ],
+      "recommendation": "The first option: a chunk that does not hold the text its offsets name should not hide a loss. Such chunks show up in the offsets count either way.",
+      "affects": [
+        "passage report JSON field `integrity`",
+        "AC-4",
+        "AC-5",
+        "AC-6",
+        "AC-25"
+      ]
+    },
+    {
+      "id": "D-15",
+      "point": "Details of the labels that the issue's words imply.",
+      "kind": "decided",
+      "choice": "The kinds are `table`, `equation`, `figure` and `caption`. A figure's quote is its image reference. `for` is required on a caption, not allowed elsewhere, and names a table or figure of the same record. A quote that occurs more than once needs `occurrence`, counted as for evidence quotes. Wrong labels stop every run that reads the file.",
+      "reason": "The issue names these four things and says labels are matched without guessing. Evidence quotes in the question file already follow the same rule.",
+      "affects": [
+        "corpus record field `blocks`",
+        "AC-15"
+      ]
+    },
+    {
+      "id": "D-16",
+      "point": "Which line is the `| --- |` line?",
+      "kind": "decided",
+      "choice": "The table's second non-blank line, if it holds only pipes, hyphens, colons and spaces, with at least one pipe and one hyphen. A later line such as `| - | - |` is a row.",
+      "reason": "That is its place in a Markdown table. A later line of hyphens is usually a row of missing values, which is content.",
+      "affects": [
+        "AC-9"
+      ]
+    },
+    {
+      "id": "D-17",
+      "point": "What does Markdown output show when no question has judged evidence?",
+      "kind": "decided",
+      "choice": "The passage metric sections are left out and the integrity report is printed.",
+      "reason": "Today such a run stops with an error in Markdown, which would break 'in every run' (D-5).",
+      "affects": [
+        "AC-17"
+      ]
+    },
+    {
+      "id": "D-18",
+      "point": "Layout of the new Markdown sections.",
+      "kind": "decided",
+      "choice": "One heading and one table per question type that has judged questions, with a row per configuration and series (each top-k and budget). The integrity report comes last: one table of block results with a row per chunker, then one table of papers per chunker. Shares have 3 decimals; offsets and hashes are shown as the number of matching chunks next to the number of chunks. Chunker names and configuration labels in all these new sections are printed as code, because GitHub can read `:100:` in `sentence:100:0` as an emoji.",
+      "reason": "The issue leaves the format to the spec (its decision 13). One table per type keeps the report short, and counts show how many chunks are wrong.",
+      "affects": [
+        "passage report Markdown",
+        "AC-16",
+        "AC-18",
+        "AC-21"
+      ]
+    },
+    {
+      "id": "D-19",
+      "point": "Which points of the standard for output read by a person apply?",
+      "kind": "decided",
+      "choice": "Renderer named, text from data shown literally, hostile samples. The points on window widths, colour schemes and controls do not apply.",
+      "reason": "`standards/outputs/human_rendered.md`; the output is Markdown text in a terminal or a GitHub comment, not a page of its own.",
+      "affects": [
+        "AC-19",
+        "AC-20",
+        "AC-21"
+      ]
+    },
+    {
+      "id": "D-20",
+      "point": "Where does the code go?",
+      "kind": "decided",
+      "choice": "Private helpers in `benchmarks/chunking.py` (labels) and `benchmarks/passages.py` (calculation and output). The chunks are read from the experimental index that was built, not computed again. Helper names are the implementer's choice.",
+      "reason": "These modules own the corpus file and the passage report, and only the stored chunks show whether offsets and hashes are right.",
+      "affects": [
+        "AC-6"
+      ]
+    }
+  ],
+  "interface": [
+    {
+      "kind": "file_format",
+      "name": "corpus record field `blocks`",
+      "change": "new",
+      "signature": "Optional list on a `--corpus` record. Entry: {\"kind\": \"table\"|\"equation\"|\"figure\"|\"caption\", \"quote\": non-empty str found in the record's text, \"occurrence\"?: int >= 1, \"id\"?: non-empty str unique in the record, \"for\": id of a table or figure of the same record (caption only, required)}. No other fields."
+    },
+    {
+      "kind": "file_format",
+      "name": "passage report JSON field `integrity`",
+      "change": "new",
+      "signature": "[{\"label\": str, \"chunking\": {strategy, target, overlap, unit}, \"papers\": [{\"paper\": int from 1, \"chunks\": int, \"covered\": float|null, \"duplicated\": float|null, \"missing_chars\": int, \"offsets_match\": int, \"hashes_match\": int}], \"tables\": {n, whole, split_between_rows, cut_inside_row, whole_share, split_between_rows_share, cut_inside_row_share}, \"equations\": {n, whole, whole_share}, \"captions\": {n, kept, kept_share}}]. Groups are counts; each *_share is count / n, null if n is 0. All shares, `covered` and `duplicated` included, have 3 decimals."
+    },
+    {
+      "kind": "other",
+      "name": "passage report Markdown",
+      "change": "changed",
+      "signature": "Adds `## Passage metrics by type: <type as code>` with one table per type, and a last section `## Chunk integrity` (only with --chunking or --sweep) with the block table and one paper table per chunker."
+    },
+    {
+      "kind": "other",
+      "name": "paper-level report Markdown",
+      "change": "changed",
+      "signature": "`## Type: <type as code>` instead of `## Type: <type>`; the rest is unchanged."
+    }
+  ],
+  "outputs": [
+    {
+      "name": "benchmark report",
+      "consumed_by": [
+        "human_rendered"
+      ],
+      "detail": "Standard output of `benchmarks/retrieval.py`: Markdown read in a terminal or pasted into a GitHub pull request (GitHub's Markdown), or JSON with `--json`."
+    },
+    {
+      "name": "label errors",
+      "consumed_by": [
+        "human_rendered"
+      ],
+      "detail": "One-line message in the terminal when a `blocks` entry is wrong."
+    }
+  ],
+  "change_level": {
+    "rung": 3,
+    "justification": "Checking labels, comparing chunks with blocks and printing types as code need new private helpers in existing benchmark modules; changing function bodies alone would mix these jobs into the loader and the renderer. No module, dependency or public function is added."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "With `--chunking` or `--sweep`, the JSON report has a top-level `integrity` list in the interface's format, with exactly one entry per distinct chunker in the order the chunkers are built, also when `--expand` has several values, a chunker is given twice, or `--db` is given as well.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-2",
+      "statement": "A run with `--db` and without `--chunking` or `--sweep`, with or without `--passages`, has no `integrity` field in JSON and no `Chunk integrity` section in Markdown.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-3",
+      "statement": "Apart from `integrity`, the JSON report of a `--chunking` run has the same top-level, configuration and `build` fields as before, and adding `blocks` to a corpus does not change `corpus_sha256`.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-4",
+      "statement": "For small invented texts with expected values worked out by hand, each paper's row has the right `paper` position in the corpus file and the right values for chunks without overlap, with overlap and with a gap. Of the paper's non-whitespace characters, `covered` is the share in at least one chunk, `duplicated` the share in two or more chunks, and `missing_chars` the number in no chunk. One missing character in a text long enough that `covered` rounds to 1.0 still gives `missing_chars` 1.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-5",
+      "statement": "Whitespace (every character for which `str.isspace()` is true) that lies between chunks or inside an overlap changes none of `covered`, `duplicated` and `missing_chars`.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-6",
+      "statement": "`offsets_match` counts the stored chunks whose offsets lie inside the paper's text and whose stored text equals that slice; `hashes_match` counts those whose offsets lie inside the text and whose stored hash equals the hash of that slice. Both equal `chunks` for an untouched index, and each drops for an index whose stored offsets, text or hash the test altered.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-7",
+      "statement": "Every labelled table is counted in exactly one group: `whole` if one chunk holds all of it, else `split_between_rows` if every row is complete in some chunk, else `cut_inside_row`. The three counts add up to `n`, and each share is a share of `n`.",
+      "verified_by": "test",
+      "output": "benchmark report",
+      "check_with_example": "One invented table chunked three ways, so that it is whole, split between rows and cut inside a row; print the chunks and the table counts."
+    },
+    {
+      "id": "AC-8",
+      "statement": "A table with one row cut by one chunk but complete in an overlapping chunk, and all other rows complete in some chunk, counts as `split_between_rows`.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-9",
+      "statement": "A cut inside the `| --- |` line (D-16) does not make a table `cut_inside_row`, while a cut inside a later row `| - | - |` does.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-10",
+      "statement": "A labelled equation counts as `whole` only if one chunk holds all of it; the count and its share of all labelled equations are reported.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-11",
+      "statement": "A table's caption counts as `kept` if one chunk holds the full caption and at least one complete row of its table, also when the table itself is split. It does not count if the caption is cut, or if its chunk holds only the `| --- |` line or part of a row.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-12",
+      "statement": "A figure's caption counts as `kept` only if one chunk holds the full caption and the figure's full image reference.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-13",
+      "statement": "Blocks come only from the labels: a text with an unlabelled Markdown table reports 0 tables, and a labelled table without leading pipes, which the structural chunker does not treat as a table, is counted.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-14",
+      "statement": "A committed corpus of invented texts has hand-written `blocks` for at least two tables, an equation, a figure, a table caption and a figure caption. A test runs the command on it with at least two chunkers and compares the block counts with expected numbers written by hand.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-15",
+      "statement": "Each wrong label ends the run with a one-line error that gives the record's and block's position, what is wrong and what is allowed or how to fix it, and repeats no quote, id or key from the file. Cases: `blocks` not a list, entry not an object, unknown field, unknown kind, empty or missing quote, quote not found, repeated quote without `occurrence`, `occurrence` invalid or too high, empty or duplicate id, caption without `for`, `for` on another kind, `for` naming no table or figure of the record.",
+      "verified_by": "test",
+      "output": "label errors",
+      "check_with_example": "The messages for an unknown kind, a repeated quote without `occurrence`, and a caption whose `for` names an equation."
+    },
+    {
+      "id": "AC-16",
+      "statement": "With `--chunking` or `--sweep`, the Markdown report ends with `## Chunk integrity`. A reader sees one table with a row per chunker giving the number of labelled tables, equations and captions and, for each group, its count and share. Below it is one table per chunker with a row per paper: position, chunks, covered, duplicated, missing characters, matching offsets and matching hashes. All numbers equal the JSON report's, and a share without a value is shown as `-`.",
+      "verified_by": "test",
+      "output": "benchmark report",
+      "check_with_example": "The full `## Chunk integrity` section for the committed labelled corpus with two chunkers, one of them cutting a table."
+    },
+    {
+      "id": "AC-17",
+      "statement": "A Markdown run with `--chunking` whose questions have no judged evidence finishes without an error, prints the integrity report and leaves out the passage metric sections.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-18",
+      "statement": "The Markdown report of every passage run with judged questions has, for each question type with judged questions, a heading and a table with a row per scored configuration and series (each top-k and each budget). It has the same metric columns as the overall passage tables, and the values equal `by_type` in the JSON report. The configuration label is printed as code by the rules of AC-19, with a pipe written as `\\|`, so a `--label` such as `a|b` stays in one cell.",
+      "verified_by": "test",
+      "output": "benchmark report",
+      "check_with_example": "The per-type sections for two question types with one top-k value and one budget."
+    },
+    {
+      "id": "AC-19",
+      "statement": "Each per-type heading is a single line with the type as one Markdown code span: runs of whitespace, line breaks included, become one space, and the span's backtick fence is longer than any backtick run in the type. Tested with `<b>a</b> & \\*b*`, `@no--such--user`, `www.example.com`, `$(ls)`, a type with backticks inside and at both ends, one with a second line starting with `# `, a 500-letter word and `Größe`.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-20",
+      "statement": "In GitHub's Markdown, the headings for the types of AC-19 show the type literally as code: no mention, link, bold text or extra heading appears.",
+      "verified_by": "review",
+      "output": "benchmark report",
+      "needs": [
+        {
+          "kind": "maintainer",
+          "detail": "Look once at the example's output as GitHub renders it in a comment; no available tool renders GitHub's Markdown."
+        }
+      ],
+      "check_with_example": "The per-type headings for the types listed in AC-19."
+    },
+    {
+      "id": "AC-21",
+      "statement": "In GitHub's Markdown, the integrity section and the per-type sections show as tables, and the chunker name `sentence:100:0` is shown literally in both, without an emoji.",
+      "verified_by": "review",
+      "output": "benchmark report",
+      "needs": [
+        {
+          "kind": "maintainer",
+          "detail": "Look once at the example's output as GitHub renders it in a comment; no available tool renders GitHub's Markdown."
+        }
+      ],
+      "check_with_example": "The integrity section and one per-type section for the chunkers `sentence:100:0` and `chars:100:10`."
+    },
+    {
+      "id": "AC-22",
+      "statement": "The paper-level Markdown report prints the type in its `## Type:` headings as code by the same rules as AC-19.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-23",
+      "statement": "For the committed labelled corpus, neither the Markdown nor the JSON report contains any attachment key, citation key, title, block quote, block id or the folder of the experimental indexes.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    },
+    {
+      "id": "AC-24",
+      "statement": "`docs/search-quality.md` explains the `blocks` fields with an invented example, every value of the integrity report, when it appears, and the per-type tables, and matches the behaviour above.",
+      "verified_by": "review"
+    },
+    {
+      "id": "AC-25",
+      "statement": "A chunk that `offsets_match` does not count is left out of all other results except `chunks` and `hashes_match`. In an index without overlap where the test altered the stored offsets or text of the one chunk that holds a labelled table, `covered` drops, `missing_chars` equals the number of non-whitespace characters only that chunk held, and the table counts as `cut_inside_row` instead of `whole`. If only the stored hash is altered, these values do not change.",
+      "verified_by": "test",
+      "output": "benchmark report"
+    }
+  ],
+  "edge_cases": [
+    "A paper with empty or whitespace-only text: 0 chunks, `covered` and `duplicated` null, `missing_chars` 0.",
+    "A corpus without any `blocks`: counts are 0 and shares null, and the paper rows are still reported.",
+    "A quote with whitespace at its ends, or Windows line ends in a table: whitespace at the ends of a block or row is not needed for it to be complete.",
+    "A table with a single row: whole or cut inside a row, unless only its `| --- |` line is cut off.",
+    "A caption listed before its table, and two captions for the same table.",
+    "A JSONL corpus with blank lines: positions count records, as in the existing error messages.",
+    "Only `--channel semantic`, which is unavailable: the integrity report is still printed.",
+    "A question type without judged questions gets no per-type table."
+  ],
+  "affected_files": [
+    {
+      "path": "benchmarks/chunking.py",
+      "change": "modified"
+    },
+    {
+      "path": "benchmarks/passages.py",
+      "change": "modified"
+    },
+    {
+      "path": "benchmarks/retrieval.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_chunk_integrity.py",
+      "change": "new"
+    },
+    {
+      "path": "tests/fixtures/retrieval/synthetic_integrity_corpus.json",
+      "change": "new"
+    },
+    {
+      "path": "tests/test_passage_benchmark.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_retrieval_benchmark.py",
+      "change": "modified"
+    },
+    {
+      "path": "docs/search-quality.md",
+      "change": "modified"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "med",
+    "reason": "The benchmark is a read-only development tool and no stored user data changes, but a wrong share would be hard to notice and could lead to choosing a worse chunker."
+  },
+  "size": "M",
+  "docs_to_update": [
+    "docs/search-quality.md",
+    "CHANGELOG.md"
+  ]
+}

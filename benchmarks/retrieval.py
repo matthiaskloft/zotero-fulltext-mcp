@@ -372,11 +372,13 @@ def _rank(value: object) -> str:
 
 
 def render_markdown(report: dict, ks: list[int]) -> str:
+    from passages import _code_span
+
     configs = report["configurations"]
     out = ["## Overall", ""]
     out += _table([(c["label"], c["mode"], c["overall"], len(c["not_in_index"])) for c in configs], ks)
     for t in sorted({t for c in configs for t in c["by_type"]}):
-        out += ["", f"## Type: {t}", ""]
+        out += ["", f"## Type: {_code_span(t)}", ""]
         out += _table([(c["label"], c["mode"], c["by_type"][t], None) for c in configs], ks)
     for c in configs:
         if c["not_in_index"]:
@@ -571,6 +573,7 @@ def run_passage_mode(args, questions: list[Question], ks: list[int], modes: list
     labels = _labels(args.label, len(args.db or []))
     retrievers: list = []
     builds: dict[str, dict] = {}
+    integrity: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="s1a-experiments-") as scratch:
         root = args.experiment_dir or Path(scratch)
         try:
@@ -581,14 +584,18 @@ def run_passage_mode(args, questions: list[Question], ks: list[int], modes: list
             for spec in specs:
                 name = f"{spec.strategy}-{spec.target}-{spec.overlap}{chunking.EXPERIMENT_SUFFIX}"
                 summary = chunking.build_experiment_index(docs, spec, tokenizer, root / name)
+                integrity.append(passages._chunk_integrity(summary, docs))
                 for expand in expansions:
                     retriever = passages.ExperimentRetriever(summary, expand)
                     builds[retriever.name] = summary.to_dict()
                     retrievers.append(retriever)
-            return build_passage_report(
+            report = build_passage_report(
                 questions, retrievers=retrievers, builds=builds, channels=channels, modes=modes,
                 ks=ks, budgets=budgets, docs=docs, tokenizer=tokenizer,
             )
+            if specs:
+                report["integrity"] = integrity
+            return report
         finally:
             for retriever in retrievers:
                 getattr(retriever, "close", lambda: None)()

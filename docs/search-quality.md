@@ -13,7 +13,9 @@ Each question has a query and the papers that should be found. The script runs t
 - **recall@k** for a question is the share of its expected papers found in the top k (defaults
   5, 10, 20). Reported as the mean over questions.
 - **MRR** is the mean of 1 / rank of the first expected paper found, 0 when none is found.
-- Both are reported overall and per question `type`, with the number of questions `n`.
+- Both are reported overall and per question `type`, with the number of questions `n`. Markdown
+  headings print the type as code, so that it shows as written (line breaks and repeated spaces
+  become one space).
 - A **configuration** is one index (`--db`) crossed with one search mode (`--mode`). The first
   configuration is the baseline; every other one lists the questions whose outcome changed
   against it, split into *improved*, *regressed* and *mixed*. A question changed when the rank of
@@ -149,6 +151,35 @@ it outside the repository). `expected` may then be omitted; it defaults to the p
 a JSON list of records with `zotero_attachment_key`, `citation_key` and `text`. It is needed for
 quotes, for locator validation and for building experimental indexes. It is read-only.
 
+### Block labels
+
+To see whether a chunker keeps tables, equations and captions together, label them by hand in an
+optional `blocks` list on a `--corpus` record. Keep a labelled corpus of your own papers outside
+the repository.
+
+```json
+{"zotero_attachment_key": "...", "citation_key": "...",
+ "text": "Table 1. Invented heights.\n\n| gauge | height |\n| --- | --- |\n| north | 12 |\n\n![chart](chart.png)\n\nFigure 1. Invented chart.\n\n$$h = 12$$",
+ "blocks": [
+   {"kind": "table", "id": "t1", "quote": "| gauge | height |\n| --- | --- |\n| north | 12 |"},
+   {"kind": "caption", "for": "t1", "quote": "Table 1. Invented heights."},
+   {"kind": "figure", "id": "f1", "quote": "![chart](chart.png)"},
+   {"kind": "caption", "for": "f1", "quote": "Figure 1. Invented chart."},
+   {"kind": "equation", "quote": "$$h = 12$$", "occurrence": 1}
+ ]}
+```
+
+- `kind`: `table`, `equation`, `figure` or `caption`. A figure's quote is its image reference.
+- `quote`: the block's text, copied exactly from the record's `text`. Add `"occurrence": n` (from 1)
+  when it occurs more than once.
+- `id`: optional name, unique within the record.
+- `for`: required on a caption and allowed nowhere else; the `id` of a table or figure of the same
+  record. A record may list a caption before its table, and several captions for one table.
+
+No other fields are allowed. A wrong label stops every run that reads the file, with the position
+of the record and block and no text from the file. Only labelled blocks count: the text is not
+searched for tables or equations. Labels do not change `corpus_sha256`.
+
 ### Experimental indexes
 
 `--chunking strategy:target[:overlap]` (repeatable) builds one scratch index per spec from
@@ -190,6 +221,12 @@ default 500,1000,2000):
   result's hash; locators are only checked when `--corpus` provides the text);
 - **trap**, **qual**, mean returned **tokens** and **hits**.
 
+**Per question type.** After the overall tables, Markdown output has one
+`Passage metrics by type` section per question type with judged questions: a table with one row
+per scored configuration (label, channel, mode) and series (each top-k and each budget), with the
+same metrics as the overall tables. When no question has judged evidence, the passage metric
+sections and paired comparisons are left out.
+
 A budget counts the returned text plus any ancestor or expansion text (`--expand 1` returns each
 hit with its neighbouring chunks as extra locators and charges their tokens). It stops at the first
 passage that does not fit; a result is never cut to size, so a chunk larger than the budget
@@ -203,6 +240,41 @@ interval over questions (fixed seed, 2000 resamples), wins, losses, and the ids 
 questions. An interval that includes zero is no evidence of a gain; inspect the listed regressions
 (exact identifiers, equations, tables, missing qualifiers) before promoting any default, and base
 the decision on the `heldout` split.
+
+### Chunk integrity
+
+Every run with `--chunking` or `--sweep` also reports what each chunker does to the text, read from
+the chunks stored in its experimental index. It is the last Markdown section, `Chunk integrity`,
+and the top-level `integrity` list in JSON, with one entry (`label`, `chunking`, `papers`,
+`tables`, `equations`, `captions`) per distinct chunker. A run that only scores `--db` indexes has
+neither.
+
+One row or object per paper, which is named only by its position in the corpus file (from 1):
+
+- `chunks`: the number of stored chunks;
+- `covered` / `duplicated`: share of the paper's non-whitespace characters in at least one chunk /
+  in two or more chunks (no value, `-` or `null`, for a paper without such characters);
+- `missing_chars`: non-whitespace characters in no chunk. It stays visible when `covered` rounds
+  to 1.000;
+- `offsets_match`: chunks whose offsets lie inside the text and whose stored text is that slice;
+- `hashes_match`: chunks whose offsets lie inside the text and whose stored hash is that slice's.
+
+A chunk that `offsets_match` does not count is left out of coverage, duplication, missing
+characters and all block results; it still counts in `chunks` and, if its hash fits, in
+`hashes_match`.
+
+Block results per chunker, over all papers. Each share is `count / n`, without a value when `n` is
+0. Whitespace at the ends of a block or row need not be in the chunk.
+
+- `tables`: every labelled table is in exactly one group. `whole`: one chunk holds all of it.
+  `split_between_rows`: not whole, but every row is complete in some chunk (with overlap, even if
+  another chunk cuts that row). `cut_inside_row`: the rest. Every non-blank line is a row, except
+  the `| --- |` line in second place.
+- `equations`: `whole` when one chunk holds all of it.
+- `captions`: `kept` when one chunk holds the full caption and, for a table, at least one complete
+  row of it, or, for a figure, its full image reference.
+
+There are no thresholds for adopting a chunker.
 
 ### Channels
 
