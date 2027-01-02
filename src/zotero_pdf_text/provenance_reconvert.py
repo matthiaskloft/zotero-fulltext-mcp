@@ -370,8 +370,8 @@ def reconversion_bucket(
     if not current_source:
         return (
             BUCKET_IDENTITY_UNCERTAIN,
-            "Zotero's current path for this attachment does not resolve to a linked file (for "
-            "example a stored `storage:` attachment), so nothing confirms it is still the indexed PDF.",
+            "Zotero's current path for this attachment does not resolve to a file (for example a "
+            "stored attachment of a group library), so nothing confirms it is still the indexed PDF.",
             None,
         )
     if not same_path(current_source, indexed_source):
@@ -658,11 +658,11 @@ def read_inventory(config: ProjectConfig) -> dict[str, AttachmentRecord]:
 
 
 def current_source_path(record: AttachmentRecord | None, config: ProjectConfig) -> str:
-    return inventory_source_path(record, config.linked_attachments) if record is not None else ""
+    return inventory_source_path(record, config) if record is not None else ""
 
 
 def zotero_change(row: PlannedRecord, record: AttachmentRecord | None, config: ProjectConfig) -> RowOutcome | None:
-    """Why Zotero no longer confirms this row's attachment, parent and linked PDF, or None.
+    """Why Zotero no longer confirms this row's attachment, parent and PDF, or None.
 
     Shared with ``index_repair``, whose rows carry the same three fields.
     """
@@ -673,9 +673,9 @@ def zotero_change(row: PlannedRecord, record: AttachmentRecord | None, config: P
         return RowOutcome(key, OUTCOME_ZOTERO_CHANGED, "Zotero now files this attachment under a different parent item.")
     current = current_source_path(record, config)
     if not current:
-        return RowOutcome(key, OUTCOME_ZOTERO_CHANGED, "Zotero's current path for this attachment no longer resolves to a linked file.")
+        return RowOutcome(key, OUTCOME_ZOTERO_CHANGED, "Zotero's current path for this attachment no longer resolves to a file.")
     if not same_path(current, row.source_path):
-        return RowOutcome(key, OUTCOME_ZOTERO_CHANGED, "Zotero now links this attachment to a different PDF.")
+        return RowOutcome(key, OUTCOME_ZOTERO_CHANGED, "Zotero now points this attachment at a different PDF.")
     return None
 
 

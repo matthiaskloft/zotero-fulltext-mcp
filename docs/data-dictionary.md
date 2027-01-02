@@ -179,24 +179,35 @@ the timed-out attempt started (empty in records written before this field existe
 ### Link Report
 
 `dry-run` writes `link_report.csv` and `link_report.jsonl` next to `mapping_report.*`. They list
-Zotero PDF attachment links that point at no file on this machine. Every `mapping_report` row
+Zotero PDF attachments whose path leads to no usable file on this machine. Every `mapping_report` row
 stands for a file on disk, and several commands act on any row with an attachment key, so these
-rows are kept out of it; `mapping_report` is unchanged. Both files are written on every run, the
+rows are kept out of it. Both files are written on every run, the
 CSV with its header even when empty. `summary.md` counts them under "Link Problems".
 
-A link is reported only when all of these hold:
+A linked attachment is reported only when all of these hold:
 - the attachment is a PDF, by content type or file extension;
 - it was not matched to a file by any mapping method, including `basename_fallback` and the
   filename-metadata candidate. This includes a record that matched a file but lost that file's
   mapping row to another record;
-- its stored path is an `attachments:` path or an absolute path.
+- its path is an `attachments:` path or an absolute path.
 
-`storage:` paths, linked URLs, empty paths and EPUB links are out of scope. Trashed items are
-excluded, as in the mapping report.
+A stored (`storage:`) PDF attachment of the personal library is reported when its own file cannot
+be used, even if a same-named file in the linked folder was matched to it by name.
+
+Stored attachments of group libraries, linked URLs, empty paths and EPUB links are out of scope.
+Trashed items are excluded, as in the mapping report. `summary.md` gives the number of stored PDFs
+not used because they are in group libraries (a database that does not record the library type
+counts them there too).
 
 - `classification`:
   - `missing_link`: an `attachments:` path, or an absolute path inside `linked_attachments`, with
-    no file at the resolved location.
+    no file at the resolved location. Without `linked_attachments` in the config, every
+    `attachments:` path is `missing_link`.
+  - `stored_file_missing`: no file at `<zotero_data_directory>/storage/<attachment key>/<file name>`,
+    for example because Zotero has not downloaded it.
+  - `stored_path_invalid`: the stored path is not a single file name (it contains `/` or `\`, is
+    `.`, `..` or empty, or starts with a drive letter), or the attachment key is not a single
+    folder name. It is never looked up.
   - `foreign_path`: an absolute path outside `linked_attachments` with no file there, or any
     absolute path written for the other OS family (a POSIX path on Windows, a drive-letter path on
     macOS/Linux), which is never looked up. A network path (`\\host\share\...` or
@@ -206,21 +217,33 @@ excluded, as in the mapping report.
 
   A readable absolute path outside `linked_attachments` is not a link problem; it is mapped as a
   normal source, unless it is a network path.
-- `path_kind`: `attachments_relative`, `windows_absolute` (drive-letter or UNC network path) or
-  `posix_absolute`, decided from the stored string alone.
+- `path_kind`: `attachments_relative`, `windows_absolute` (drive-letter or UNC network path),
+  `posix_absolute` or `stored`, decided from the stored string alone.
 - `link_basename`: the file name in the stored path, parsed with that path's own syntax, so a
-  Windows path gives the right name on macOS/Linux too.
+  Windows path gives the right name on macOS/Linux too. For `stored` paths it is the stored file
+  name, or the last path component of an unusable path.
 - `zotero_attachment_key`, `zotero_parent_key`, `link_mode`, `item_type`, `title`, `year`, `doi`,
   `citation_key`: from the Zotero record.
 - `zotero_path`: the stored path, unchanged. It can contain another machine's user name. That is
   fine in this local report, but anything that exposes these rows over MCP must not pass the path
   through (#134 WP1).
 
+### Stored PDFs In The Mapping Report
+
+A stored PDF of the personal library has a `mapping_report` row with `mapping_method`
+`zotero_storage_path` and the file's location under `<zotero_data_directory>/storage` as
+`source_path`. It passes the same identity check as a linked PDF. While an attachment's own stored
+file exists, no other file is matched to that attachment, and that file is not matched by name to
+another attachment. Without its own file (missing or unusable path), a same-named file in the
+linked folder can still be matched with `basename_fallback`. The storage folder itself is never
+walked.
+
 ### Broken Report
 
 `dry-run` writes `broken_report.csv` and `broken_report.jsonl` next to `mapping_report.*`, on
 every run, the CSV with its header even when empty. They list files the walk of
-`linked_attachments` found (plus readable or unreadable absolute-path sources outside it) that
+`linked_attachments` found (plus readable or unreadable absolute-path sources outside it, and
+stored PDFs that attachment records name) that
 cannot serve as a paper, whether or not a Zotero record links them. `summary.md` counts them under
 "Broken Files". A file's mapping row, if it has one, stays in `mapping_report`.
 
@@ -285,7 +308,9 @@ renamed, or deleted outside Zotero's own management). These are the only items a
 plausibly belong to. Path resolution for the stale-attachment check mirrors `mapper.py`'s own
 attachment-path convention exactly (shared via `identity.resolve_attachment_paths`): Zotero's
 `attachments:`-relative paths resolve against `config.linked_attachments`, and both Windows
-drive-letter and POSIX absolute paths are recognized regardless of the OS this tool runs on.
+drive-letter and POSIX absolute paths are recognized regardless of the OS this tool runs on. A
+stored (`storage:`) attachment counts as working even when its file is missing, so an item waiting
+for a download is not offered an orphan PDF.
 
 Only `high`-confidence pairings are reported -- `classify_identity`'s own `verified` status (a DOI
 exact match, or a strong title match corroborated by an author/year hit). A fuzzy title-match score

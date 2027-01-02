@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import errno
 import hashlib
 import json
 import logging
 import os
 import re
+import stat
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
@@ -15,6 +17,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from . import install_secret
 from .config import ProjectConfig
 from .identity import (
+    STORAGE_PREFIX,
     classify_identity,
     is_network_path,
     is_within,
@@ -22,6 +25,7 @@ from .identity import (
     normalize_text,
     resolve_attachment_paths,
     safe_folder_id,
+    stored_file_name,
 )
 from .layout import RUN_INFO_FILENAME, new_run_dir
 from .pdf_probe import PdfProbeUnavailableError, extract_early_text
@@ -88,13 +92,13 @@ class MappingRow:
     error: str
 
 
-LINK_CLASSIFICATIONS = ("missing_link", "foreign_path")
+LINK_CLASSIFICATIONS = ("missing_link", "foreign_path", "stored_file_missing", "stored_path_invalid")
 UNC_PREFIX = "\\\\"  # a Windows network path: \\server\share\...
 
 
 @dataclass
 class LinkRow:
-    """A Zotero PDF link that points at no file on this machine.
+    """A Zotero PDF attachment whose path leads to no usable file on this machine.
 
     Kept out of ``mapping_report``: every row there stands for a file on disk, and several readers
     of that report act on any row with an attachment key.
@@ -146,16 +150,18 @@ def run_dry_run(config: ProjectConfig) -> Path:
     _write_run_info(run_dir, host, completed=False)
     with _run_log(run_dir / "run.log"):
         logger.info("Starting dry-run mapper")
-        logger.info("Linked attachments: %s", config.linked_attachments)
+        linked = config.linked_attachments
+        logger.info("Linked attachments: %s", linked if linked is not None else "not configured")
 
         db_snapshot = snapshot_database(config.zotero_sqlite, run_dir)
         records = load_attachment_records(db_snapshot)
         unreadable: dict[Path, str] = {}
-        pdf_sources = _list_sources(config.linked_attachments, ".pdf", unreadable)
-        pdf_sources = _add_absolute_record_sources(
-            pdf_sources, records, ".pdf", unreadable, linked_root=config.linked_attachments
+        pdf_sources = _list_sources(linked, ".pdf", unreadable) if linked is not None else []
+        pdf_sources = _add_absolute_record_sources(pdf_sources, records, ".pdf", unreadable, linked_root=linked)
+        pdf_sources = _add_stored_record_sources(
+            pdf_sources, records, unreadable, data_directory=config.zotero_data_directory
         )
-        epub_sources = _list_sources(config.linked_attachments, ".epub", unreadable)
+        epub_sources = _list_sources(linked, ".epub", unreadable) if linked is not None else []
         logger.info("Found %s PDFs and %s EPUBs", len(pdf_sources), len(epub_sources))
 
         rows = build_mapping_rows(config, records, pdf_sources, epub_sources)
@@ -205,12 +211,18 @@ def build_mapping_rows(
     epub_sources: list[SourceFile],
 ) -> list[MappingRow]:
     candidates_by_source = _candidates_by_source(config, records, pdf_sources)
+    # An attachment whose own stored file is there has its PDF: no other file is suggested for it.
+    suggestible = [
+        record
+        for record in records
+        if not _is_unused_stored(record) and _own_stored_file(record, config.zotero_data_directory) is None
+    ]
 
     rows: list[MappingRow] = []
     for source in sorted(pdf_sources, key=lambda item: item.path.name.casefold()):
         candidates = candidates_by_source.get(source.path, [])
         if not candidates:
-            metadata_candidates = _metadata_candidates(source, records)
+            metadata_candidates = _metadata_candidates(source, suggestible)
             if metadata_candidates:
                 record, score, count = metadata_candidates
                 rows.append(_metadata_candidate_row(source, record, score, count, config))
@@ -232,13 +244,24 @@ def _candidates_by_source(
     pdf_sources: list[SourceFile],
 ) -> dict[Path, list[tuple[AttachmentRecord, str]]]:
     source_by_norm = {_norm_path(source.path): source for source in pdf_sources}
+    own_files = {record.attachment_key: _own_stored_file(record, config.zotero_data_directory) for record in records}
+    # A stored file belongs to its attachment, so it is never another record's match by name.
+    owned = {_norm_path(path) for path in own_files.values() if path is not None}
     basename_index: dict[str, list[SourceFile]] = {}
     for source in pdf_sources:
-        basename_index.setdefault(source.path.name.casefold(), []).append(source)
+        if _norm_path(source.path) not in owned:
+            basename_index.setdefault(source.path.name.casefold(), []).append(source)
 
     candidates_by_source: dict[Path, list[tuple[AttachmentRecord, str]]] = {}
     for record in records:
-        if not _is_pdf_record(record):
+        if not _is_pdf_record(record) or _is_unused_stored(record):
+            continue
+        own = own_files[record.attachment_key]
+        if own is not None:
+            # No fallback even when the file could not be read: the broken report names it.
+            own_source = source_by_norm.get(_norm_path(own))
+            if own_source is not None:
+                candidates_by_source.setdefault(own_source.path, []).append((record, "zotero_storage_path"))
             continue
         for path, method in _candidate_paths(record, config.linked_attachments):
             matched_source = source_by_norm.get(_norm_path(path))
@@ -259,14 +282,18 @@ def build_link_rows(
     mapping_rows: list[MappingRow],
     pdf_sources: list[SourceFile] | None = None,
 ) -> list[LinkRow]:
-    """Report PDF links that resolve to no file and were not matched to a file by any method.
+    """Report PDF attachments whose stored path leads to no usable file.
 
     ``missing_link``: an ``attachments:`` path, or an absolute path inside ``linked_attachments``,
     with no file behind it. ``foreign_path``: an absolute path outside ``linked_attachments`` with
     no file behind it, including any path written for the other OS family, which is never looked
-    up. A readable absolute path outside the root is a normal source and maps as before. Records
-    matched by basename or filename metadata are not reported. ``storage:`` paths, linked URLs,
-    empty paths and EPUB links are out of scope.
+    up. A readable absolute path outside the root is a normal source and maps as before. Linked
+    records matched by basename or filename metadata are not reported.
+
+    ``stored_file_missing``: a personal-library ``storage:`` path with no file in Zotero's storage
+    folder. ``stored_path_invalid``: one that is not a single file name and so is never looked up.
+    Both are reported even when a file in the linked folder was matched by name. Group-library
+    ``storage:`` paths, linked URLs, empty paths and EPUB links are out of scope.
     """
     # Every record matched to a file, not only the one that won its mapping row: several records
     # can match the same source, and the others are not dead links either.
@@ -275,13 +302,18 @@ def build_link_rows(
         matched.update(record.attachment_key for record, _ in candidates)
     link_rows: list[LinkRow] = []
     for record in records:
-        if not _is_pdf_record(record) or record.attachment_key in matched:
+        if not _is_pdf_record(record):
             continue
         zotero_path = record.zotero_path or ""
-        kind = link_path_kind(zotero_path)
-        if kind is None:
-            continue
-        classification = _link_problem(zotero_path, kind, config.linked_attachments)
+        if zotero_path.startswith(STORAGE_PREFIX):
+            kind = "stored"
+            classification = _stored_problem(record, config.zotero_data_directory)
+        else:
+            linked_kind = link_path_kind(zotero_path)
+            if linked_kind is None or record.attachment_key in matched:
+                continue
+            kind = linked_kind
+            classification = _link_problem(zotero_path, kind, config.linked_attachments)
         if classification is None:
             continue
         link_rows.append(
@@ -317,12 +349,63 @@ def link_path_kind(zotero_path: str) -> str | None:
 _NATIVE_ABSOLUTE_KIND = "windows_absolute" if os.name == "nt" else "posix_absolute"
 
 
-def _link_problem(zotero_path: str, kind: str, linked_root: Path) -> str | None:
+def _is_unused_stored(record: AttachmentRecord) -> bool:
+    """A stored attachment outside the personal library: never looked up or matched to a file."""
+    return (record.zotero_path or "").startswith(STORAGE_PREFIX) and record.library_type != "user"
+
+
+def _file_present(path: Path) -> bool:
+    """Whether a file is at `path`; one that cannot be examined counts as present, not missing."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except ValueError:  # a NUL character in the stored name
+        return False
+    except OSError as exc:
+        # ENAMETOOLONG and EINVAL: no file can have this name on this filesystem.
+        return exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG, errno.EINVAL)
+
+
+def _own_stored_file(record: AttachmentRecord, data_directory: Path) -> Path | None:
+    """The personal stored attachment's own file, if it is there."""
+    if not (record.zotero_path or "").startswith(STORAGE_PREFIX):
+        return None
+    for path, _method in _candidate_paths(record, None, data_directory):
+        if _file_present(path):
+            return path
+    return None
+
+
+def _stored_problem(record: AttachmentRecord, data_directory: Path) -> str | None:
+    if _is_unused_stored(record):
+        return None
+    if stored_file_name(record.zotero_path or "", record.attachment_key) is None:
+        return "stored_path_invalid"
+    return None if _own_stored_file(record, data_directory) else "stored_file_missing"
+
+
+def count_pdf_attachments(records: list[AttachmentRecord], data_directory: Path) -> dict[str, int]:
+    """Count PDF attachments as linked or stored, and the stored ones that cannot be used.
+
+    ``stored_missing`` covers the personal library only: group files are never looked up.
+    """
+    pdfs = [record for record in records if _is_pdf_record(record)]
+    stored = [record for record in pdfs if (record.zotero_path or "").startswith(STORAGE_PREFIX)]
+    return {
+        "linked": sum(link_path_kind(record.zotero_path or "") is not None for record in pdfs),
+        "stored": len(stored),
+        "stored_missing": sum(_stored_problem(record, data_directory) == "stored_file_missing" for record in stored),
+        "stored_group": sum(_is_unused_stored(record) for record in stored),
+    }
+
+
+def _link_problem(zotero_path: str, kind: str, linked_root: Path | None) -> str | None:
     if kind not in {"attachments_relative", _NATIVE_ABSOLUTE_KIND}:
         # Written on the other OS family: on Windows a POSIX path would resolve against the
         # current drive, and on POSIX a drive-letter path is a relative filename.
         return "foreign_path"
     if kind == "attachments_relative":
+        if linked_root is None:
+            return "missing_link"
         resolved = resolve_attachment_paths(zotero_path, linked_root)
         if not resolved:
             # Joined onto the root it names a network path outside it, which is never looked up.
@@ -330,7 +413,7 @@ def _link_problem(zotero_path: str, kind: str, linked_root: Path) -> str | None:
         path = resolved[0]
     else:
         path = Path(zotero_path)
-        if is_network_path(zotero_path) and not is_within(path, linked_root):
+        if is_network_path(zotero_path) and (linked_root is None or not is_within(path, linked_root)):
             # Looking it up would connect to the host it names (see identity.is_network_path).
             return "foreign_path"
     try:
@@ -338,13 +421,16 @@ def _link_problem(zotero_path: str, kind: str, linked_root: Path) -> str | None:
             return None
     except OSError:
         return None
-    if kind == "attachments_relative" or is_within(path, linked_root):
+    if kind == "attachments_relative" or (linked_root is not None and is_within(path, linked_root)):
         return "missing_link"
     return "foreign_path"
 
 
 def _link_basename(zotero_path: str, kind: str) -> str:
     """The file name in a stored path, parsed with that path's own syntax, not the host's."""
+    if kind == "stored":
+        name = zotero_path.removeprefix(STORAGE_PREFIX)
+        return PureWindowsPath(name).name  # splits on both separators, on every OS
     if kind == "attachments_relative":
         return PureWindowsPath(zotero_path.split(":", 1)[1]).name
     if kind == "windows_absolute":
@@ -369,7 +455,7 @@ def _add_absolute_record_sources(
     suffix: str,
     unreadable: dict[Path, str] | None = None,
     *,
-    linked_root: Path,
+    linked_root: Path | None,
 ) -> list[SourceFile]:
     # The walk's unreadable files too, so one inside the root is not reported a second time.
     seen = {_norm_path(source.path) for source in sources} | {_norm_path(path) for path in unreadable or {}}
@@ -391,6 +477,30 @@ def _add_absolute_record_sources(
                 continue
             combined.append(source)
             seen.add(norm)
+    return combined
+
+
+def _add_stored_record_sources(
+    sources: list[SourceFile],
+    records: list[AttachmentRecord],
+    unreadable: dict[Path, str],
+    *,
+    data_directory: Path,
+) -> list[SourceFile]:
+    """Add the stored PDFs that attachment records name; the storage folder is never walked."""
+    # A linked folder that contains the data directory has already listed some of them.
+    seen = {_norm_path(source.path) for source in sources} | {_norm_path(path) for path in unreadable}
+    combined = list(sources)
+    for record in records:
+        if not _is_pdf_record(record):
+            continue
+        path = _own_stored_file(record, data_directory)
+        if path is None or _norm_path(path) in seen:
+            continue
+        seen.add(_norm_path(path))
+        source = _source_file(path, ".pdf", unreadable)
+        if source is not None:
+            combined.append(source)
     return combined
 
 
@@ -631,7 +741,7 @@ def _logical_id(record: AttachmentRecord, source: SourceFile) -> str:
 
 
 def _choose_candidate(candidates: list[tuple[AttachmentRecord, str]]) -> tuple[AttachmentRecord, str]:
-    priority = {"zotero_attachments_path": 0, "absolute_path": 1, "basename_fallback": 2}
+    priority = {"zotero_storage_path": 0, "zotero_attachments_path": 1, "absolute_path": 2, "basename_fallback": 3}
     return sorted(candidates, key=lambda item: priority.get(item[1], 9))[0]
 
 
@@ -682,21 +792,37 @@ def _filename_title_score(filename: str, title: str) -> int:
     return int(100 * len(title_words & filename_words) / len(title_words))
 
 
-def _candidate_paths(record: AttachmentRecord, linked_root: Path) -> list[tuple[Path, str]]:
+def _candidate_paths(
+    record: AttachmentRecord, linked_root: Path | None, data_directory: Path | None = None
+) -> list[tuple[Path, str]]:
     # Path resolution itself is shared with zotero_db.py's stale-attachment check via
     # identity.resolve_attachment_paths; this just tags the resolved path with the mapping
     # method the rest of build_mapping_rows already keys on.
     zotero_path = record.zotero_path or ""
-    paths = resolve_attachment_paths(zotero_path, linked_root)
+    paths = resolve_attachment_paths(
+        zotero_path,
+        linked_root,
+        data_directory=data_directory,
+        attachment_key=record.attachment_key,
+        library_type=record.library_type,
+    )
     if not paths:
         return []
-    method = "zotero_attachments_path" if zotero_path.startswith("attachments:") else "absolute_path"
+    if zotero_path.startswith(STORAGE_PREFIX):
+        method = "zotero_storage_path"
+    elif zotero_path.startswith("attachments:"):
+        method = "zotero_attachments_path"
+    else:
+        method = "absolute_path"
     return [(paths[0], method)]
 
 
 def _record_basename(record: AttachmentRecord) -> str:
     zotero_path = record.zotero_path or ""
-    if zotero_path.startswith("attachments:") or zotero_path.startswith("storage:"):
+    if zotero_path.startswith(STORAGE_PREFIX):
+        # Both separators on every OS, so an unusable path is matched by name the same everywhere.
+        return PureWindowsPath(zotero_path.removeprefix(STORAGE_PREFIX)).name
+    if zotero_path.startswith("attachments:"):
         return Path(zotero_path.split(":", 1)[1]).name
     return Path(zotero_path).name if zotero_path else ""
 
@@ -738,7 +864,7 @@ def build_broken_rows(
 
     records_by_path: dict[str, list[AttachmentRecord]] = {}
     for record in records:
-        for path, _method in _candidate_paths(record, config.linked_attachments):
+        for path, _method in _candidate_paths(record, config.linked_attachments, config.zotero_data_directory):
             records_by_path.setdefault(_norm_path(path), []).append(record)
     broken: list[BrokenRow] = []
     for path, classification, size, error in found:
@@ -830,11 +956,15 @@ def _write_summary(
         "# Zotero PDF Dry-Run Summary",
         "",
         f"- Run created: {datetime.now().isoformat(timespec='seconds')}",
-        f"- Linked attachments: `{config.linked_attachments}`",
+        f"- Linked attachments: `{config.linked_attachments}`"
+        if config.linked_attachments is not None
+        else "- Linked attachments: not configured",
         f"- Output run folder: `{path.parent}`",
         f"- Source PDFs seen: {pdf_count}",
         f"- EPUBs excluded as unsupported: {epub_count}",
         f"- Zotero attachment records inspected: {len(records)}",
+        "- Stored PDFs not used because they are in group libraries: "
+        f"{count_pdf_attachments(records, config.zotero_data_directory)['stored_group']}",
         "",
         "## Classification Counts",
         "",
@@ -844,7 +974,7 @@ def _write_summary(
     link_counts = dict.fromkeys(LINK_CLASSIFICATIONS, 0)
     for link_row in link_rows or []:
         link_counts[link_row.classification] += 1
-    lines.extend(["", "## Link Problems", "", "Zotero PDF links with no file behind them (`link_report.csv`):", ""])
+    lines.extend(["", "## Link Problems", "", "Zotero PDF attachments with no usable file behind their path (`link_report.csv`):", ""])
     lines.extend(f"- `{name}`: {link_counts[name]}" for name in LINK_CLASSIFICATIONS)
     broken_counts = dict.fromkeys(BROKEN_CLASSIFICATIONS, 0)
     for broken_row in broken_rows or []:

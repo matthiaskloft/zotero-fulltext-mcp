@@ -30,6 +30,8 @@ class AttachmentRecord:
     venue: str
     creators: list[str]
     creator_surnames: list[str]
+    # The attachment's library ("user" or "group"); None when the database does not say.
+    library_type: str | None = None
 
 
 def read_only_uri(db_path: Path, *, immutable: bool) -> str:
@@ -161,12 +163,12 @@ class ParentCandidateRecord:
     had_stale_attachment: bool = False
 
 
-def _attachment_path_resolves(zotero_path: str | None, linked_root: Path) -> bool:
+def _attachment_path_resolves(zotero_path: str | None, linked_root: Path | None) -> bool:
     """True if any path `resolve_attachment_paths` derives from this attachment row exists on disk.
 
-    An attachment row this tool does not attempt to resolve at all (e.g. a `storage:`-relative
-    path) is treated as resolving -- there is no local convention for checking it, so it must not
-    be reported as a stale/broken path it may not be.
+    An attachment row this tool does not resolve here is treated as resolving, so it is not
+    reported as a stale/broken path it may not be. That includes every `storage:` path, on purpose:
+    a stored file that is missing may only be waiting for a download.
     """
     paths = resolve_attachment_paths(zotero_path, linked_root)
     if not paths:
@@ -176,7 +178,7 @@ def _attachment_path_resolves(zotero_path: str | None, linked_root: Path) -> boo
 
 def load_items_without_pdf_attachment(
     zotero_sqlite: Path,
-    linked_attachments: Path,
+    linked_attachments: Path | None,
 ) -> list[ParentCandidateRecord]:
     """Return every non-deleted Zotero item with no *working* PDF attachment of its own.
 
@@ -196,7 +198,7 @@ def load_items_without_pdf_attachment(
 
 def _load_items_without_pdf_attachment(
     con: sqlite3.Connection,
-    linked_attachments: Path,
+    linked_attachments: Path | None,
 ) -> list[ParentCandidateRecord]:
     con.row_factory = sqlite3.Row
     cur = con.cursor()
@@ -504,9 +506,14 @@ def load_attachment_records(db_path: Path) -> list[AttachmentRecord]:
 def _load_attachment_records(con: sqlite3.Connection) -> list[AttachmentRecord]:
     con.row_factory = sqlite3.Row
     cur = con.cursor()
+    # Real Zotero databases have both; a database without them still loads, type unknown.
+    has_libraries = "libraryID" in _columns(cur, "items") and {"libraryID", "type"} <= _columns(cur, "libraries")
+    library_type = "lib.type" if has_libraries else "NULL"
+    library_join = "LEFT JOIN libraries lib ON lib.libraryID = ai.libraryID" if has_libraries else ""
     rows = cur.execute(
-        """
+        f"""
         SELECT
+            {library_type} AS library_type,
             ia.itemID AS attachment_item_id,
             ai.key AS attachment_key,
             ia.parentItemID AS parent_item_id,
@@ -519,6 +526,7 @@ def _load_attachment_records(con: sqlite3.Connection) -> list[AttachmentRecord]:
         JOIN items ai ON ai.itemID = ia.itemID
         LEFT JOIN items pi ON pi.itemID = ia.parentItemID
         LEFT JOIN itemTypesCombined it ON it.itemTypeID = pi.itemTypeID
+        {library_join}
         WHERE (
             lower(coalesce(ia.contentType, '')) IN ('application/pdf', 'application/epub+zip')
             OR lower(coalesce(ia.path, '')) LIKE '%.pdf'
@@ -559,9 +567,14 @@ def _load_attachment_records(con: sqlite3.Connection) -> list[AttachmentRecord]:
                 or item_fields.get("publisher", ""),
                 creators=item_creators,
                 creator_surnames=surnames,
+                library_type=row["library_type"],
             )
         )
     return records
+
+
+def _columns(cur: sqlite3.Cursor, table: str) -> set[str]:
+    return {row[1] for row in cur.execute(f"PRAGMA table_info({table})").fetchall()}
 
 
 def _load_fields(cur: sqlite3.Cursor, item_ids: list[int]) -> dict[int, dict[str, str]]:

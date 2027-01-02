@@ -19,8 +19,9 @@ Edit the copied `config.json`. Examples using `.\config.json` below assume you a
 - `zotero_data_directory` — **your local, non-synced** Zotero data directory (where
   `zotero.sqlite` lives). Never point this at a cloud-synced folder (Dropbox, Nextcloud,
   OneDrive, etc.) — see `architecture.md` for why.
-- `linked_attachments` — the folder your Zotero library links PDFs from
-  (`baseAttachmentPath` in Zotero's settings).
+- `linked_attachments` — optional: the folder your Zotero library links PDFs from
+  (`baseAttachmentPath` in Zotero's settings). Leave the key out if you have no linked files;
+  PDFs stored by Zotero are found under `zotero_data_directory` either way.
 - `output_root` — where converted Markdown and the search index get written.
 
 If you run this from more than one machine, name each machine's config
@@ -37,8 +38,9 @@ Before running anything else, validate the config and environment:
 ```
 
 This is read-only and fast — it checks that the config parses, that `zotero_root`, `zotero_data_directory`,
-`linked_attachments`, and `zotero.sqlite` exist, that `output_root` exists (or is creatable) and
-is writable, and reports which optional extras (`mcp`, `zotero-write`) are installed.
+`zotero.sqlite`, and a configured `linked_attachments` exist, that `output_root` exists (or is
+creatable) and is writable, counts linked and stored PDFs (`pdf_attachments`), and reports which
+optional extras (`mcp`, `zotero-write`) are installed.
 Catching a bad path or a missing extra here takes seconds; catching it 40 minutes into a `dry-run`
 or `convert-new` does not. Add `--require-mcp` before registering the MCP server: it also fails
 if the `mcp` extra isn't installed, if no index generation is published yet (run `convert-new`),

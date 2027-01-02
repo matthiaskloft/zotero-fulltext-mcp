@@ -187,6 +187,22 @@ and continue only with `mapped_verified` rows. Do not edit the live Zotero datab
 linked files merely to silence these warnings; repair paths through Zotero when the attachments are
 actually needed.
 
+## A PDF Stored By Zotero Is Not Indexed
+
+Run `dry-run` and look in that run's reports:
+
+- `link_report.csv`, `stored_file_missing`: the file is not in `storage/<attachment key>/` on this
+  computer. With Zotero set to download files as needed, open the PDF in Zotero once (or change the
+  setting under Settings → Sync), then run `convert-new` again.
+- `link_report.csv`, `stored_path_invalid`: Zotero's database holds a path that is not a single
+  file name, which is never looked up. Re-attach the file in Zotero.
+- `broken_report.csv`: the file is empty, unreadable or not a PDF.
+- `mapping_report.csv`, `mapped_unverified` or `possible_mismatch`: the PDF's text does not
+  confirm the Zotero entry; see [Library cleanup](library-cleanup.md).
+- `summary.md` counts stored PDFs of group libraries, which are not indexed.
+
+`check-setup` gives the totals in its `pdf_attachments` row.
+
 ## `import-doi` Returns No Item Key
 
 `import-doi` prints `status`, `doi`, `title`, `item_type` (a Zotero type name such as

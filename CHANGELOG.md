@@ -7,11 +7,23 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Added
 
+- PDFs that Zotero stores in its own `storage` folder are indexed where they are, read-only,
+  next to linked ones; no plugin is needed. Only the personal library's stored PDFs are used
+  (#289).
+- `link_report` has the classifications `stored_file_missing` and `stored_path_invalid` and the
+  path kind `stored`; `mapping_report` has the mapping method `zotero_storage_path`. The dry-run
+  summary counts stored PDFs left out because they are in group libraries, and `check-setup` has
+  an optional `pdf_attachments` row with linked and stored PDF counts (#289).
+- `linked_attachments` can be left out of the config. `attachments:` links are then reported as
+  `missing_link`. A configured folder must still exist (#289).
 - The agent workflow suite takes `--effort` and records the effort level in its results and
   baselines. Development-side only.
 
 ### Changed
 
+- A stored attachment's own file now wins over a same-named or similarly titled file in the
+  linked folder, and a stored PDF of a group library is no longer matched to any file. Records
+  already indexed stay in the index (#289).
 - The README installs from PyPI with `uv tool install "zotero-fulltext-mcp[mcp]"` or
   `pipx install`, and its commands call `zotero-pdf-text`. A virtual environment and the pinned
   Git install remain as fallbacks (#294).

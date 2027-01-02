@@ -25,9 +25,12 @@ sync or re-clone elsewhere just creates dead weight.
 ```
 
 Read-only and fast: validates that the config loads, that `zotero_data_directory`,
-`linked_attachments`, and `zotero.sqlite` exist, that `output_root` exists (or is creatable) and
-writable, and reports Python version and which optional extras (`mcp`, `zotero-write`)
-are installed. It also reports `zotero_version`: which Zotero last opened the database and whether
+`zotero.sqlite`, and `linked_attachments` (only when configured) exist, that `output_root` exists
+(or is creatable) and writable, and reports Python version and which optional extras (`mcp`,
+`zotero-write`) are installed. The optional `pdf_attachments` row gives the number of linked PDFs,
+stored PDFs, stored files missing on disk (personal library) and stored PDFs in group libraries.
+It is OK whenever the database could be read: with Zotero set to download files as needed,
+missing files are normal. It also reports `zotero_version`: which Zotero last opened the database and whether
 that schema is verified (see [Zotero compatibility](zotero-compatibility.md)). That check reads a
 throwaway copy of `zotero.sqlite` and only warns. `zotero_local_api` reports whether a running
 Zotero answers on its local API, its release (`X-Zotero-Version`) and whether it accepts writes
@@ -57,7 +60,10 @@ connector endpoint is unavailable.
 ```
 
 The mapper reads a copied Zotero database and writes reports under
-`converted_text\runs\<date>_<time>_dry-run`.
+`converted_text\runs\<date>_<time>_dry-run`. It maps linked PDFs and the personal library's stored
+PDFs (`storage/<attachment key>/<file name>` in the data directory). Stored PDFs that are missing
+or have an unusable path are listed in `link_report.csv`, empty or unreadable ones in
+`broken_report.csv`.
 
 ## Conversion
 
@@ -317,7 +323,7 @@ extraction.
    | --- | --- | --- |
    | `membership_unchecked` | Zotero's database could not be read. | Close Zotero or wait for sync, plan again. |
    | `not_in_zotero` | Zotero no longer lists the attachment. | Nothing to reconvert (`audit-library` reports it `orphaned_index`). |
-   | `identity_uncertain` | Duplicate index records, a relink to a different PDF, a current Zotero path that does not resolve to a linked file (e.g. `storage:`), no or ambiguous mapping row for the indexed PDF, a mapping identity other than `mapped_verified` + `verified`/`fulltext_verified`, or a parent mismatch. The row's `reason` says which. | Resolve the identity first; never reconverted automatically. |
+   | `identity_uncertain` | Duplicate index records, a relink to a different PDF, a current Zotero path that does not resolve to a file (e.g. a group library's `storage:` attachment), no or ambiguous mapping row for the indexed PDF, a mapping identity other than `mapped_verified` + `verified`/`fulltext_verified`, or a parent mismatch. The row's `reason` says which. | Resolve the identity first; never reconverted automatically. |
    | `missing_pdf` | The PDF the record was indexed from is not on disk. | Restore or relink it, `dry-run`, plan again. |
    | `eligible` | Verified identity, same PDF as the indexed record, file present. | Apply. |
 

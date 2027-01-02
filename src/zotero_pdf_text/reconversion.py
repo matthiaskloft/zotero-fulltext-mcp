@@ -112,7 +112,8 @@ def start_job(args) -> Path:
             raise ValueError("--mapping-report is required for a new run")
         config_data = json.loads(config_path.read_text(encoding="utf-8"))
         for name in ("zotero_root", "zotero_data_directory", "linked_attachments", "output_root"):
-            config_data[name] = str(getattr(config, name).resolve())
+            if getattr(config, name) is not None:  # linked_attachments may be left out
+                config_data[name] = str(getattr(config, name).resolve())
         snapshot = json.dumps(config_data, indent=2)
         mapping = args.mapping_report.resolve()
         with mapping.open(encoding="utf-8-sig", newline="") as handle:
