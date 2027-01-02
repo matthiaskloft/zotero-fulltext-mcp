@@ -2,7 +2,8 @@
 
 For the recommended first-time setup, start with the [README](../README.md).
 The examples below use `$python` for the installed environment's Python interpreter;
-replace example config paths with your own absolute path.
+replace example config paths with your own absolute path. After a uv tool or pipx install,
+`zotero-pdf-text <command>` replaces `& $python -m zotero_pdf_text <command>`.
 
 ## Configure
 
@@ -120,15 +121,32 @@ Check that `zotero-fulltext` is listed as connected. In other clients, inspect t
 The `[mcp]` extra installs the server. A base install provides conversion and the CLI only.
 Other extras are `[zotero-write]` for the audited write-plan workflow and `[test]` for development.
 The ordinary `import-doi`, `find-pdf`, and `link-pdf` commands do not need `[zotero-write]`.
-To install an additional extra, use the README's tagged install command with, for example,
-`[mcp,zotero-write]` in place of `[mcp]`. In a checkout, use
-`uv sync --extra mcp --extra test --locked` as appropriate.
+To add an extra to a uv tool or pipx install, install again with the full list of extras:
+
+```console
+uv tool install "zotero-fulltext-mcp[mcp,zotero-write]"
+pipx install --force "zotero-fulltext-mcp[mcp,zotero-write]"
+```
+
+Run the line for your installer. In a virtual environment, the fallback, install with its
+interpreter: `& $python -m pip install "zotero-fulltext-mcp[mcp,zotero-write]"`. If you installed
+from Git, use the README's tagged command with `[mcp,zotero-write]` in place of `[mcp]`. In a
+checkout, use `uv sync --extra mcp --extra test --locked` as appropriate.
 Experimental `ocr-images` uses a local HTTP OCR service and needs no extra; see
 [Image OCR](operations.md#image-ocr-for-equations-tables-and-figures).
 
 Before upgrading on Windows, quit MCP clients using this server. A running
-`zotero-fulltext-mcp.exe` can block installation. Install the chosen release with the same
-interpreter, then run `check-setup --config <absolute-config-path>` and follow any recovery
+`zotero-fulltext-mcp.exe` can block installation. Upgrade a uv tool or pipx install with the
+line for your installer:
+
+```console
+uv tool upgrade zotero-fulltext-mcp
+pipx upgrade zotero-fulltext-mcp
+```
+
+For a virtual environment, install the chosen release with the same interpreter, for example
+`& $python -m pip install --upgrade "zotero-fulltext-mcp[mcp]"`. Then run
+`check-setup --config <absolute-config-path>` and follow any recovery
 instructions. Read the [changelog](../CHANGELOG.md) for migrations. See
 [upgrade troubleshooting](troubleshooting.md#updating-an-existing-install-with-write-extras-2026-07-15)
 if an installation is left incomplete.

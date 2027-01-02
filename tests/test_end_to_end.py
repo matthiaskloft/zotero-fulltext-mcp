@@ -141,7 +141,11 @@ class Library:
     def registration(self, *flags: str) -> tuple[list[str], set[str]]:
         """The server command line and enabled tools from the Codex block `install-mcp` prints."""
         # install-mcp reads Codex's config.toml for its drift report; never the developer's own.
-        with tempfile.TemporaryDirectory() as codex_home, patch.dict(os.environ, {"CODEX_HOME": codex_home}):
+        # The tests may run from uv's cache, and the registered server must be the one installed
+        # next to this interpreter, so the uvx refusal is switched off rather than faking the path.
+        with tempfile.TemporaryDirectory() as codex_home, patch.dict(os.environ, {"CODEX_HOME": codex_home}), patch(
+            "zotero_pdf_text.cli._in_temporary_uvx_environment", return_value=False
+        ):
             code, output = self.cli("install-mcp", *flags)
         if code != 0:
             raise AssertionError(output)

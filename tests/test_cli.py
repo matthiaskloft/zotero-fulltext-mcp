@@ -692,7 +692,9 @@ class InstallMcpCliTests(unittest.TestCase):
     def test_missing_config_returns_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp) / "nope.json"
-            exit_code = main(["install-mcp", "--config", str(missing)])
+            # The test run itself may come from uv's cache, which install-mcp refuses first.
+            with patch("sys.executable", str(Path(tmp) / "Scripts" / "python.exe")):
+                exit_code = main(["install-mcp", "--config", str(missing)])
             self.assertEqual(exit_code, 2)
 
     def test_prints_resolved_paths_and_claude_command(self):
@@ -1058,17 +1060,18 @@ class InstallMcpCliTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            self.assertEqual(
-                main(
-                    [
-                        "install-mcp",
-                        "--config", str(config_path),
-                        "--db", str(root / "different.sqlite"),
-                        "--enable-retry-timeout",
-                    ]
-                ),
-                2,
-            )
+            with patch("sys.executable", str(root / "Scripts" / "python.exe")):
+                self.assertEqual(
+                    main(
+                        [
+                            "install-mcp",
+                            "--config", str(config_path),
+                            "--db", str(root / "different.sqlite"),
+                            "--enable-retry-timeout",
+                        ]
+                    ),
+                    2,
+                )
 
     def test_bibtex_endpoint_requires_integration_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1085,10 +1088,11 @@ class InstallMcpCliTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            self.assertEqual(
-                main(["install-mcp", "--config", str(config_path), "--bibtex-endpoint", "http://127.0.0.1:23119/x"]),
-                2,
-            )
+            with patch("sys.executable", str(root / "Scripts" / "python.exe")):
+                self.assertEqual(
+                    main(["install-mcp", "--config", str(config_path), "--bibtex-endpoint", "http://127.0.0.1:23119/x"]),
+                    2,
+                )
 
 
 class ManagedIndexCliTests(unittest.TestCase):

@@ -7,6 +7,8 @@ Zotero writes must stay approval-gated. The current implementation supports the
 safe first step: candidate queue parsing and dedupe dry-runs.
 
 Commands below assume `$python` is set to this machine's own venv (see `docs/operations.md`).
+After a uv tool or pipx install, `zotero-pdf-text <command>` replaces
+`& $python -m zotero_pdf_text <command>`.
 
 ## Candidate Queue
 

@@ -34,9 +34,9 @@ Conversion and search read your Zotero library and write to a separate output fo
 Optional CLI commands can add items or attachments through Zotero; they are explicit actions.
 The MCP server never writes to Zotero, and tools that change converted text are disabled by default.
 
-> **Active development (0.x).** Releases may change commands or output formats. Install a
-> pinned release and read the [changelog](CHANGELOG.md) before upgrading. Converted text and
-> the index can be rebuilt from your PDFs.
+> **Active development (0.x).** Releases may change commands or output formats. Read the
+> [changelog](CHANGELOG.md) before upgrading. Converted text and the index can be rebuilt from
+> your PDFs.
 
 ## Recommended Zotero setup
 
@@ -115,7 +115,25 @@ and only want conversion and search, those plugins are optional.
 
 ## Install
 
-You need **Python 3.11 or later**, **Git** for the tagged install below, and an MCP client.
+You need **Python 3.11 or later** and an MCP client. Install from
+[PyPI](https://pypi.org/project/zotero-fulltext-mcp/) with [uv](https://docs.astral.sh/uv/):
+
+```console
+uv tool install "zotero-fulltext-mcp[mcp]"
+```
+
+Alternatively, use [pipx](https://pipx.pypa.io/):
+
+```console
+pipx install "zotero-fulltext-mcp[mcp]"
+```
+
+Both put the `zotero-pdf-text` command on your PATH. If your terminal does not find it, run
+`uv tool update-shell` or `pipx ensurepath` and open a new terminal. Do not register the server
+through `uvx`: its environment is temporary, so `install-mcp` refuses it.
+
+### Without uv or pipx
+
 Create a dedicated virtual environment outside any folder you sync between computers.
 
 Windows (PowerShell):
@@ -124,7 +142,7 @@ Windows (PowerShell):
 $venv = "$env:USERPROFILE\.venvs\zotero_fulltext_mcp"
 py -3.11 -m venv $venv
 $python = "$venv\Scripts\python.exe"
-& $python -m pip install "zotero-fulltext-mcp[mcp] @ git+https://github.com/matthiaskloft/zotero-fulltext-mcp.git@v0.18.1"
+& $python -m pip install "zotero-fulltext-mcp[mcp]"
 ```
 
 macOS/Linux:
@@ -132,6 +150,20 @@ macOS/Linux:
 ```bash
 python3 -m venv ~/.venvs/zotero_fulltext_mcp
 python=~/.venvs/zotero_fulltext_mcp/bin/python
+"$python" -m pip install 'zotero-fulltext-mcp[mcp]'
+```
+
+To install from the tagged Git repository into that environment instead, you also need **Git**.
+
+Windows (PowerShell):
+
+```powershell
+& $python -m pip install "zotero-fulltext-mcp[mcp] @ git+https://github.com/matthiaskloft/zotero-fulltext-mcp.git@v0.18.1"
+```
+
+macOS/Linux:
+
+```bash
 "$python" -m pip install 'zotero-fulltext-mcp[mcp] @ git+https://github.com/matthiaskloft/zotero-fulltext-mcp.git@v0.18.1'
 ```
 
@@ -168,19 +200,21 @@ neither the config nor your data needs to live beside the installed code.
 
 ## Build the index
 
-The remaining examples use PowerShell and the `$python` variable from installation.
+The remaining examples use PowerShell. If you installed into a virtual environment, replace
+`zotero-pdf-text` in them with `& $python -m zotero_pdf_text` (PowerShell) or
+`"$python" -m zotero_pdf_text` (bash), using the `$python` variable from installation.
 Set `$config` to the file you just created:
 
 ```powershell
 $config = "C:\Users\you\ZoteroFullText\config.json"
-& $python -m zotero_pdf_text check-setup --config $config
-& $python -m zotero_pdf_text dry-run --config $config
-& $python -m zotero_pdf_text convert-new --config $config
-& $python -m zotero_pdf_text check-setup --require-mcp --config $config
+zotero-pdf-text check-setup --config $config
+zotero-pdf-text dry-run --config $config
+zotero-pdf-text convert-new --config $config
+zotero-pdf-text check-setup --require-mcp --config $config
 ```
 
 In bash, set `config=/path/to/config.json` and use
-`"$python" -m zotero_pdf_text <command> --config "$config"` for each command above and below.
+`zotero-pdf-text <command> --config "$config"` for each command above and below.
 
 `check-setup` checks paths and installed dependencies. `dry-run` writes a mapping report
 without converting PDFs or changing Zotero. Inspect its summary; if it reports unmatched
@@ -201,12 +235,12 @@ Use a fresh `dry-run` mapping report to reconvert all verified PDFs in an isolat
 Existing timeout/skip policies still apply. Unverified PDFs are excluded.
 
 ```powershell
-& $python -m zotero_pdf_text reconvert-library --config $config --mapping-report "path/to/mapping_report.csv" --background --publish
+zotero-pdf-text reconvert-library --config $config --mapping-report "path/to/mapping_report.csv" --background --publish
 # Use the run_dir printed by the start command:
-& $python -m zotero_pdf_text reconversion-status --run-dir "path/to/run"
-& $python -m zotero_pdf_text reconvert-library --config $config --run-dir "path/to/run" --resume --background --publish
+zotero-pdf-text reconversion-status --run-dir "path/to/run"
+zotero-pdf-text reconvert-library --config $config --run-dir "path/to/run" --resume --background --publish
 # Retry only index publication after a completed conversion:
-& $python -m zotero_pdf_text reconvert-library --config $config --run-dir "path/to/run" --publish-only --background
+zotero-pdf-text reconvert-library --config $config --run-dir "path/to/run" --publish-only --background
 ```
 
 Each job stores its mapping and configuration snapshots, request settings, atomic `job.json`, append-only
@@ -238,7 +272,7 @@ inspect `progress.log` before removing its reservation and retrying.
 Generate the registration after building the index:
 
 ```powershell
-& $python -m zotero_pdf_text install-mcp --config $config --enable-bibtex
+zotero-pdf-text install-mcp --config $config --enable-bibtex
 ```
 
 This prints a Claude Code command and a Codex `config.toml` block with your environment,
@@ -261,7 +295,7 @@ copied from a read-only copy of your Zotero database into a store beside the ind
 first and again whenever you want new annotations to show up:
 
 ```powershell
-& $python -m zotero_pdf_text refresh-annotations --config $config
+zotero-pdf-text refresh-annotations --config $config
 ```
 
 `rebuild-index` and `update-index` take `--refresh-annotations` to do the same after publishing.
@@ -292,14 +326,14 @@ source locators, citation handling, and guidance for agents.
 After adding PDFs in Zotero and letting ZotMoov finish moving them, update the index:
 
 ```powershell
-& $python -m zotero_pdf_text convert-new --config $config
+zotero-pdf-text convert-new --config $config
 ```
 
 With Zotero running, you can also import a paper by DOI. `--with-pdf` then asks Zotero to
 find an available PDF, which needs the optional debug-bridge plugin:
 
 ```powershell
-& $python -m zotero_pdf_text import-doi --doi "<DOI>" --with-pdf --config $config
+zotero-pdf-text import-doi --doi "<DOI>" --with-pdf --config $config
 ```
 
 This command changes your Zotero library. If no PDF is found, attach one you can access

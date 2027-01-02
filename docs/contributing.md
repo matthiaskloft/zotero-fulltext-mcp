@@ -10,7 +10,7 @@ The development instructions below are for the maintainer, invited collaborators
 running tests locally to reproduce a problem for an issue. Running local tests does not require
 an invitation.
 
-Use a checkout and the locked environment rather than the README's tagged user install:
+Use a checkout and the locked environment rather than the README's user install:
 
 ```bash
 uv sync --extra mcp --extra test --locked

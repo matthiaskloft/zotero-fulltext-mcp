@@ -107,7 +107,7 @@ does not support required reviewers, resolve the production approval policy befo
 ## Each release
 
 1. Prepare the changelog, `pyproject.toml` version, `uv.lock` (`uv lock`), `CITATION.cff`
-   version/date and README's pinned install examples in a PR. On that branch, run the
+   version/date and the tag in README's pinned Git install commands in a PR. On that branch, run the
    [agent workflow suite](agent-workflow-suite.md) (`python tools/dev_tests.py agent-suite
    --write-baseline vX.Y.Z`), paste its `summary.md` into the PR and commit the baseline. A
    regression or hard failure blocks the release until it is explained. Then work through the
@@ -124,9 +124,7 @@ In GitHub Actions, open the release run, select **Review deployments**, select `
 approve it. All checks must have passed before this gate appears. After the run completes,
 verify the version on PyPI and the GitHub release's tag, notes and attached distributions.
 Test a fresh `python -m pip install "zotero-fulltext-mcp[mcp]==X.Y.Z"`, followed by
-`python -m pip check` and both commands' `--help` outside the checkout. After the first
-successful production publication, update README's installation guidance to make PyPI the
-primary install path, while retaining tagged Git installation for users who need it.
+`python -m pip check` and both commands' `--help` outside the checkout.
 
 TestPyPI is an optional rehearsal, not a dependency of every production release. Version
 uploads cannot be replaced on either index; use a new version for changed artifacts. If PyPI
@@ -154,8 +152,9 @@ Real-Zotero diagnostics are in `live-zotero-results-<zotero version>`, one per t
 failures. Do not merge unrelated fixes or replace artifacts while an existing release run is
 waiting for approval; cancel that run and prepare another reviewed version if the release changes.
 
-Until the first PyPI upload succeeds, use README's tagged Git install. After publication,
-users can install `python -m pip install "zotero-fulltext-mcp[mcp]==X.Y.Z"`. Pip does not
+README's primary install path is PyPI (`uv tool install` or `pipx install`). The Git install
+is the fallback, pinned to a tag that each release updates. To install an exact version with
+pip, use `python -m pip install "zotero-fulltext-mcp[mcp]==X.Y.Z"`. Pip does not
 use `uv.lock`; the `mcp` extra declares `PyJWT>=2.14.0` to enforce that minimum for pip users.
 
 References: [PyPA publishing guide](https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/),
