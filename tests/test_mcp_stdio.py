@@ -204,6 +204,16 @@ class DamagedIndexStdioTests(unittest.TestCase):
         shutil.rmtree(self.index_root)
         shutil.copytree(pristine, self.index_root)
 
+    def _pointer_values(self) -> list[str]:
+        pointer = json.loads((self.index_root / "current.json").read_text(encoding="utf-8"))
+        return [value for value in pointer.values() if isinstance(value, str)]
+
+    def _assert_redacted(self, texts: list[str], pointer_values: list[str]) -> None:
+        for text in texts:
+            # The temporary folder's name is part of every path below it, however it is escaped.
+            for private in (self.root.parent.name, MISSING_VERSION, *pointer_values):
+                self.assertNotIn(private, text)
+
     def _startup_line(self, stderr: str) -> dict[str, str]:
         lines = stderr.splitlines()
         self.assertEqual(len(lines), 1, stderr)
@@ -223,6 +233,7 @@ class DamagedIndexStdioTests(unittest.TestCase):
             guide = await session.call_tool("guide", {})
             return tools, search, status, guide
 
+        pointer_values = self._pointer_values()
         for state, code in DAMAGED_STATES.items():
             with self.subTest(state=state):
                 self._restore(pristine)
@@ -239,9 +250,7 @@ class DamagedIndexStdioTests(unittest.TestCase):
                 self.assertEqual(self._startup_line(stderr), {"code": code, "message": message})
                 if code == "index_schema_unsupported":
                     self.assertIn("not a supported full-text index", message)
-                for text in (_error_text(search), _error_text(status), stderr):
-                    self.assertNotIn(self.root.parent.name, text)
-                    self.assertNotIn(MISSING_VERSION, text)
+                self._assert_redacted([_error_text(search), _error_text(status), stderr], pointer_values)
 
     # GH-308 AC-3, AC-12
     def test_missing_database_and_unpublished_index_are_told_apart(self):
@@ -260,7 +269,7 @@ class DamagedIndexStdioTests(unittest.TestCase):
         self.assertIn("No local full-text index is published", unpublished)
         self.assertEqual(self._startup_line(stderr), {"code": "database_unavailable", "message": unpublished})
 
-    # GH-308 AC-4, AC-5
+    # GH-308 AC-4, AC-5, AC-8, AC-9, AC-12
     def test_invalid_pointer_or_incomplete_version_names_the_from_jsonl_repair(self):
         pristine = self.root / "pristine-index"
         shutil.copytree(self.index_root, pristine)
@@ -290,14 +299,21 @@ class DamagedIndexStdioTests(unittest.TestCase):
             for name, damage in damages.items():
                 self._restore(pristine)
                 damage()
-                results[name] = await self._search(session)
+                results[name] = await self._search(session), await session.call_tool("library_status", {})
             return results
 
+        pointer_values = self._pointer_values()
         results, _ = self._session(body)
 
-        for name, result in results.items():
+        for name, (search, status) in results.items():
             with self.subTest(damage=name):
-                message = _message(result, "index_pointer_invalid")
+                self._restore(pristine)
+                damages[name]()
+                stderr = _serve_once("--db", str(self.db_path)).stderr
+                message = _message(search, "index_pointer_invalid")
+                self.assertEqual(_message(status, "index_not_published"), message)
+                self.assertEqual(self._startup_line(stderr), {"code": "index_pointer_invalid", "message": message})
+                self._assert_redacted([_error_text(search), _error_text(status), stderr], pointer_values)
                 self.assertIn("pointer is invalid, or the version it names is missing", message)
                 self.assertIn("may be incomplete", message)
                 self.assertIn(REPAIR, message)
@@ -305,6 +321,7 @@ class DamagedIndexStdioTests(unittest.TestCase):
     # GH-308 AC-7, AC-8
     def test_query_failure_names_rebuild_index_without_paths(self):
         _break_index(self.index_root, "query_fails")
+        pointer_values = self._pointer_values()
 
         async def body(session):
             return await self._search(session), await session.call_tool("library_status", {})
@@ -312,8 +329,12 @@ class DamagedIndexStdioTests(unittest.TestCase):
         (search, status), stderr = self._session(body)
 
         self.assertIn("rebuild-index", _message(search, "index_unavailable"))
-        for text in (str(search.content), str(status.content), stderr):
-            self.assertNotIn(self.root.parent.name, text)
+        # The schema check passes, so there is no startup line.
+        self.assertEqual(stderr, "")
+        # library_status reads no table the search needs, so it answers no error here.
+        self.assertFalse(status.is_error, status.content)
+        self.assertNotIn(self.root.parent.name, str(status.content))
+        self._assert_redacted([_error_text(search)], pointer_values)
 
     # GH-308 AC-8
     def test_hostile_pointer_values_reach_neither_errors_nor_the_startup_line(self):
