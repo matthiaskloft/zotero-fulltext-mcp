@@ -74,10 +74,32 @@ to Zotero and the CLI are container paths. Ordinary CLI conversion/search uses e
 `--config /work/config.live-test.json`; the sidecar index is under `/work/converted_text/index`.
 Stop the experiment with Ctrl+C. No normal library is involved.
 
+### Quick start without plugins
+
+The README's quick start is tested separately, in an image that holds no plugin
+(`quickstart` in the same Dockerfile):
+
+```console
+docker build --platform linux/amd64 --target quickstart -f containers/live-zotero/Dockerfile -t zotero-quickstart .
+docker run --platform linux/amd64 --rm --init --network none --shm-size 256m zotero-quickstart
+```
+
+`containers/live-zotero/quickstart.py` starts Zotero as a new user would, so Zotero creates its
+own profile and data folder. It saves synthetic papers with stored PDFs through the endpoints the
+browser connector uses, waits until Zotero is idle, and runs `zotero-pdf-text setup` without
+options. It then reads the registration that the real `claude mcp add` wrote, starts the server
+from that entry alone, searches for each paper and reads the passage. A second `setup`, after one
+more paper was added, must convert only that one and keep the config and the registration.
+
+Three things differ from the README: the package is installed with `uv tool install` from a wheel
+of the checkout instead of PyPI, its dependencies are held at the versions in `uv.lock`, and no
+assistant is started, since that needs an account. The test covers Linux only. To test another
+Claude Code release, change its version and SHA-256 in the Dockerfile together.
+
 ### GitHub Actions
 
 `.github/workflows/live-zotero.yml` builds the same image on an Ubuntu runner and starts it with
-`--network none`. It runs on relevant pull requests and pushes to `master`, and can also be
+`--network none`, then does the same with the quick-start image. It runs on relevant pull requests and pushes to `master`, and can also be
 started manually. It needs no Zotero account, token secret or private data: a local bridge token
 is generated inside the container. Startup or missing plugins fail the job before pytest, rather
 than silently skipping live tests. JUnit results and the Zotero startup log are uploaded; the
