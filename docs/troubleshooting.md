@@ -3,7 +3,24 @@
 Paths below use the same `$repo`/`$data` placeholders as `docs/operations.md` — substitute your
 own repo checkout and `converted_text` location. Commands assume `$python` is set to your own
 venv (see `docs/operations.md`) — not `.\.venv\...` inside the project folder, which is never
-correct on any machine.
+correct on any machine. After a uv tool or pipx install, `zotero-pdf-text <command>` replaces
+`& $python -m zotero_pdf_text <command>`.
+
+## Server Stops Starting After Registration Through uvx
+
+Symptoms:
+
+- The MCP client can no longer start `zotero-fulltext`.
+- The registered command lies in uv's cache, in a folder such as `archive-v0`.
+
+Older versions of `install-mcp` could register a server from a temporary `uvx` environment, which
+uv may delete at any time. Install the server permanently, then register it again with the same
+options (`--apply` replaces the Claude Code entry; for Codex, paste the new block):
+
+```console
+uv tool install "zotero-fulltext-mcp[mcp]"
+zotero-pdf-text install-mcp --config <absolute-config-path> --apply
+```
 
 ## What Platform Support CI Actually Verifies
 

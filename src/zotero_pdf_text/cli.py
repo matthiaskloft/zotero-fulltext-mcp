@@ -2208,6 +2208,14 @@ def main(argv: list[str] | None = None) -> int:
     return 2
 
 
+def _in_temporary_uvx_environment(executable: str) -> bool:
+    """Whether the interpreter lies in uv's cache, whose environments uv may delete at any time."""
+    # Folder names only, because the cache can be moved anywhere. Not resolve(): the path checked
+    # must be the unresolved one that would be registered.
+    folders = Path(os.path.abspath(executable)).parent.parts
+    return any(re.fullmatch(r"(?:archive|environments)-v[0-9]+", folder) for folder in folders)
+
+
 def _install_mcp(args: argparse.Namespace) -> int:
     """Generate this machine's MCP client registration from resolved paths.
 
@@ -2221,6 +2229,15 @@ def _install_mcp(args: argparse.Namespace) -> int:
     workspace folder) -- the server subprocess must not depend on inheriting the right cwd from
     whatever process launches it.
     """
+    if _in_temporary_uvx_environment(sys.executable):
+        print(
+            "install-mcp is running from a temporary uvx environment, which uv may delete at any time.\n"
+            "Nothing was registered. Install the server permanently:\n\n"
+            '  uv tool install "zotero-fulltext-mcp[mcp]"\n\n'
+            "Then run 'zotero-pdf-text install-mcp' again with the same options.",
+            file=sys.stderr,
+        )
+        return 2
     config_path = args.config if args.config is not None else resolve_config_path()
     if not config_path.exists():
         print(f"No project config found at {config_path}.", file=sys.stderr)

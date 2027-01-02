@@ -57,6 +57,7 @@ def test_missing_notes_rejected(release_root: Path) -> None:
         release_notes(release_root, current_ref(release_root), "push")
 
 
+# GH-294 AC-12
 def test_testpypi_rehearsal_from_master(release_root: Path) -> None:
     assert release_notes(release_root, "refs/heads/master", "workflow_dispatch")
 
@@ -72,6 +73,7 @@ def test_mismatched_lock_version_rejected(release_root: Path) -> None:
         release_notes(release_root, current_ref(release_root), "push")
 
 
+# GH-294 AC-12
 @pytest.mark.parametrize("example_index", [0, 1])
 def test_one_stale_install_example_rejected(release_root: Path, example_index: int) -> None:
     readme = release_root / "README.md"

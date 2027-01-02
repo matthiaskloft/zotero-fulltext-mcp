@@ -60,7 +60,9 @@ Use the same generated value in both places below. Do not reuse the example valu
    ```
 
 Here `$python` and `$config` are the interpreter and absolute config path set in the
-[README](../README.md). In bash, use `export ZOTERO_DEBUG_BRIDGE_TOKEN='REPLACE_WITH_YOUR_OWN_TOKEN'`
+[README](../README.md). After a uv tool or pipx install, `zotero-pdf-text <command>` replaces
+`& $python -m zotero_pdf_text <command>`. In bash, use
+`export ZOTERO_DEBUG_BRIDGE_TOKEN='REPLACE_WITH_YOUR_OWN_TOKEN'`
 and invoke commands with `"$python" -m zotero_pdf_text ... --config "$config"`.
 On each machine, the token in that machine's Zotero preference and CLI environment must match.
 

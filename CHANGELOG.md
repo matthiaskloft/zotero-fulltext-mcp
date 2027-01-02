@@ -12,6 +12,11 @@ All notable changes to this project are documented here. Format loosely follows
 
 ### Changed
 
+- The README installs from PyPI with `uv tool install "zotero-fulltext-mcp[mcp]"` or
+  `pipx install`, and its commands call `zotero-pdf-text`. A virtual environment and the pinned
+  Git install remain as fallbacks (#294).
+- `install-mcp` refuses to register a server from a temporary `uvx` environment, which uv may
+  delete at any time. It exits with 2 and shows the permanent install command (#294).
 - The agent workflow suite now runs Claude Haiku 5.5 at `xhigh` effort by default, instead of
   Claude Sonnet 5.5 at Claude Code's default effort. In a comparison on 0.18.1 it passed every
   run, at about a tenth of the cost. A run is compared only with a baseline made with the same

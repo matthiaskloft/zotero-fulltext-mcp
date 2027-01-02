@@ -106,9 +106,10 @@ a spec as the agreed scope of its pull request.
 1. Update `CHANGELOG.md`: move relevant `[Unreleased]` entries under a new `## [X.Y.Z] - YYYY-MM-DD`
    heading, and add the corresponding link reference at the bottom of the file.
 2. Bump `version` in `pyproject.toml` and `CITATION.cff` to match, and update the citation date.
-3. Update the pinned install tag in `README.md` (the `git+https://…@vX.Y.Z` line). README
-   tells users to install a pinned tag rather than `HEAD`, so that pin is part of the release
-   artifact — leaving it stale points every new installer at the previous version.
+3. Update the pinned install tag in `README.md` (the `git+https://…@vX.Y.Z` lines). README's
+   primary install path is PyPI; the Git install is the fallback, pinned to the released tag
+   rather than `HEAD`, so that pin is part of the release artifact — leaving it stale points
+   everyone who uses the fallback at the previous version.
 4. Run `uv lock` if dependencies changed since the last release; commit the updated `uv.lock`.
 5. Run the live Zotero test against the test profile (`pytest -m live_zotero`, see
    `docs/live-zotero-test.md`). If the Zotero bridge code in `bibtex.py` changed since the last
@@ -131,8 +132,8 @@ a spec as the agreed scope of its pull request.
    CI/live tests, validates the built distributions, and waits for the `pypi` environment approval
    before publishing to PyPI and creating the GitHub release. Set up the Trusted Publishers and
    rehearse on TestPyPI first; see `docs/releasing.md`.
-7. Anyone not actively developing this project should install a pinned tag rather than `HEAD` —
-   see README's install section for the exact command.
+7. Anyone not actively developing this project should install a release from PyPI, or, for a Git
+   install, a pinned tag rather than `HEAD` — see README's install section for the exact commands.
 
 ## Zotero Version Support
 

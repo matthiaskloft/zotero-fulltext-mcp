@@ -11,6 +11,9 @@ Set-Location $repo
 $python = C:\Users\you\.venvs\zotero_fulltext_mcp\Scripts\python.exe
 ```
 
+`$python` is the interpreter of a virtual environment install. After a uv tool or pipx install,
+`zotero-pdf-text <command>` replaces `& $python -m zotero_pdf_text <command>`.
+
 The venv should live **outside** `$repo` (see README's "Install" section) — a venv contains a
 machine-specific absolute path and compiled dependencies, so keeping it inside a repo you might
 sync or re-clone elsewhere just creates dead weight.

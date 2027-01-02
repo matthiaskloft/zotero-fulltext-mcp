@@ -13,6 +13,9 @@ and *what order to run them in*, not the flags.
 & $python -m zotero_pdf_text dry-run --config .\config.json
 ```
 
+After a uv tool or pipx install, `zotero-pdf-text <command>` replaces
+`& $python -m zotero_pdf_text <command>`.
+
 `dry-run`'s `mapping_report.csv` classifies every linked PDF and gives every cleanup step below its
 input. Three classifications are the ones worth acting on before converting anything:
 

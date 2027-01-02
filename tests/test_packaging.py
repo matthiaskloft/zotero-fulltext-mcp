@@ -11,11 +11,75 @@ from __future__ import annotations
 
 import importlib.metadata as metadata
 import re
+import shlex
 import tomllib
 from pathlib import Path
 
+from zotero_pdf_text.cli import build_parser
+
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _readme_section(title: str) -> str:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    match = re.search(rf"(?ms)^## {re.escape(title)}\n(.*?)(?=^## |\Z)", readme)
+    assert match, title
+    return match[1]
+
+
+def _code_blocks(markdown: str) -> list[tuple[str, str]]:
+    return re.findall(r"(?ms)^```(\w*)\n(.*?)^```", markdown)
+
+
+# GH-294 AC-7
+def test_readme_installs_with_uv_tool_first_and_pipx_as_the_alternative() -> None:
+    section = _readme_section("Install")
+    commands = [
+        line for _, block in _code_blocks(section) for line in block.splitlines() if " install " in line
+    ]
+    uv_command = 'uv tool install "zotero-fulltext-mcp[mcp]"'
+    pipx_command = 'pipx install "zotero-fulltext-mcp[mcp]"'
+
+    assert commands[:2] == [uv_command, pipx_command]
+    assert "alternative" in section[section.index(uv_command) : section.index(pipx_command)].lower()
+
+
+# GH-294 AC-8
+def test_readme_fallbacks_are_a_pypi_venv_then_the_pinned_git_install() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    fallbacks = _code_blocks(_readme_section("Install"))[2:]
+
+    assert [language for language, _ in fallbacks] == ["powershell", "bash", "powershell", "bash"]
+    for _, block in fallbacks[:2]:
+        assert "venv" in block
+        assert re.search(r"""pip install ["']zotero-fulltext-mcp\[mcp\]["']""", block)
+        assert "git+" not in block
+    for _, block in fallbacks[2:]:
+        assert f"zotero-fulltext-mcp[mcp] @ git+{project['urls']['Homepage']}.git@v{project['version']}" in block
+
+
+# GH-294 AC-9, AC-10
+def test_readme_command_blocks_call_the_installed_cli() -> None:
+    for title in ("Configure", "Build the index", "Connect your assistant", "Everyday use"):
+        blocks = "".join(block for _, block in _code_blocks(_readme_section(title)))
+
+        assert "$python" not in blocks, title
+        assert "zotero_pdf_text" not in blocks, title
+        if title != "Configure":
+            assert "zotero-pdf-text " in blocks, title
+
+
+# GH-294 AC-15
+def test_readme_cli_commands_are_accepted_by_the_parser() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    lines = [line for _, block in _code_blocks(readme) for line in block.splitlines() if "zotero-pdf-text" in line]
+    assert lines
+    for line in lines:
+        assert line.startswith("zotero-pdf-text "), line
+        filled = line.replace("$config", "config.json").replace("<DOI>", "10.1000/xyz123")
+        # parse_args exits the test with an error for an unknown command or option.
+        build_parser().parse_args(shlex.split(filled)[1:])
 
 
 def test_console_scripts_registered() -> None:

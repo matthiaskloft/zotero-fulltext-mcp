@@ -1,0 +1,424 @@
+{
+  "$schema": "https://raw.githubusercontent.com/matthiaskloft/factory-tools/main/schemas/task/0.5.0.json",
+  "schema_version": "0.5.0",
+  "kind": "task",
+  "repo": "matthiaskloft/zotero-fulltext-mcp",
+  "issue": 294,
+  "title": "Install from PyPI with one command and refuse install-mcp from a temporary uvx environment",
+  "problem": "Releases are published to PyPI, but the README still tells users to create a virtual environment and install from a Git tag, and its later commands depend on a `$python` variable from that setup. In addition, `install-mcp` registers the server executable that lies next to the running interpreter. When it runs through `uvx`, that path points into uv's cache, which uv may delete at any time, so the MCP client's registration breaks later without an obvious cause.",
+  "non_goals": [
+    "Changing the release workflow or how the package is built (#259).",
+    "Adding a quick start section or a `setup` command (#293).",
+    "Registering a `uvx ...` command as the server: it would resolve and maybe download packages each time the client starts.",
+    "Detecting or repairing registrations that already point into uv's cache; a short troubleshooting entry explains the fix.",
+    "Changing ROADMAP.md, the supported Zotero versions or the package version."
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "point": "How does `install-mcp` recognise a temporary `uvx` environment?",
+      "kind": "needs_human",
+      "why_it_matters": "A rule that is too narrow lets a breaking registration through; one that is too wide refuses a lasting environment, and there is no override.",
+      "options": [
+        "A folder named `archive-v<number>` or `environments-v<number>` in the running interpreter's path",
+        "The same, and also `builds-v<number>`",
+        "Ask uv for its cache folder (`uv cache dir`) and compare paths"
+      ],
+      "recommendation": "A folder named `archive-v<number>` or `environments-v<number>` in the running interpreter's path",
+      "affects": [
+        "zotero-pdf-text install-mcp",
+        "AC-1",
+        "AC-2",
+        "AC-3",
+        "AC-4",
+        "AC-5",
+        "AC-6"
+      ]
+    },
+    {
+      "id": "D-2",
+      "point": "Does the refusal also cover other temporary environments, such as the one `pipx run` creates?",
+      "kind": "needs_human",
+      "why_it_matters": "The issue says a server in a temporary environment is never registered, but its criteria and its observed paths cover only `uvx`. `pipx run` also uses a cached environment that expires.",
+      "options": [
+        "Only `uvx` environments; `pipx run` stays as today",
+        "Also refuse `pipx run` environments, after their paths have been observed"
+      ],
+      "recommendation": "Only `uvx` environments; `pipx run` stays as today",
+      "affects": [
+        "zotero-pdf-text install-mcp",
+        "AC-1"
+      ]
+    },
+    {
+      "id": "D-3",
+      "point": "How far does the change from `$python -m zotero_pdf_text` to `zotero-pdf-text` go beyond the README sections Configure, Build the index and Connect your assistant?",
+      "kind": "needs_human",
+      "why_it_matters": "After a tool install `$python` is not set, so the commands in the README's Everyday use section and in the other docs would fail when copied.",
+      "options": [
+        "Also convert Everyday use; add one sentence on the equivalent command to the docs pages that define `$python` and to docs/library-cleanup.md",
+        "Only the three named sections",
+        "Convert every command in the README and in docs/"
+      ],
+      "recommendation": "Also convert Everyday use; add one sentence on the equivalent command to the docs pages that define `$python` and to docs/library-cleanup.md",
+      "affects": [
+        "AC-10",
+        "AC-14"
+      ]
+    },
+    {
+      "id": "D-4",
+      "point": "Does the Git install in the README keep its version pin?",
+      "kind": "needs_human",
+      "why_it_matters": "The release checks compare this pin with the package version; without it they would have to change.",
+      "options": [
+        "Stays pinned to the released tag",
+        "Unpinned, or removed"
+      ],
+      "recommendation": "Stays pinned to the released tag",
+      "chosen": "Stays pinned to the released tag",
+      "source": "issue",
+      "issue_sentence": "The Git install stays pinned to the released tag.",
+      "affects": [
+        "AC-8",
+        "AC-12"
+      ]
+    },
+    {
+      "id": "D-5",
+      "point": "From which source do the README's install commands take the package by default?",
+      "kind": "needs_human",
+      "why_it_matters": "It decides what the virtual environment fallback installs and what the release docs describe as the normal path.",
+      "options": [
+        "PyPI",
+        "The tagged Git repository"
+      ],
+      "recommendation": "PyPI",
+      "chosen": "PyPI",
+      "source": "issue",
+      "issue_sentence": "PyPI is the default source, since `docs/releasing.md` already plans this after the first upload.",
+      "affects": [
+        "AC-7",
+        "AC-8",
+        "AC-13"
+      ]
+    },
+    {
+      "id": "D-6",
+      "point": "When and how the refusal happens.",
+      "kind": "decided",
+      "choice": "The check runs first in `_install_mcp`, before the config is looked up. It looks at the absolute path of `sys.executable` without resolving symlinks, compares whole folder names, prints to stderr only and returns 2. The message does not repeat the environment's path.",
+      "reason": "The registered path comes from the same unresolved interpreter path. Exit code 2 and stderr match the command's other refusals. Without the path, nothing from the machine has to be escaped in the message.",
+      "affects": [
+        "zotero-pdf-text install-mcp",
+        "AC-1",
+        "AC-2",
+        "AC-4"
+      ]
+    },
+    {
+      "id": "D-7",
+      "point": "Layout of the fallbacks in the README's install section.",
+      "kind": "decided",
+      "choice": "First the virtual environment with `pip install \"zotero-fulltext-mcp[mcp]\"` from PyPI, then the tagged Git install into that environment, with one pinned command for PowerShell and one for bash.",
+      "reason": "The issue names both fallbacks and makes PyPI the default source. Two pinned Git commands keep the existing stale-pin test, which expects exactly two, valid.",
+      "affects": [
+        "AC-8",
+        "AC-12"
+      ]
+    },
+    {
+      "id": "D-8",
+      "point": "Whether `tools/release_notes.py` and `tools/check_distribution.py` change.",
+      "kind": "decided",
+      "choice": "Neither changes. `tests/test_packaging.py` gains the checks for the PyPI commands.",
+      "reason": "`release_notes.py` already requires at least one Git install command and that each is pinned to the package version, which stays true. The PyPI commands carry no version, so a release does not have to update them. `check_distribution.py` does not read the README.",
+      "affects": [
+        "AC-7",
+        "AC-12"
+      ]
+    },
+    {
+      "id": "D-9",
+      "point": "Default criteria for output read by a person that do not apply.",
+      "kind": "decided",
+      "choice": "No criteria for window widths, colour schemes, controls or hostile sample data.",
+      "reason": "`standards/outputs/human_rendered.md`: the docs are static Markdown laid out by GitHub and PyPI, and neither they nor the refusal message shows text taken from data.",
+      "affects": []
+    },
+    {
+      "id": "D-10",
+      "point": "Whether the MCP server's guidance text in `mcp_contract.py` changes.",
+      "kind": "decided",
+      "choice": "It stays as it is.",
+      "reason": "It tells agents to use the Python of the environment the server is installed in, or the `zotero-pdf-text` script there. Both remain correct for uv tool and pipx environments.",
+      "affects": []
+    },
+    {
+      "id": "D-11",
+      "point": "Whether the text on extras and upgrades in docs/advanced-setup.md changes.",
+      "kind": "decided",
+      "choice": "It describes uv tool and pipx installs first and keeps the virtual environment way as the fallback.",
+      "reason": "It now refers to the README's tagged install command and to installing with the same interpreter, which contradicts the new primary install path: tool installs are changed through uv or pipx.",
+      "affects": [
+        "AC-18",
+        "AC-19"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "refusal message",
+      "consumed_by": [
+        "human_rendered"
+      ],
+      "detail": "Plain text on stderr in a terminal, printed by `install-mcp` when it runs from a temporary uvx environment."
+    },
+    {
+      "name": "README",
+      "consumed_by": [
+        "human_rendered",
+        "published"
+      ],
+      "detail": "Markdown rendered by GitHub and by PyPI as the project description."
+    },
+    {
+      "name": "maintainer and user docs",
+      "consumed_by": [
+        "human_rendered",
+        "published"
+      ],
+      "detail": "AGENTS.md and the pages in docs/, Markdown rendered by GitHub."
+    }
+  ],
+  "interface": [
+    {
+      "kind": "cli",
+      "name": "zotero-pdf-text install-mcp",
+      "signature": "Options unchanged. New refusal: if a folder in the absolute, unresolved path of the running interpreter is named exactly `archive-v<number>` or `environments-v<number>`, the command prints nothing to stdout, prints to stderr a message containing `uv tool install \"zotero-fulltext-mcp[mcp]\"`, changes nothing and exits with 2. Otherwise unchanged.",
+      "change": "changed"
+    }
+  ],
+  "change_level": {
+    "rung": 3,
+    "justification": "The path check is a small private helper in cli.py, called at the start of `_install_mcp`, so it can be tested with many paths. The rest is docs and tests. A lower rung would put the matching rule inline into an already long function."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "statement": "`install-mcp` with a valid config exits with 2 when the running interpreter lies in a folder below `archive-v0`, and also when it lies below `environments-v2` (both as `<cache>/<folder>/<id>/bin/python`, or `Scripts` on Windows).",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-2",
+      "statement": "In the cases of AC-1, `install-mcp` prints nothing to stdout: no Claude Code command and no Codex block.",
+      "verified_by": "test",
+      "output": "refusal message"
+    },
+    {
+      "id": "AC-3",
+      "statement": "In the cases of AC-1, `install-mcp --apply` starts no `claude` process and leaves existing Claude Code and Codex config files unchanged byte for byte.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-4",
+      "statement": "In the cases of AC-1, the terminal shows on stderr that the command runs from a temporary uvx environment that uv may delete, that nothing was registered, the exact command `uv tool install \"zotero-fulltext-mcp[mcp]\"`, and that `zotero-pdf-text install-mcp` should then be run again with the same options. It shows no traceback.",
+      "verified_by": "test",
+      "output": "refusal message",
+      "check_with_example": "install-mcp run with an interpreter path below an invented archive-v0 folder: the exit code, the empty stdout and the full stderr text."
+    },
+    {
+      "id": "AC-5",
+      "statement": "For an interpreter in a virtual environment, in a uv tool environment (`<data>/uv/tools/zotero-fulltext-mcp/...`) and in a pipx environment (`<data>/pipx/venvs/zotero-fulltext-mcp/...`), `install-mcp` exits with 0 and prints a registration whose command is the `zotero-fulltext-mcp` executable next to that interpreter.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-6",
+      "statement": "Folder names that only resemble the cache folders (`my-archive-v0`, `archive-vault`, `archive-v0-old`) in the interpreter path do not cause a refusal.",
+      "verified_by": "test"
+    },
+    {
+      "id": "AC-7",
+      "statement": "In the README's Install section the first install command is `uv tool install \"zotero-fulltext-mcp[mcp]\"`, and the next one is `pipx install \"zotero-fulltext-mcp[mcp]\"`, described as the alternative.",
+      "verified_by": "test",
+      "output": "README"
+    },
+    {
+      "id": "AC-8",
+      "statement": "After these two commands, the README's Install section shows as fallbacks first the virtual environment with an install from PyPI, then the Git install pinned to the tag of the package version, each for PowerShell and for bash.",
+      "verified_by": "test",
+      "output": "README"
+    },
+    {
+      "id": "AC-9",
+      "statement": "The code blocks in the README's sections Configure, Build the index (with its subsection) and Connect your assistant call the CLI only as `zotero-pdf-text ...`; none contains `$python`.",
+      "verified_by": "test",
+      "output": "README"
+    },
+    {
+      "id": "AC-10",
+      "statement": "The code blocks in the README's Everyday use section call the CLI only as `zotero-pdf-text ...`; none contains `$python`.",
+      "verified_by": "test",
+      "output": "README"
+    },
+    {
+      "id": "AC-11",
+      "statement": "Exactly one note in the README, placed before the first `zotero-pdf-text` command of Build the index, says how to run these commands from a virtual environment, for PowerShell and for bash.",
+      "verified_by": "review",
+      "output": "README"
+    },
+    {
+      "id": "AC-12",
+      "statement": "The release checks accept the new README and still reject it when either one of its two Git install commands names another tag than the package version.",
+      "verified_by": "test",
+      "output": "README"
+    },
+    {
+      "id": "AC-13",
+      "statement": "The release convention in AGENTS.md and docs/releasing.md describe PyPI as the README's primary install path and the Git install as the pinned fallback whose tag each release updates. Neither still says that users are told to install a Git tag, nor that the README is to be changed after the first PyPI upload.",
+      "verified_by": "review",
+      "output": "maintainer and user docs"
+    },
+    {
+      "id": "AC-14",
+      "statement": "docs/advanced-setup.md, docs/operations.md, docs/troubleshooting.md, docs/debug-bridge-setup.md and docs/ingestion.md each say, where they explain `$python`, and docs/library-cleanup.md next to its `$python` command, that after a uv tool or pipx install `zotero-pdf-text <command>` replaces `& $python -m zotero_pdf_text <command>`.",
+      "verified_by": "review",
+      "output": "maintainer and user docs"
+    },
+    {
+      "id": "AC-15",
+      "statement": "Every `zotero-pdf-text` command in the README's code blocks, with its placeholders and variables filled with invented values, is accepted by the CLI's real argument parser.",
+      "verified_by": "test",
+      "output": "README"
+    },
+    {
+      "id": "AC-16",
+      "statement": "The changed files pass the repository's publication check in tests/test_no_personal_data.py.",
+      "verified_by": "command",
+      "command": "uv run pytest -q tests/test_no_personal_data.py",
+      "output": "README"
+    },
+    {
+      "id": "AC-17",
+      "statement": "On Windows, `uv tool install \"zotero-fulltext-mcp[mcp]\"` from PyPI followed by `zotero-pdf-text install-mcp` gives a registration with which an MCP client connects to a working server.",
+      "verified_by": "review",
+      "needs": [
+        {
+          "kind": "maintainer",
+          "detail": "Needs a Windows machine with an MCP client and a configured library; only the maintainer can run it."
+        }
+      ],
+      "output": "README"
+    },
+    {
+      "id": "AC-18",
+      "statement": "docs/advanced-setup.md says how to add an extra to a uv tool install (`uv tool install \"zotero-fulltext-mcp[mcp,zotero-write]\"`) and to a pipx install (`pipx install --force \"zotero-fulltext-mcp[mcp,zotero-write]\"`), with the virtual environment way as the fallback.",
+      "verified_by": "review",
+      "output": "maintainer and user docs"
+    },
+    {
+      "id": "AC-19",
+      "statement": "docs/advanced-setup.md says how to upgrade a uv tool install (`uv tool upgrade zotero-fulltext-mcp`) and a pipx install (`pipx upgrade zotero-fulltext-mcp`), with installing through the same interpreter as the way for a virtual environment.",
+      "verified_by": "review",
+      "output": "maintainer and user docs"
+    }
+  ],
+  "edge_cases": [
+    "The uv cache can lie anywhere (custom cache folder), so the check relies only on the folder names and not on the default cache location.",
+    "A uv tool or pipx environment's `python` can be a symlink to another interpreter; the path is checked and registered unresolved, as today.",
+    "Only the interpreter path counts: a config, index or Codex file below a folder named like `archive-v1` does not cause a refusal.",
+    "Run from a temporary uvx environment without any config, the command gives the uvx refusal and not the missing-config message.",
+    "The test command `uv run --with pytest-xdist==3.8.0 pytest` may itself run from an interpreter in uv's cache. Tests that call `install-mcp` without replacing `sys.executable` (in tests/test_cli.py, and `Library.registration` in tests/test_end_to_end.py, which starts the registered server) must pass there too; adapt the tests, not the rule.",
+    "The README says what to do when the installed commands are not found on PATH after a tool install (`uv tool update-shell`, `pipx ensurepath`).",
+    "Git is needed only for the Git fallback, and the README's requirements and its note on pinned releases in the active development box must say so or stay true with an unpinned PyPI install."
+  ],
+  "affected_files": [
+    {
+      "path": "src/zotero_pdf_text/cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_install_mcp_paths.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_cli.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_end_to_end.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_packaging.py",
+      "change": "modified"
+    },
+    {
+      "path": "tests/test_release.py",
+      "change": "modified"
+    },
+    {
+      "path": "README.md",
+      "change": "modified"
+    },
+    {
+      "path": "AGENTS.md",
+      "change": "modified"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/releasing.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/advanced-setup.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/operations.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/troubleshooting.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/debug-bridge-setup.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/ingestion.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/library-cleanup.md",
+      "change": "modified"
+    },
+    {
+      "path": "docs/contributing.md",
+      "change": "modified"
+    }
+  ],
+  "dependencies": [],
+  "risk": {
+    "level": "med",
+    "reason": "A wrong match would refuse registration for a lasting environment, and a missed one would leave a registration that breaks later. The README is the entry point for new users. No stored data or file format changes."
+  },
+  "size": "M",
+  "docs_to_update": [
+    "README.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "docs/releasing.md",
+    "docs/advanced-setup.md",
+    "docs/operations.md",
+    "docs/troubleshooting.md",
+    "docs/debug-bridge-setup.md",
+    "docs/ingestion.md",
+    "docs/library-cleanup.md",
+    "docs/contributing.md"
+  ]
+}
