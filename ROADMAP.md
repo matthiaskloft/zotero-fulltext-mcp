@@ -123,8 +123,6 @@ Install and first run for a plain Zotero install without ZotMoov, Better BibTeX 
 bridge. Stored PDFs are indexed (Z7) and export by item key needs no plugin (O3); the one-command
 setup is what remains.
 
-- #293 O1: `init` detects the Zotero data directory and one command checks, converts, indexes and
-  registers the client.
 - #328 `bibtex-export` by Zotero item key: the command-line side of O3.
 
 ## Zotero compatibility and evidence `track:zotero`

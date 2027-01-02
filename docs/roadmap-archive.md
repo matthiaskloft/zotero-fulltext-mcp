@@ -173,3 +173,5 @@ detector gaps continue in [#246](https://github.com/matthiaskloft/zotero-fulltex
   (track:zotero)
 - #336 S8, index build part: build time grows in proportion to text length, with the same chunks
   (PR #340). The rest continues in #260. (track:retrieval)
+- #293 O1: `init` detects the Zotero data directory and one command checks, converts, indexes and
+  registers the client. (track:onboarding)
