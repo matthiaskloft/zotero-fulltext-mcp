@@ -163,3 +163,7 @@ detector gaps continue in [#246](https://github.com/matthiaskloft/zotero-fulltex
 - #247 (track:testing)
 - #248 (track:testing)
 - #249 (track:testing)
+
+## 2027-01
+
+- #294 O2: one-command install from PyPI (PR #324). (track:onboarding)
