@@ -107,12 +107,13 @@ class CoverageTests(unittest.TestCase):
 
     # GH-338 AC-5
     def test_whitespace_between_and_inside_chunks_changes_nothing(self):
-        # windows: "ab", 2-4 blank (no chunk), "cd"; and with overlap the shared part is blank
+        # windows: "ab", 2-4 blank (no chunk), "cd"
         (gap,) = _integrity([_record("ab\u00a0\u3000cd")], "chars:2:0")
-        (overlap,) = _integrity([_record("ab  cd")], "chars:4:2")
-        for entry in (gap, overlap):
+        # chunks 0-8 and 2-9 share "c", three blanks and "de": three of the six other characters
+        (overlap,) = _integrity([_record("abc \u00a0\u3000def")], "chars:8:6")
+        for entry, duplicated in ((gap, 0.0), (overlap, 0.5)):
             paper = entry["papers"][0]
-            self.assertEqual((paper["covered"], paper["duplicated"], paper["missing_chars"]), (1.0, 0.0, 0))
+            self.assertEqual((paper["covered"], paper["duplicated"], paper["missing_chars"]), (1.0, duplicated, 0))
 
     # GH-338 AC-4
     def test_empty_texts_have_no_shares_and_jsonl_positions_count_records(self):
@@ -361,22 +362,28 @@ class ReportTests(unittest.TestCase):
             jsonl.write_text("".join(json.dumps(r) + "\n" for r in _fixture()), encoding="utf-8")
             db = Path(tmp) / "index.sqlite"
             build_fts_index(jsonl, db)
-            args = ("--db", str(db), "--label", "a|b", "--passages", "--k", "3", "--budget", "200")
+            args = ("--db", str(db), "--label", "a|b", "--chunking", "chars:40:0", "--k", "3", "--budget", "200")
             report = json.loads(_run(_fixture(), *args, "--json", questions=questions))
             markdown = _run(_fixture(), *args, questions=questions)
         self.assertEqual(re.findall(r"## Passage metrics by type: (.*)", markdown), ["`a`", "`b`"])
-        rows = markdown.split("## Passage metrics by type: `a`\n\n")[1].split("\n\n")[0].splitlines()[2:]
-        cells = [[c.strip() for c in re.split(r"(?<!\\)\|", row)[1:-1]] for row in rows]
-        self.assertEqual([c[:5] for c in cells], [
-            ["`a\\|b`", "lexical", "per-question", "top-3", "1"],
-            ["`a\\|b`", "lexical", "per-question", "budget 200", "1"],
-        ])
-        by_type = report["configurations"][0]["passage"]["by_type"]["a"]
-        for row, agg in zip(cells, (by_type["topk"]["3"], by_type["budget"]["200"]), strict=True):
-            names = ("ndcg", "span_recall", "char_recall", "precision", "dup_rate", "cited_span_recall",
-                     "locator_validity", "trap_rate", "qualifier_recall")
-            self.assertEqual(row[5:14], ["-" if agg[n] is None else f"{agg[n]:.3f}" for n in names])
-            self.assertEqual(row[14:], [f"{agg['tokens']:.1f}", f"{agg['n_hits']:.1f}"])
+        names = ("ndcg", "span_recall", "char_recall", "precision", "dup_rate", "cited_span_recall",
+                 "locator_validity", "trap_rate", "qualifier_recall")
+        generation, chunked = report["configurations"]
+        for qtype in ("a", "b"):
+            # The two configurations differ, so values under the wrong label would not match.
+            self.assertNotEqual(generation["passage"]["by_type"][qtype], chunked["passage"]["by_type"][qtype])
+            section = markdown.split(f"## Passage metrics by type: `{qtype}`\n\n")[1].split("\n\n")[0]
+            cells = [[c.strip() for c in re.split(r"(?<!\\)\|", row)[1:-1]] for row in section.splitlines()[2:]]
+            expected = []
+            for label, config in (("`a\\|b`", generation), ("`chars:40:0`", chunked)):
+                by_type = config["passage"]["by_type"][qtype]
+                for series, agg in (("top-3", by_type["topk"]["3"]), ("budget 200", by_type["budget"]["200"])):
+                    expected.append([
+                        label, "lexical", "per-question", series, "1",
+                        *["-" if agg[n] is None else f"{agg[n]:.3f}" for n in names],
+                        f"{agg['tokens']:.1f}", f"{agg['n_hits']:.1f}",
+                    ])
+            self.assertEqual(cells, expected)
 
     # GH-338 AC-19
     def test_type_headings_are_one_code_span_that_shows_the_type_literally(self):
