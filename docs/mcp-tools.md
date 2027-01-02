@@ -307,9 +307,12 @@ single text message contains a stable public code (for example, `invalid_query:`
 endpoints, exception representations, or traceback. A disabled optional tool is absent from the
 tool list and therefore uses the MCP client's ordinary unknown-tool behavior.
 
-A damaged or missing index does not stop the server. It starts, writes one line to stderr
-(`{"ok": false, "error": {"code": ..., "message": ...}}`), and every tool that needs the index
-answers the same code and message until the index is repaired, without a restart:
+A damaged or missing index does not stop the server. Every tool that needs the index answers one
+of the codes below until the index is repaired; no restart is needed. At startup the server also
+writes one line with the same code and message to stderr
+(`{"ok": false, "error": {"code": ..., "message": ...}}`). The startup check opens the database
+and checks its schema but runs no search, so damage that only shows while the database is read
+(`index_unavailable`) may give no startup line:
 
 | Code | State | Repair the message names |
 |---|---|---|
